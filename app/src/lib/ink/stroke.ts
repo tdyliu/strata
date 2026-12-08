@@ -1,9 +1,8 @@
 import type { BrushDef } from "../brush/def";
 import { STAMP_STRIDE, emitAll } from "../brush/emitter";
 import { compile, type PressureSpec } from "./pressure";
-
-/** A snapped shape's parameters (narrowed in shapes.ts). */
-export type ShapeSpec = { kind: string } & Record<string, unknown>;
+import type { ShapeSpec } from "./shapes";
+export type { ShapeSpec };
 
 /** Per input point: x, y (world), pressure, tiltX, tiltY (deg), t (ms since stroke start). */
 export const POINT_STRIDE = 6;
