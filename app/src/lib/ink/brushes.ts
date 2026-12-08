@@ -62,17 +62,34 @@ export const BRUSHES: Record<BrushId, Brush> = {
   },
 };
 
-/** Maps raw stylus pressure (0..1) to the pressure brushes respond to. */
-export function pressureCurve(p: number): number {
+/** Pressure response k: 0 is linear, positive is softer (full width sooner), negative is firmer. */
+export const DEFAULT_PRESSURE_K = 2;
+export const PRESSURE_K_RANGE = [-4, 4] as const;
+
+/**
+ * Maps raw stylus pressure (0..1) through a normalised exponential,
+ * f(x) = (1 - e^(-kx)) / (1 - e^(-k)), so f(0) = 0 and f(1) = 1 for any k.
+ * At the default k = 2, half pressure gives 73% and 80% gives 92%.
+ */
+export function pressureCurve(p: number, k: number = DEFAULT_PRESSURE_K): number {
   if (!(p > 0)) return 0;
-  return Math.min(p, 1);
+  const x = Math.min(p, 1);
+  if (Math.abs(k) < 1e-6) return x;
+  return Math.expm1(-k * x) / Math.expm1(-k);
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const MIN_STEP = 0.05;
 
-export function stampParams(brush: Brush, size: number, p: number, tiltX: number, tiltY: number) {
-  const c = pressureCurve(p);
+export function stampParams(
+  brush: Brush,
+  size: number,
+  p: number,
+  tiltX: number,
+  tiltY: number,
+  k: number = DEFAULT_PRESSURE_K,
+) {
+  const c = pressureCurve(p, k);
   const tilt = Math.min(1, Math.hypot(tiltX, tiltY) / 70);
   const r = (size / 2) * (brush.pressureSize ? lerp(brush.minSize, 1, c) : 1) * (1 + brush.tiltWiden * tilt);
   const a = brush.pressureAlpha ? lerp(brush.minAlpha, 1, c) : 1;
@@ -94,10 +111,11 @@ export class StampEmitter {
   constructor(
     readonly brush: Brush,
     readonly size: number,
+    readonly pressureK: number = DEFAULT_PRESSURE_K,
   ) {}
 
   add(x: number, y: number, p: number, tiltX: number, tiltY: number): void {
-    const { r, a } = stampParams(this.brush, this.size, p, tiltX, tiltY);
+    const { r, a } = stampParams(this.brush, this.size, p, tiltX, tiltY, this.pressureK);
     if (!this.started) {
       this.started = true;
       this.push(x, y, r, a);
@@ -121,7 +139,7 @@ export class StampEmitter {
   }
 
   clone(): StampEmitter {
-    const c = Object.assign(new StampEmitter(this.brush, this.size), this);
+    const c = Object.assign(new StampEmitter(this.brush, this.size, this.pressureK), this);
     c.stamps = this.stamps.slice();
     c.bbox = this.bbox.slice();
     return c;

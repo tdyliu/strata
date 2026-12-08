@@ -2,7 +2,8 @@
   import "@fontsource-variable/atkinson-hyperlegible-next";
   import { onMount } from "svelte";
   import BrushSample from "$lib/components/BrushSample.svelte";
-  import { BRUSHES, type BrushId } from "$lib/ink/brushes";
+  import PressureControl from "$lib/components/PressureControl.svelte";
+  import { BRUSHES, PRESSURE_K_RANGE, type BrushId } from "$lib/ink/brushes";
   import { InkEngine, type EngineState } from "$lib/ink/engine";
 
   const INKS = [
@@ -14,6 +15,17 @@
     ["#F2D43A", "Highlighter yellow"],
   ] as const;
   const BRUSH_IDS = Object.keys(BRUSHES) as BrushId[];
+  const PRESSURE_KEY = "strata.pressureK";
+
+  /** Saved pressure response, if it is a number in range. */
+  function savedPressureK(): number | undefined {
+    const v = Number.parseFloat(localStorage.getItem(PRESSURE_KEY) ?? "");
+    return v >= PRESSURE_K_RANGE[0] && v <= PRESSURE_K_RANGE[1] ? v : undefined;
+  }
+  function setPressureK(k: number) {
+    engine?.set({ pressureK: k });
+    localStorage.setItem(PRESSURE_KEY, String(k));
+  }
 
   let canvas: HTMLCanvasElement;
   let engine: InkEngine | undefined = $state();
@@ -25,6 +37,8 @@
   onMount(() => {
     try {
       engine = new InkEngine(canvas, (st) => (s = st));
+      const k = savedPressureK();
+      if (k !== undefined) engine.pressureK = k;
       s = engine.state;
       (window as unknown as { __strata: InkEngine }).__strata = engine;
     } catch (e) {
@@ -69,7 +83,7 @@
             title={BRUSHES[id].label}
             onclick={() => engine?.set({ tool: id })}
           >
-            <BrushSample brush={id} color={s.color} size={s.size} />
+            <BrushSample brush={id} color={s.color} size={s.size} pressureK={s.pressureK} />
           </button>
         {/each}
         <button
@@ -110,6 +124,8 @@
           oninput={(e) => engine?.set({ size: +e.currentTarget.value })}
         />
       </label>
+
+      <PressureControl k={s.pressureK} onchange={setPressureK} />
     </nav>
 
     <div class="history" role="group" aria-label="History">

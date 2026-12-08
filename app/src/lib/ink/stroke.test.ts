@@ -6,7 +6,7 @@ function line(x0: number, x1: number, size: number): Stroke {
   const e = new StampEmitter(BRUSHES.marker, size);
   e.add(x0, 0, 1, 0, 0);
   e.add(x1, 0, 1, 0, 0);
-  return { id: "s", brush: "marker", color: "#000000", size, points: [], stamps: e.stamps, count: e.count, bbox: e.bbox };
+  return { id: "s", brush: "marker", color: "#000000", size, pressureK: 0, points: [], stamps: e.stamps, count: e.count, bbox: e.bbox };
 }
 
 describe("hitStroke", () => {

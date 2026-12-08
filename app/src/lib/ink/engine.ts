@@ -1,4 +1,4 @@
-import { BRUSHES, StampEmitter, type BrushId } from "./brushes";
+import { BRUSHES, DEFAULT_PRESSURE_K, StampEmitter, type BrushId } from "./brushes";
 import { IDENTITY, pan, pinch, rotateAt, toWorld, zoomAt, type Vec, type View } from "./camera";
 import { OneEuro } from "./filter";
 import { History, apply, type Op } from "./history";
@@ -12,6 +12,7 @@ export interface EngineState {
   tool: Tool;
   color: string;
   size: number;
+  pressureK: number;
   canUndo: boolean;
   canRedo: boolean;
   view: View;
@@ -51,6 +52,7 @@ export class InkEngine {
   tool: Tool = "pen";
   color = "#22282A";
   size = 4;
+  pressureK = DEFAULT_PRESSURE_K;
   /** Once a pen has touched the canvas, fingers only navigate (palm rejection). */
   penSeen = false;
 
@@ -103,6 +105,7 @@ export class InkEngine {
       tool: this.tool,
       color: this.color,
       size: this.size,
+      pressureK: this.pressureK,
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
       view: this.view,
@@ -112,7 +115,7 @@ export class InkEngine {
     };
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "color" | "size">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "color" | "size" | "pressureK">>) {
     Object.assign(this, patch);
     this.changed();
   }
@@ -250,12 +253,13 @@ export class InkEngine {
 
   private begin(e: PointerEvent) {
     const brush = BRUSHES[this.tool as BrushId];
-    const emitter = new StampEmitter(brush, this.size);
+    const emitter = new StampEmitter(brush, this.size, this.pressureK);
     const stroke: Stroke = {
       id: crypto.randomUUID(),
       brush: brush.id,
       color: this.color,
       size: this.size,
+      pressureK: this.pressureK,
       points: [],
       stamps: emitter.stamps,
       count: 0,

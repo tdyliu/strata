@@ -1,23 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { BRUSHES, StampEmitter, pressureCurve, stampParams } from "./brushes";
+import { BRUSHES, DEFAULT_PRESSURE_K, PRESSURE_K_RANGE, StampEmitter, pressureCurve, stampParams } from "./brushes";
 
 describe("pressureCurve", () => {
-  it("fixes the endpoints", () => {
-    expect(pressureCurve(0)).toBeCloseTo(0);
-    expect(pressureCurve(1)).toBeCloseTo(1);
-  });
-  it("clamps out-of-range input", () => {
-    expect(pressureCurve(-1)).toBeCloseTo(0);
-    expect(pressureCurve(2)).toBeCloseTo(1);
-    expect(pressureCurve(Number.NaN)).toBeGreaterThanOrEqual(0);
-  });
-  it("is monotonic", () => {
-    let prev = -1;
-    for (let p = 0; p <= 1.0001; p += 0.01) {
-      const v = pressureCurve(p);
-      expect(v).toBeGreaterThanOrEqual(prev);
-      prev = v;
+  const ks = [PRESSURE_K_RANGE[0], -1.5, -1e-4, 0, 1e-4, DEFAULT_PRESSURE_K, PRESSURE_K_RANGE[1]];
+
+  it("fixes the endpoints for every response", () => {
+    for (const k of ks) {
+      expect(pressureCurve(0, k)).toBeCloseTo(0, 9);
+      expect(pressureCurve(1, k)).toBeCloseTo(1, 9);
     }
+  });
+  it("clamps out-of-range and missing input", () => {
+    for (const k of ks) {
+      expect(pressureCurve(-1, k)).toBe(0);
+      expect(pressureCurve(2, k)).toBeCloseTo(1, 9);
+      expect(pressureCurve(Number.NaN, k)).toBe(0);
+    }
+  });
+  it("is monotonic for every response", () => {
+    for (const k of ks) {
+      let prev = -1;
+      for (let p = 0; p <= 1.0001; p += 0.01) {
+        const v = pressureCurve(p, k);
+        expect(v).toBeGreaterThanOrEqual(prev);
+        prev = v;
+      }
+    }
+  });
+  it("k = 0 is linear and is continuous around it", () => {
+    expect(pressureCurve(0.3, 0)).toBeCloseTo(0.3, 9);
+    expect(pressureCurve(0.3, 1e-4)).toBeCloseTo(0.3, 4);
+    expect(pressureCurve(0.3, -1e-4)).toBeCloseTo(0.3, 4);
+  });
+  it("positive k is softer (reaches the top sooner), negative is firmer", () => {
+    expect(pressureCurve(0.5, 2)).toBeGreaterThan(0.5);
+    expect(pressureCurve(0.5, -2)).toBeLessThan(0.5);
+    expect(pressureCurve(0.5, 3)).toBeGreaterThan(pressureCurve(0.5, 2));
+  });
+  it("the default is a gentle soft curve", () => {
+    const mid = pressureCurve(0.5);
+    expect(mid).toBeGreaterThan(0.6);
+    expect(mid).toBeLessThan(0.8);
+    expect(pressureCurve(0.8)).toBeGreaterThan(0.9);
   });
 });
 

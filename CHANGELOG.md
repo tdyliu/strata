@@ -6,6 +6,7 @@
 - Navigation: pan, zoom and rotate with two fingers, the wheel or the keyboard. Rotation snaps upright. A chip resets the view.
 - Palm rejection: once a pen is used, fingers only navigate.
 - A stroke eraser (tool, pen eraser end or side button), plus undo and redo.
+- Adjustable pressure response (firmer to softer, with a live curve). The default is a soft curve that reaches full width easily.
 - A latency HUD (F3) and `scripts/measure-latency.mjs`.
 
 ## v0.0.1 — Phase 0 (2026-12-07)

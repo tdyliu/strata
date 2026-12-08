@@ -9,6 +9,8 @@ export interface Stroke {
   color: string;
   /** Diameter at full pressure, world units. */
   size: number;
+  /** Pressure response the stroke was drawn with (see pressureCurve); points keep raw pressure. */
+  pressureK: number;
   points: number[];
   /** Derived render data: [x, y, r, a] × count. Not persisted. */
   stamps: Float32Array;
