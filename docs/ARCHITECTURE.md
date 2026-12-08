@@ -1,6 +1,6 @@
 # Architecture
 
-_Kept current each phase. Last updated: phase 0._
+_Kept current each phase. Last updated: phase 2._
 
 ## Processes
 ```
@@ -19,10 +19,11 @@ _Kept current each phase. Last updated: phase 0._
 ## Components (status)
 | Area | Location | Status |
 |---|---|---|
-| App shell | `app/src-tauri/src/lib.rs` | phase 0: one IPC command, `format_info` |
-| Frontend shell | `app/src/routes/+page.svelte` | phase 1: canvas, tool rail, undo/redo, view chip, latency HUD (F3 or `?hud`) |
+| App shell | `app/src-tauri/src/lib.rs` | phase 2: document open/save (framed bytes), recovery folder, startup and single-instance file hand-off |
+| Frontend shell | `app/src/routes/+page.svelte` | phase 2: canvas, tool rail, tab strip, undo/redo, view chip, latency HUD (F3 or `?hud`) |
+| Documents | `app/src/lib/doc/` | phase 2: Yjs `NoteDoc`, `Tabs` store (open, save, autosave, recovery, recents), IPC framing |
 | Ink engine | `app/src/lib/ink/` | phase 1: see "Ink engine" below |
-| Format | `crates/strata-format` | manifest type + version constants |
+| Format | `crates/strata-format` | phase 2: zip container read/write, version check and migrations. Spec: `FORMAT.md` |
 | Sync | `crates/strata-sync` | provider enum only |
 | Collab relay | `server/` | not started (phase 9) |
 
@@ -40,8 +41,7 @@ _Kept current each phase. Last updated: phase 0._
 - `brushes.ts`: brush definitions, the pressure curve and `StampEmitter`. The emitter places evenly spaced `[x, y, r, a]` stamps in world units and carries the leftover distance across input segments.
 - `renderer.ts`: WebGL2. Each stroke is stamped into an R8 scratch target with `MAX` blending, so overlaps never darken. It is then composited once in the stroke colour, with normal or multiply blending. Committed strokes live in a screen-sized layer texture, rebuilt on view change, undo and erase, and scissored to each stroke's bounds. The active stroke and its predicted tail are drawn on top every frame and never touch the layer.
 - `camera.ts`: view math. `screen = R(angle) * scale * world + t`. Pinch solves the view from two world anchors and snaps rotation within 4 degrees of upright.
-- `history.ts`: ops are ordered insert and remove steps with indices, so undoing an erase restores z-order exactly.
-- Stroke points (`x, y, pressure, tiltX, tiltY, t`) are the source of truth. Stamps are derived and not persisted (phase 2).
+- Stroke points (`x, y, pressure, tiltX, tiltY, t`) are the source of truth. Stamps are derived and not persisted.
 - `scripts/measure-latency.mjs`: drives pen strokes through CDP into a running web view and prints the latency meter's stats.
 
 ### Measured latency (phase 1, 2026-12-07)
@@ -55,3 +55,19 @@ _Kept current each phase. Last updated: phase 0._
 | Android 16 emulator, WebView 133 | desynchronized | 41 ms | 141 ms | 547 ms | GPU-forwarded emulator; not representative |
 
 The WebView adds about 1 ms. End-to-end pen latency on the Galaxy Book is therefore the digitizer plus Windows Ink (outside our control) plus 1 ms plus up to one 120 Hz scanout (8.3 ms), with prediction hiding part of it. Android tablet numbers need a physical S Pen device. A full layer rebuild at 1,016 dense strokes (1.5 M stamps) takes about 69 ms, which is why view moves resample the cached layer instead.
+
+## Documents and tabs (phase 2)
+
+`NoteDoc (Y.Doc) -> engine observer -> derived Stroke[] -> renderer`
+
+- `note.ts`: the Yjs schema (see `FORMAT.md`), `toY`/`fromY`, and a `Y.UndoManager` per document. Only `LOCAL` transactions are undoable; `LOAD` marks file loads.
+- `engine.ts` observes the shown page's stroke array. A plain append goes straight onto the cached layer; anything else (erase, undo, a future remote edit) rebuilds it. Derived stamps are cached per Y.Map in a WeakMap, so undo and redo don't re-stamp.
+- `tabs.svelte.ts`: one engine, many documents. Switching a tab calls `engine.load(doc, view)` and keeps the old tab's view. Each tab autosaves 2 s after an edit: to its file, or to `<app data>/recovery/<tab id>.strata` while untitled.
+- `io.ts` / `lib.rs`: documents cross IPC as raw bytes, `[u32 LE header length][header JSON][doc][files...]`. Rust does the zip work (`strata_format::read/write`) and file access, via `tauri-plugin-fs` so Android `content://` URIs work too.
+
+### Opening files from the OS
+| Platform | Path |
+|---|---|
+| Windows, Linux | file association in `tauri.conf.json`. The first launch reads argv (`startup_paths`). Later launches are caught by `tauri-plugin-single-instance`, which emits `open-paths` to the running window. |
+| macOS | `RunEvent::Opened`. Paths are queued for `startup_paths` and emitted as `open-paths`. |
+| Android | intent filters (VIEW for our MIME type and `*.strata`, SEND/SEND_MULTIPLE). `MainActivity` queues the URIs; the page drains them with `StrataIntent.take()` on start and on the `strata-intent` event. |

@@ -1,3 +1,16 @@
+use std::collections::BTreeMap;
+use std::io::Cursor;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use strata_format::{Document, Manifest};
+use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+/// Emitted with `Vec<String>` when the OS asks a running app to open files.
+const OPEN_EVENT: &str = "open-paths";
+
 #[tauri::command]
 fn format_info() -> (String, u32) {
     (
@@ -6,11 +19,226 @@ fn format_info() -> (String, u32) {
     )
 }
 
+/// IPC framing for documents, both ways: `[u32 LE header length][header JSON][doc][files...]`.
+/// Raw bytes avoid encoding a multi-megabyte Yjs state as a JSON number array.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Header {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    manifest: Manifest,
+    doc: usize,
+    /// Name and length of each file after the doc, in order.
+    files: Vec<(String, usize)>,
+}
+
+fn frame(d: Document) -> Result<Vec<u8>, String> {
+    let header = Header {
+        path: None,
+        doc: d.doc.len(),
+        files: d.files.iter().map(|(k, v)| (k.clone(), v.len())).collect(),
+        manifest: d.manifest,
+    };
+    let h = serde_json::to_vec(&header).map_err(err)?;
+    let mut out = Vec::with_capacity(
+        4 + h.len() + header.doc + d.files.values().map(Vec::len).sum::<usize>(),
+    );
+    out.extend((h.len() as u32).to_le_bytes());
+    out.extend(h);
+    out.extend(d.doc);
+    d.files.into_values().for_each(|v| out.extend(v));
+    Ok(out)
+}
+
+fn unframe(b: &[u8]) -> Result<(Option<String>, Document), String> {
+    let take = |from: usize, len: usize| b.get(from..from + len).ok_or("truncated document frame");
+    let hlen = u32::from_le_bytes(take(0, 4)?.try_into().unwrap()) as usize;
+    let h: Header = serde_json::from_slice(take(4, hlen)?).map_err(err)?;
+    let mut at = 4 + hlen;
+    let doc = take(at, h.doc)?.to_vec();
+    at += h.doc;
+    let mut files = BTreeMap::new();
+    for (name, len) in h.files {
+        files.insert(name, take(at, len)?.to_vec());
+        at += len;
+    }
+    Ok((
+        h.path,
+        Document {
+            manifest: h.manifest,
+            doc,
+            files,
+        },
+    ))
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Reads a `.strata` file: a path, or a `content://` URI on Android.
+#[tauri::command]
+async fn open_document(app: AppHandle, path: String) -> Result<Response, String> {
+    let bytes = app
+        .fs()
+        .read(FilePath::from_str(&path).unwrap())
+        .map_err(err)?;
+    Ok(Response::new(frame(
+        strata_format::read(Cursor::new(bytes)).map_err(err)?,
+    )?))
+}
+
+/// Writes a `.strata` file. Plain paths are replaced atomically (temp file, then rename),
+/// so a crash mid-save never leaves a half-written note.
+#[tauri::command]
+async fn save_document(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(body) = request.body() else {
+        return Err("expected raw document bytes".into());
+    };
+    let (path, doc) = unframe(body)?;
+    let path = path.ok_or("no path")?;
+    let bytes = strata_format::write(Cursor::new(Vec::new()), &doc)
+        .map_err(err)?
+        .into_inner();
+    match FilePath::from_str(&path).unwrap() {
+        FilePath::Path(p) => {
+            let tmp = p.with_extension("strata-tmp");
+            std::fs::write(&tmp, &bytes).map_err(err)?;
+            std::fs::rename(&tmp, &p).map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                err(e)
+            })
+        }
+        uri => {
+            let mut opts = OpenOptions::new();
+            opts.write(true).truncate(true).create(true);
+            let mut f = app.fs().open(uri, opts).map_err(err)?;
+            std::io::Write::write_all(&mut f, &bytes).map_err(err)
+        }
+    }
+}
+
+/// Untitled notes autosave here, so a crash or a closed window loses nothing.
+#[tauri::command]
+fn recovery_dir(app: AppHandle) -> Result<String, String> {
+    let dir = app.path().app_data_dir().map_err(err)?.join("recovery");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// `.strata` files left in the recovery folder by a previous session.
+#[tauri::command]
+fn list_recovery(app: AppHandle) -> Result<Vec<String>, String> {
+    let dir = recovery_dir(app)?;
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .map_err(err)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == strata_format::EXTENSION))
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// Deletes a recovery file. Refuses anything outside the recovery folder.
+#[tauri::command]
+fn discard_recovery(app: AppHandle, path: String) -> Result<(), String> {
+    let dir = std::path::PathBuf::from(recovery_dir(app)?);
+    let p = std::path::PathBuf::from(&path);
+    if p.parent() != Some(dir.as_path()) {
+        return Err("not a recovery file".into());
+    }
+    match std::fs::remove_file(p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
+        _ => Ok(()),
+    }
+}
+
+/// Files macOS asked to open before the page was listening.
+#[derive(Default)]
+struct Pending(std::sync::Mutex<Vec<String>>);
+
+/// Files the app was launched with ("Open with", double-click).
+#[tauri::command]
+fn startup_paths(pending: tauri::State<Pending>) -> Vec<String> {
+    let mut out = file_args(std::env::args().skip(1));
+    out.append(&mut pending.0.lock().unwrap());
+    out
+}
+
+fn file_args(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    args.into_iter()
+        .filter(|a| !a.starts_with('-') && std::path::Path::new(a).is_file())
+        .collect()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    {
+        // Must be the first plugin: a second launch hands its files to this window as new tabs.
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let _ = app.emit(OPEN_EVENT, file_args(args.into_iter().skip(1)));
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    builder
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![format_info])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .manage(Pending::default())
+        .invoke_handler(tauri::generate_handler![
+            format_info,
+            open_document,
+            save_document,
+            recovery_dir,
+            list_recovery,
+            discard_recovery,
+            startup_paths
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            // macOS delivers "Open with" as an event, not argv.
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                let paths: Vec<String> = urls
+                    .iter()
+                    .filter_map(|u| u.to_file_path().ok())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                _app.state::<Pending>()
+                    .0
+                    .lock()
+                    .unwrap()
+                    .extend(paths.iter().cloned());
+                let _ = _app.emit(OPEN_EVENT, paths);
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_roundtrips() {
+        let d = Document {
+            manifest: Manifest::new("0.2.0"),
+            doc: vec![1, 2, 3],
+            files: BTreeMap::from([
+                ("snapshots/1.ysnap".into(), vec![9; 5]),
+                ("thumbs/a.png".into(), vec![]),
+            ]),
+        };
+        let (path, back) = unframe(&frame(d.clone()).unwrap()).unwrap();
+        assert_eq!(path, None);
+        assert_eq!(back, d);
+        assert!(unframe(&[1, 0]).is_err());
+        assert!(unframe(&frame(d).unwrap()[..20]).is_err());
+    }
 }

@@ -1,15 +1,67 @@
 # `.strata` file format
 
-_Draft. Specified fully in phase 2._
+_Format version 1. Implemented in `crates/strata-format` (container) and `app/src/lib/doc/note.ts` (document model)._
 
-A `.strata` file is a ZIP container (MIME `application/vnd.strata.notes+zip`):
+## Container
 
-| Entry | Purpose |
-|---|---|
-| `manifest.json` | `formatVersion`, `appVersion`, `pages` (ids, in order), thumbnail index |
-| `doc.yjs` | Yjs update log: the full revision history |
-| `snapshots/` | periodic compacted Yjs states for fast open |
-| `assets/` | images, embedded PDFs, custom brushes used by the document |
-| `thumbs/` | page thumbnails |
+A `.strata` file is a ZIP archive. MIME type: `application/vnd.strata.notes+zip`.
 
-`formatVersion` is currently **1** (`strata_format::FORMAT_VERSION`). Readers must refuse versions newer than they know. Older versions are migrated on open.
+| Entry | Compression | Content |
+|---|---|---|
+| `mimetype` | stored, **first entry** | the ASCII MIME type, no newline. Tools can identify the file from byte 38 on, as with ODF and EPUB. |
+| `manifest.json` | deflate | see below |
+| `doc.yjs` | deflate | the Yjs document state (`Y.encodeStateAsUpdate`) |
+| `snapshots/<unix-ms>.ysnap` | deflate | Yjs snapshots (`Y.encodeSnapshot`), one per revision marker |
+| `thumbs/<page-id>.png` | stored | page thumbnails (written from phase 3) |
+| `assets/…` | stored | images, embedded PDFs, brushes (from phases 4 and 6) |
+
+No other entry names are allowed. Readers reject names outside `assets/`, `thumbs/` and `snapshots/`, and names with empty, `.` or `..` segments or backslashes. Directory entries are ignored.
+
+## `manifest.json`
+
+```json
+{
+  "formatVersion": 1,
+  "appVersion": "0.2.0",
+  "title": "Field notes",
+  "pages": ["7f0c…", "…"],
+  "thumbnails": { "7f0c…": "thumbs/7f0c….png" },
+  "modified": 1796700468845
+}
+```
+
+`pages` repeats the page order from `doc.yjs` so a library can list a note without loading Yjs. `title`, `thumbnails` and `modified` are optional on read.
+
+## Versioning
+
+- Readers refuse a `formatVersion` newer than they know, with a message to update Strata.
+- Older manifests are migrated step by step in `strata_format::migrate` before parsing. Version 1 is the first.
+- Saving always writes the current version.
+
+## Document model (`doc.yjs`)
+
+The Yjs doc is created with `gc: false`, so deleted content stays in the state. That makes every past revision rebuildable.
+
+```
+pages: Y.Array<Y.Map>
+  id: string (UUID)
+  strokes: Y.Array<Y.Map>
+    id: string (UUID)
+    brush: "pen" | "pencil" | "marker"
+    color: "#RRGGBB"
+    size: number        diameter at full pressure, world units
+    pressure: { kind: "exp", k } | { kind: "points", points: [x, y][] }
+    points: Uint8Array  float32 little-endian, 6 per input sample:
+                        x, y (world), pressure (raw 0..1), tiltX, tiltY (deg), t (ms from stroke start)
+```
+
+Render data (stamps) is derived from `points` and never stored. Brush, colour and size are separate map keys so they can be edited later and merge independently.
+
+## Revisions
+
+`doc.yjs` already holds the whole history. A `.ysnap` file is a small state vector plus delete set. Combined with `doc.yjs` it rebuilds the document as it was at that moment (`Y.createDocFromSnapshot`). Strata adds one on every explicit save, and at most every 5 minutes during autosave. The revision browser (phase 7) lists them.
+
+## Saving
+
+- Plain paths are written to `<name>.strata-tmp`, then renamed over the target, so a crash never leaves a half-written file.
+- Android `content://` URIs are written in place through the content resolver.

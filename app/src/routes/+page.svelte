@@ -3,6 +3,11 @@
   import { onMount } from "svelte";
   import BrushSample from "$lib/components/BrushSample.svelte";
   import PressureControl from "$lib/components/PressureControl.svelte";
+  import TabStrip from "$lib/components/TabStrip.svelte";
+  import CloseDialog from "$lib/components/CloseDialog.svelte";
+  import { listen } from "@tauri-apps/api/event";
+  import { native, startupPaths } from "$lib/doc/io";
+  import { Tabs } from "$lib/doc/tabs.svelte";
   import { BRUSHES, type BrushId } from "$lib/ink/brushes";
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, type EngineState } from "$lib/ink/engine";
@@ -45,14 +50,49 @@
   let error = $state("");
   let hud = $state(new URLSearchParams(location.search).has("hud"));
   let lat = $state({ n: 0, p50: 0, p95: 0, max: 0 });
+  const tabs = new Tabs();
+
+  /** Android: MainActivity queues content:// URIs from "Open with" and "Share to" (see MainActivity.kt). */
+  type Bridge = { take(): string };
+  const takeIntents = () => {
+    const b = (window as unknown as { StrataIntent?: Bridge }).StrataIntent;
+    if (b) tabs.openPaths(JSON.parse(b.take()));
+  };
+
+  async function startDocuments() {
+    if (native) {
+      await tabs.restoreRecovery();
+      await tabs.openPaths(await startupPaths());
+      takeIntents();
+    }
+    if (!tabs.list.length) tabs.newNote();
+  }
+
+  function onDocKey(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const k = e.key.toLowerCase();
+    const t = tabs.active;
+    if (k === "n") tabs.newNote();
+    else if (k === "o" && native) tabs.openWithDialog();
+    else if (k === "s" && t) tabs.save(t, e.shiftKey);
+    else if (k === "w" && t) tabs.close(t);
+    else if (e.key === "Tab") tabs.cycle(e.shiftKey ? -1 : 1);
+    else return;
+    e.preventDefault();
+  }
 
   onMount(() => {
     try {
       engine = new InkEngine(canvas, (st) => (s = st));
+      tabs.onActivate = (next, prev) => {
+        if (prev) prev.view = engine!.view;
+        engine!.load(next.doc, next.view);
+      };
+      startDocuments();
       const saved = savedPressure();
       if (saved) engine.set({ pressure: saved });
       s = engine.state;
-      (window as unknown as { __strata: InkEngine }).__strata = engine;
+      Object.assign(window, { __strata: engine, __strataTabs: tabs }); // smoke tests and scripts/
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -65,9 +105,15 @@
       }
     };
     window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onDocKey);
+    window.addEventListener("strata-intent", takeIntents);
+    const unlisten = native ? listen<string[]>("open-paths", (e) => tabs.openPaths(e.payload)) : null;
     const timer = setInterval(() => engine && hud && (lat = engine.latency.stats()), 500);
     return () => {
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onDocKey);
+      window.removeEventListener("strata-intent", takeIntents);
+      unlisten?.then((f) => f());
       clearInterval(timer);
       engine?.destroy();
     };
@@ -79,12 +125,15 @@
 
 <canvas bind:this={canvas} class="ink" data-testid="canvas"></canvas>
 
+<CloseDialog {tabs} />
+
 {#if error}
   <p class="error" role="alert">Drawing needs WebGL2, which this device didn't provide ({error}).</p>
 {/if}
 
 {#if s && engine}
   <div class="chrome" class:drawing={s.drawing}>
+    <TabStrip {tabs} />
     <nav class="rail" aria-label="Tools">
       <div class="group" role="group" aria-label="Brushes">
         {#each BRUSH_IDS as id (id)}

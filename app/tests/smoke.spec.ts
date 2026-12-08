@@ -36,3 +36,52 @@ test("draw, undo, redo", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^Point at/ })).toHaveCount(4);
   expect(errors).toEqual([]);
 });
+
+test("tabs keep separate documents", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  const draw = async (y: number) => {
+    await page.mouse.move(400, y);
+    await page.mouse.down();
+    await page.mouse.move(600, y + 20, { steps: 12 });
+    await page.mouse.up();
+  };
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  await draw(300);
+  await draw(400);
+  await expect(page.getByRole("tab").first().getByLabel("unsaved changes")).toBeVisible();
+
+  await page.getByRole("button", { name: "New note" }).click();
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(page.getByRole("tab", { name: /Untitled 2/ })).toHaveAttribute("aria-selected", "true");
+  expect(await strokes(page)).toBe(0);
+  await draw(300);
+  expect(await strokes(page)).toBe(1);
+  await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
+
+  await page.getByRole("tab").first().getByRole("button").first().click();
+  expect(await strokes(page)).toBe(2);
+  await page.getByRole("button", { name: "Undo" }).click();
+  expect(await strokes(page)).toBe(1);
+
+  // Unsaved work asks first. Cancel keeps the tab; "Don't save" closes it.
+  await expect(page.getByRole("button", { name: "Not saved to a file yet" })).toBeVisible();
+  await page.getByRole("button", { name: "Close Untitled 2" }).click();
+  const dialog = page.locator("dialog[open]");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("heading")).toHaveText(/Untitled 2/);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await page.getByRole("button", { name: "Close Untitled 2" }).click();
+  await dialog.getByRole("button", { name: "Don't save" }).click();
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  expect(await strokes(page)).toBe(1);
+
+  // An empty untitled note closes without asking.
+  await page.getByRole("button", { name: "New note" }).click();
+  await page.getByRole("button", { name: "Close Untitled 2" }).click();
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});

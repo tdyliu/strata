@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## v0.2.0 — Phase 2 (2026-12-07)
+- Notes save as `.strata` files: a zip with a manifest, the Yjs document and revision snapshots. The format is documented in `docs/FORMAT.md`.
+- Tabs: several notes open at once, each with its own undo and view. Drag to reorder, middle-click or Ctrl+W to close, Ctrl+Tab to switch. A dot marks unsaved work.
+- Ctrl+N, Ctrl+O, Ctrl+S and Ctrl+Shift+S, plus an Open menu with recent files.
+- Autosave: saved notes write themselves 2 s after an edit. Untitled notes are kept in a recovery folder and come back after a crash.
+- A save-status cloud next to the tabs shows Saved, Saving…, Unsaved changes, Not saved to a file yet, or Couldn't save. Its menu has the autosave switch and Save now.
+- Closing a tab with unsaved work asks: Save and close, Don't save, or Cancel.
+- Double-click or "Open with" on a `.strata` file opens it, in a new tab if Strata is already running. On Android, Strata takes "Open with" and "Share to".
 - Custom pressure curves: add, drag and remove points on a live graph. A dot shows the pen's current pressure on the curve.
 - "Set from my writing": write normally, firmly and lightly, and the curve fits itself to your hand.
 

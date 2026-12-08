@@ -2,7 +2,8 @@ import { BRUSHES, StampEmitter, type BrushId, type Curve } from "./brushes";
 import { IDENTITY, pan, pinch, rotateAt, toWorld, zoomAt, type Vec, type View } from "./camera";
 import { OneEuro } from "./filter";
 import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
-import { History, apply, type Op } from "./history";
+import type * as Y from "yjs";
+import { LOCAL, NoteDoc, fromY, toY, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
 import { Renderer, type DrawItem } from "./renderer";
 import { hitStroke, type Stroke } from "./stroke";
@@ -36,7 +37,6 @@ interface Active {
 
 interface Erasing {
   pointerId: number;
-  op: Op<Stroke>;
   last: Vec;
 }
 
@@ -45,8 +45,12 @@ const SETTLE_MS = 120;
 
 /** Input pipeline: pointer events → smoothed world points → stamps → renderer. */
 export class InkEngine {
+  /** Strokes of the shown page with derived stamps, mirrored from the Yjs doc. */
   readonly page = { strokes: [] as Stroke[] };
-  readonly history = new History<Stroke>();
+  doc!: NoteDoc;
+  private yStrokes: Y.Array<YStroke> | null = null;
+  /** Derived render data per stored stroke; Y.Maps are stable, so this survives undo and redo. */
+  private derived = new WeakMap<YStroke, Stroke>();
   readonly latency = new LatencyMeter();
   readonly renderer: Renderer;
   view: View = IDENTITY;
@@ -94,8 +98,53 @@ export class InkEngine {
     canvas.addEventListener("webglcontextrestored", this.onRestore);
     window.addEventListener("keydown", this.onKey);
     window.addEventListener("keyup", this.onKey);
+    this.load(NoteDoc.create());
     this.resize();
   }
+
+  /** Shows another document (a tab switch), at the given view. */
+  load(doc: NoteDoc, view: View = IDENTITY) {
+    this.active = this.erasing = null;
+    this.yStrokes?.unobserve(this.onStrokes);
+    // Undo/redo stacks change after a transaction's observers run, so they report separately.
+    (this.doc as NoteDoc | undefined)?.undo.off("stack-item-added", this.changed);
+    (this.doc as NoteDoc | undefined)?.undo.off("stack-item-popped", this.changed);
+    doc.undo.on("stack-item-added", this.changed);
+    doc.undo.on("stack-item-popped", this.changed);
+    this.doc = doc;
+    this.yStrokes = doc.strokes();
+    this.yStrokes.observe(this.onStrokes);
+    this.page.strokes = this.yStrokes.map(this.derive);
+    this.view = view;
+    this.renderer.setView(view);
+    this.invalidate();
+  }
+
+  private derive = (m: YStroke): Stroke => {
+    let s = this.derived.get(m);
+    if (!s) this.derived.set(m, (s = fromY(m)));
+    return s;
+  };
+
+  /** Any change to the stored strokes: local, undo/redo, or (later) remote. */
+  private onStrokes = (ev: Y.YArrayEvent<YStroke>) => {
+    const before = this.page.strokes.length;
+    this.page.strokes = ev.target.map(this.derive);
+    let kept = 0;
+    let removed = 0;
+    for (const d of ev.changes.delta) {
+      kept += d.retain ?? 0;
+      removed += d.delete ?? 0;
+    }
+    const appended = removed === 0 && kept === before && !!ev.changes.delta.at(-1)?.insert;
+    if (appended && !this.layerDirty && !this.viewStale) {
+      for (const s of this.page.strokes.slice(before)) this.renderer.append({ ...s, brush: BRUSHES[s.brush] });
+      this.schedule();
+      this.changed();
+    } else {
+      this.invalidate();
+    }
+  };
 
   destroy() {
     this.ro.disconnect();
@@ -111,8 +160,8 @@ export class InkEngine {
       color: this.color,
       size: this.size,
       pressure: this.pressure,
-      canUndo: this.history.canUndo,
-      canRedo: this.history.canRedo,
+      canUndo: this.doc.undo.canUndo(),
+      canRedo: this.doc.undo.canRedo(),
       view: this.view,
       drawing: !!(this.active || this.erasing),
       strokes: this.page.strokes.length,
@@ -128,12 +177,12 @@ export class InkEngine {
 
   undo() {
     if (this.active || this.erasing) return;
-    if (this.history.undo(this.page)) this.invalidate();
+    this.doc.undo.undo();
   }
 
   redo() {
     if (this.active || this.erasing) return;
-    if (this.history.redo(this.page)) this.invalidate();
+    this.doc.undo.redo();
   }
 
   /** Back to 100% and upright, keeping the screen centre fixed. */
@@ -203,9 +252,9 @@ export class InkEngine {
     this.render();
   };
 
-  private changed() {
+  private changed = () => {
     this.onChange(this.state);
-  }
+  };
 
   // ---- input -----------------------------------------------------------
 
@@ -249,7 +298,8 @@ export class InkEngine {
     const erase =
       this.tool === "eraser" || e.button === 5 || (e.buttons & 32) !== 0 || (e.pointerType === "pen" && (e.buttons & 2) !== 0);
     if (erase) {
-      this.erasing = { pointerId: e.pointerId, op: { kind: "remove", items: [] }, last: p };
+      this.doc.undo.stopCapturing(); // one gesture, one undo step
+      this.erasing = { pointerId: e.pointerId, last: p };
       this.eraseAlong(p);
     } else {
       this.begin(e);
@@ -348,7 +398,6 @@ export class InkEngine {
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
     if (this.erasing?.pointerId === e.pointerId) {
-      if (this.erasing.op.items.length) this.history.record(this.erasing.op);
       this.erasing = null;
       this.changed();
       return;
@@ -361,11 +410,10 @@ export class InkEngine {
     s.stamps = a.emitter.stamps;
     s.count = a.emitter.count;
     s.bbox = a.emitter.bbox;
-    const op: Op<Stroke> = { kind: "add", items: [{ stroke: s, index: this.page.strokes.length }] };
-    apply(this.page, op);
-    this.history.record(op);
-    if (this.layerDirty || this.viewStale) this.layerDirty = true;
-    else this.renderer.append({ ...s, brush: a.emitter.brush });
+    const m = toY(s);
+    this.derived.set(m, s); // already stamped: don't derive again
+    this.doc.undo.stopCapturing();
+    this.doc.ydoc.transact(() => this.yStrokes!.push([m]), LOCAL); // onStrokes appends it to the layer
     this.render();
     this.changed();
   };
@@ -396,20 +444,19 @@ export class InkEngine {
     const [x0, y0] = toWorld(this.view, ...er.last);
     const [x1, y1] = toWorld(this.view, ...p);
     const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / rad));
-    let hit = false;
-    for (let k = 0; k <= steps; k++) {
-      const x = x0 + ((x1 - x0) * k) / steps;
-      const y = y0 + ((y1 - y0) * k) / steps;
-      for (let i = this.page.strokes.length - 1; i >= 0; i--) {
-        const s = this.page.strokes[i];
-        if (!hitStroke(s, x, y, rad)) continue;
-        this.page.strokes.splice(i, 1);
-        er.op.items.push({ stroke: s, index: i });
-        hit = true;
+    const hits: number[] = [];
+    for (let i = this.page.strokes.length - 1; i >= 0; i--) {
+      const s = this.page.strokes[i];
+      for (let k = 0; k <= steps; k++) {
+        if (hitStroke(s, x0 + ((x1 - x0) * k) / steps, y0 + ((y1 - y0) * k) / steps, rad)) {
+          hits.push(i);
+          break;
+        }
       }
     }
     er.last = p;
-    if (hit) this.invalidate();
+    // Descending, so each index is still valid when its turn comes.
+    if (hits.length) this.doc.ydoc.transact(() => hits.forEach((i) => this.yStrokes!.delete(i, 1)), LOCAL);
   }
 
   private onWheel = (e: WheelEvent) => {
