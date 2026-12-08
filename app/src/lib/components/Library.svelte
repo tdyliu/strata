@@ -236,6 +236,12 @@
             <label><input type="radio" name="pen-eraser" checked={store.prefs.penEraser === "stroke"} onchange={() => store.setPref("penEraser", "stroke")} />Delete whole strokes</label>
           </fieldset>
           <fieldset>
+            <legend>Fingers on the canvas</legend>
+            <label><input type="radio" name="finger" checked={store.prefs.finger === "auto"} onchange={() => store.setPref("finger", "auto")} />Draw until a pen is used, then navigate</label>
+            <label><input type="radio" name="finger" checked={store.prefs.finger === "draw"} onchange={() => store.setPref("finger", "draw")} />Always draw</label>
+            <label><input type="radio" name="finger" checked={store.prefs.finger === "navigate"} onchange={() => store.setPref("finger", "navigate")} />Only navigate</label>
+          </fieldset>
+          <fieldset>
             <legend>Brush images</legend>
             <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "standard"} onchange={() => store.setPref("imageQuality", "standard")} />Standard (faster, less memory)</label>
             <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "high"} onchange={() => store.setPref("imageQuality", "high")} />High detail</label>

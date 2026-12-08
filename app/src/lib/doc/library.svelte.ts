@@ -17,10 +17,12 @@ interface Prefs {
   penEraser: "partial" | "stroke";
   /** Frame rate cap for panning and zooming; 0 = the display's own rate. */
   fps: number;
+  /** Fingers: draw until a pen is seen (auto), always draw, or only navigate. */
+  finger: "auto" | "draw" | "navigate";
 }
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penEraser: "partial", fps: 0 };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penEraser: "partial", fps: 0, finger: "auto" };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
   } catch {

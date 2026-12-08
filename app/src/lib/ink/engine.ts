@@ -9,6 +9,7 @@ import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
 import * as Y from "yjs";
 import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
+import { TouchTracker, type GestureEvent } from "./gestures";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
@@ -39,6 +40,8 @@ export interface EngineState {
   activeLayer: string;
   /** Set for a moment after a pen-down on a locked or hidden layer drew nothing. */
   blocked: "locked" | "hidden" | null;
+  /** Net undo (negative) or redo steps of a two-finger scrub in progress. */
+  scrub: number | null;
   /** At the reset zoom (page width fitted, or 100% on an infinite canvas) and upright. */
   fitted: boolean;
 }
@@ -137,6 +140,15 @@ export class InkEngine {
   activeLayer: string | null = null;
   private blocked: "locked" | "hidden" | null = null;
   private blockTimer = 0;
+  /** Fingers: draw until a pen is seen (auto), always draw, or only navigate. */
+  fingerMode: "auto" | "draw" | "navigate" = "auto";
+  /** A still one-finger hold on the canvas (screen px): the tool wheel. */
+  onHold: ((x: number, y: number) => void) | null = null;
+  private tracker = new TouchTracker((g) => this.onGesture(g));
+  private tickTimer = 0;
+  /** View when the first finger of this touch run landed; a tap puts it back. */
+  private touchView: View = IDENTITY;
+  private scrub: number | null = null;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -284,6 +296,8 @@ export class InkEngine {
     this.ro.disconnect();
     cancelAnimationFrame(this.frame);
     clearTimeout(this.settle);
+    clearInterval(this.tickTimer);
+    clearTimeout(this.blockTimer);
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("keyup", this.onKey);
     this.renderer.release();
@@ -309,6 +323,7 @@ export class InkEngine {
       layers: this.page?.layers ?? [],
       activeLayer: this.page ? this.layerFor(this.page).id : "base",
       blocked: this.blocked,
+      scrub: this.scrub,
     };
   }
 
@@ -323,7 +338,7 @@ export class InkEngine {
     return !pg.layers.find((l) => l.id === id)?.locked;
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser" | "maxFps" | "activeLayer">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser" | "maxFps" | "activeLayer" | "fingerMode">>) {
     Object.assign(this, patch);
     if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
@@ -464,6 +479,10 @@ export class InkEngine {
     e.preventDefault();
     const p = this.local(e);
     if (e.pointerType === "touch") {
+      if (this.touches.size === 0) this.touchView = this.view;
+      this.tracker.down(e.pointerId, p[0], p[1], e.timeStamp, e.width, e.height);
+      if (!this.tickTimer) this.tickTimer = window.setInterval(() => this.tracker.tick(performance.now()), 50);
+      if (this.tracker.isPalm(e.pointerId)) return; // a palm: ignored for its whole life
       this.touches.set(e.pointerId, p);
       if (this.touches.size === 2 && !this.erasing && this.active?.pointerType !== "pen") {
         this.active = null; // a finger stroke becomes a pinch: drop it
@@ -474,12 +493,13 @@ export class InkEngine {
         return;
       }
       if (this.touches.size > 1 || this.active || this.erasing || this.gesture) return;
-      if (this.penSeen) {
+      if (this.fingerMode === "navigate" || (this.fingerMode === "auto" && this.penSeen)) {
         this.panning = { pointerId: e.pointerId, last: p }; // one finger pans once a pen is in play
         return;
       }
     } else if (e.pointerType === "pen") {
       this.penSeen = true;
+      this.tracker.penDown();
       // A palm landed first: whatever it started (stroke, pan, pinch) yields to the pen.
       if (this.active?.pointerType === "touch") this.active = null;
       if (this.panning && this.touches.has(this.panning.pointerId)) this.panning = null;
@@ -593,7 +613,10 @@ export class InkEngine {
 
   private onMove = (e: PointerEvent) => {
     if (e.pointerType === "touch" && this.touches.has(e.pointerId)) {
-      this.touches.set(e.pointerId, this.local(e));
+      const lp = this.local(e);
+      this.touches.set(e.pointerId, lp);
+      this.tracker.move(e.pointerId, lp[0], lp[1], e.timeStamp);
+      if (this.scrub !== null) return; // a scrub owns the fingers: no pinch
       if (this.gesture) {
         const [ia, ib] = this.gesture.ids;
         const sa = this.touches.get(ia);
@@ -623,6 +646,7 @@ export class InkEngine {
   };
 
   private onUp = (e: PointerEvent) => {
+    this.touchUp(e);
     this.touches.delete(e.pointerId);
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
@@ -654,6 +678,7 @@ export class InkEngine {
   };
 
   private onCancel = (e: PointerEvent) => {
+    this.touchUp(e);
     this.touches.delete(e.pointerId);
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
@@ -664,6 +689,50 @@ export class InkEngine {
       this.changed();
     }
   };
+
+  private touchUp(e: PointerEvent) {
+    if (e.pointerType !== "touch") return;
+    this.tracker.up(e.pointerId, e.timeStamp);
+    if (this.tracker.count === 0 && this.touches.size <= 1) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = 0;
+    }
+  }
+
+  private onGesture(g: GestureEvent) {
+    switch (g.kind) {
+      case "tap":
+        // The pinch began at once for responsiveness; a tap means it never should have moved.
+        this.gesture = this.panning = null;
+        this.setView(this.touchView);
+        if (g.fingers === 2) this.undo();
+        else this.redo();
+        break;
+      case "scrub-start":
+        this.gesture = this.panning = null;
+        this.setView(this.touchView);
+        this.scrub = 0;
+        this.changed();
+        break;
+      case "scrub":
+        for (let k = 0; k < Math.abs(g.steps); k++) {
+          if (g.steps < 0) this.undo();
+          else this.redo();
+        }
+        this.scrub! += g.steps;
+        this.changed();
+        break;
+      case "scrub-end":
+        this.scrub = null;
+        this.changed();
+        break;
+      case "hold":
+        if (this.active || this.erasing || !this.onHold) return;
+        this.panning = null;
+        this.onHold(g.x, g.y);
+        break;
+    }
+  }
 
   private startGesture() {
     const [ia, ib] = [...this.touches.keys()];

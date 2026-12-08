@@ -52,3 +52,16 @@ describe("camera", () => {
     expect(n.angle).toBeCloseTo(0);
   });
 });
+
+describe("pinch snaps to right angles", () => {
+  const at = (deg: number) => {
+    const a = (deg * Math.PI) / 180;
+    return pinch([0, 0], [100, 0], [0, 0], [100 * Math.cos(a), 100 * Math.sin(a)], true).angle;
+  };
+  it("snaps within 4° of 90, 180 and -90", () => {
+    expect(at(88)).toBeCloseTo(Math.PI / 2);
+    expect(Math.abs(at(178))).toBeCloseTo(Math.PI);
+    expect(at(-93)).toBeCloseTo(-Math.PI / 2);
+    expect(at(84)).toBeCloseTo((84 * Math.PI) / 180);
+  });
+});

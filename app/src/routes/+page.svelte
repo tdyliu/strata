@@ -83,7 +83,7 @@
   // Drawing options from the library's options menu.
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
-    engine?.set({ penEraser: library.prefs.penEraser, maxFps: library.prefs.fps });
+    engine?.set({ penEraser: library.prefs.penEraser, maxFps: library.prefs.fps, fingerMode: library.prefs.finger });
   });
   // Pen-down on the page closes the picker.
   $effect(() => {
@@ -276,6 +276,11 @@
     </div>
 
     <div class="corner">
+      {#if s.scrub !== null}
+        <output class="view" aria-live="polite">
+          {s.scrub < 0 ? `Undo ${-s.scrub}` : s.scrub > 0 ? `Redo ${s.scrub}` : "Drag left to undo, right to redo"}
+        </output>
+      {/if}
       {#if !s.fitted}
         <button class="view" title="Reset view (Ctrl+0)" onclick={() => engine?.resetView()}>
           <span>{zoom}%</span>{#if degrees !== 0}<span>{degrees}°</span>{/if}
