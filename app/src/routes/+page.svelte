@@ -12,6 +12,7 @@
   import Library from "$lib/components/Library.svelte";
   import PageManager from "$lib/components/PageManager.svelte";
   import ShapeHandles from "$lib/components/ShapeHandles.svelte";
+  import SelectionOverlay from "$lib/components/SelectionOverlay.svelte";
   import { LibraryStore } from "$lib/doc/library.svelte";
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
@@ -92,6 +93,10 @@
   });
 
   function tapSlot(id: string) {
+    if (s?.tool === "lasso") {
+      engine?.set({ tool: "pen" });
+      if (brushes.active === id) return;
+    }
     if (brushes.active === id) showBrushes = !showBrushes;
     else brushes.active = id;
   }
@@ -171,6 +176,15 @@
         engine.goToPage(engine.state.page + (e.key === "PageDown" ? 1 : -1));
       } else if (e.key === "Escape" && engine?.state.shape) {
         engine.editShape(null);
+      } else if (e.key === "Escape" && engine?.state.selection) {
+        engine.select(null);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && engine?.state.selection && !(e.target instanceof HTMLInputElement)) {
+        engine.selectionAction({ kind: "delete" });
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && engine?.state.selection) {
+        e.preventDefault();
+        engine.selectionAction({ kind: "duplicate" });
+      } else if (!e.ctrlKey && !e.metaKey && !(e.target instanceof HTMLInputElement) && e.key.toLowerCase() === "l" && engine) {
+        engine.set({ tool: engine.tool === "lasso" ? "pen" : "lasso" });
       } else if (!e.ctrlKey && !e.metaKey && engine && (e.key === "[" || e.key === "]")) {
         engine.set({ size: clampSize(engine.size + (e.key === "]" ? 1 : -1)) });
       }
@@ -228,7 +242,7 @@
         {#each slots as b (b.id)}
           <button
             class="tool"
-            aria-pressed={brushes.active === b.id}
+            aria-pressed={brushes.active === b.id && s.tool !== "lasso"}
             aria-expanded={brushes.active === b.id ? showBrushes : undefined}
             aria-label={b.def.name}
             title={brushes.active === b.id ? `${b.def.name}: tap again for all brushes` : b.def.name}
@@ -237,6 +251,15 @@
             <BrushSample def={b.def} color={s.color} size={s.size} pressure={s.pressure} />
           </button>
         {/each}
+        <button
+          class="tool"
+          aria-pressed={s.tool === "lasso"}
+          aria-label="Lasso"
+          title="Lasso: select, move, scale, rotate (L)"
+          onclick={() => engine?.set({ tool: s?.tool === "lasso" ? "pen" : "lasso" })}
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5c-5 0-8 2.2-8 5s3 5 8 5 8-2.2 8-5-3-5-8-5Z" stroke-dasharray="3 2.5" /><path d="M8 14.5c-1 1.5-1 3 .5 4.5" /></svg>
+        </button>
       </div>
 
       <div class="swatches" role="group" aria-label="Ink colour">
@@ -299,6 +322,7 @@
   </div>
 
   <ShapeHandles {engine} {s} />
+  <SelectionOverlay {engine} {s} color={s.color} brush={brushes.def ?? null} />
 
   {#if showBrushes && s}
     <BrushPicker

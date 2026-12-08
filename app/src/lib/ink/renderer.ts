@@ -266,11 +266,11 @@ precision highp float;
 uniform sampler2D uTex;
 uniform mat3 uM;    // current device px -> layer device px (identity when the layer is fresh)
 uniform vec2 uSize;
-uniform vec3 uPaper;
+uniform vec4 uOutside; // paper for the layer; transparent for a selection
 out vec4 o;
 void main() {
   vec2 q = (uM * vec3(gl_FragCoord.x, uSize.y - gl_FragCoord.y, 1.0)).xy;
-  if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, uSize))) { o = vec4(uPaper, 1.0); return; }
+  if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, uSize))) { o = uOutside; return; }
   o = texture(uTex, vec2(q.x / uSize.x, 1.0 - q.y / uSize.y));
 }`;
 
@@ -308,6 +308,9 @@ export class Renderer {
   private scratch!: Target;
   /** Translucent layers draw here before compositing; created on first use. */
   private group?: Target;
+  /** A selection's picture, and the world to device matrix it was drawn with. */
+  private sel?: Target;
+  private selMat = viewMatrix(IDENTITY, 1);
   private cache = new WeakMap<Float32Array, { buf: WebGLBuffer; count: number }>();
   private colors = new Map<string, number[]>();
   /** Tip and grain PNGs by sha, kept so textures survive a context restore. */
@@ -355,7 +358,7 @@ export class Renderer {
       "uRule", "uGrid", "uDots", "uMargin", "uFooter", "uStaff",
     ]);
     this.composite = program(gl, FULL_VS, COMPOSITE_FS, ["uCov", "uOpacity"]);
-    this.blit = program(gl, FULL_VS, BLIT_FS, ["uTex", "uM", "uSize", "uPaper"]);
+    this.blit = program(gl, FULL_VS, BLIT_FS, ["uTex", "uM", "uSize", "uOutside"]);
     this.vao = gl.createVertexArray()!;
     this.stream = gl.createBuffer()!;
     gl.bindVertexArray(this.vao);
@@ -365,7 +368,7 @@ export class Renderer {
     }
     this.layer = target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
     this.scratch = target(gl, gl.RGBA8, this.w, this.h);
-    this.group = undefined;
+    this.group = this.sel = undefined;
   }
 
   get size() {
@@ -380,12 +383,12 @@ export class Renderer {
     this.w = this.canvas.width = w;
     this.h = this.canvas.height = h;
     this.dpr = dpr;
-    for (const t of [this.layer, this.scratch, this.group]) {
+    for (const t of [this.layer, this.scratch, this.group, this.sel]) {
       if (!t) continue;
       gl.deleteTexture(t.tex);
       gl.deleteFramebuffer(t.fbo);
     }
-    this.group = undefined;
+    this.group = this.sel = undefined;
     this.layer = target(gl, gl.RGBA8, w, h, gl.LINEAR);
     this.scratch = target(gl, gl.RGBA8, w, h);
     this.setView(this.view);
@@ -475,6 +478,23 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  /**
+   * Draws a selection's strokes, untransformed, into their own screen-sized picture. While the
+   * selection is dragged, `present` shows that picture under the drag transform instead of
+   * redrawing every stroke each frame.
+   */
+  drawSelection(items: Iterable<DrawItem>) {
+    const gl = this.gl;
+    this.sel ??= target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sel.fbo);
+    gl.viewport(0, 0, this.w, this.h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.selMat = this.mat.slice();
+    for (const it of items) this.draw(this.sel, { ...it, def: it.def.blend === "multiply" ? { ...it.def, blend: "normal" } : it.def }, true);
+  }
+
   /** Add one finished stroke to the committed layer. */
   append(item: DrawItem) {
     this.draw(this.layer, item, true);
@@ -485,7 +505,7 @@ export class Renderer {
    * since the last rebuild, the layer is resampled under the new view (cheap, a bit
    * soft) until the caller rebuilds it.
    */
-  present(active: DrawItem[]) {
+  present(active: DrawItem[], selXf: Float32Array | null = null) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.w, this.h);
@@ -498,8 +518,19 @@ export class Renderer {
     gl.uniform1i(this.blit.u.uTex, 0);
     gl.uniformMatrix3fv(this.blit.u.uM, false, mul3(this.layerMat, this.inv));
     gl.uniform2f(this.blit.u.uSize, this.w, this.h);
-    gl.uniform3fv(this.blit.u.uPaper, this.backdrop);
+    gl.uniform4f(this.blit.u.uOutside, this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (selXf && this.sel) {
+      // Moving a selection: show its cached picture under the drag transform (world space).
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindTexture(gl.TEXTURE_2D, this.sel.tex);
+      gl.uniformMatrix3fv(this.blit.u.uM, false, mul3(this.selMat, mul3(inv3(selXf), this.inv)));
+      gl.uniform4f(this.blit.u.uOutside, 0, 0, 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+    }
     for (const it of active) if (it.count) this.draw(null, it, false);
     gl.flush();
   }
@@ -672,6 +703,13 @@ function xfBounds(m: Float32Array, b: ArrayLike<number>): number[] {
     x0 = Math.min(x0, tx); y0 = Math.min(y0, ty); x1 = Math.max(x1, tx); y1 = Math.max(y1, ty);
   }
   return [x0, y0, x1, y1];
+}
+
+/** Inverse of a column-major 3x3 affine. */
+function inv3(m: Float32Array): Float32Array {
+  const det = m[0] * m[4] - m[1] * m[3] || 1e-12;
+  const a = m[4] / det, b = -m[1] / det, c = -m[3] / det, d = m[0] / det;
+  return new Float32Array([a, b, 0, c, d, 0, -(a * m[6] + c * m[7]), -(b * m[6] + d * m[7]), 1]);
 }
 
 /** Column-major 3x3 product a * b. */

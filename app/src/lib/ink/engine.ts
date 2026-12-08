@@ -11,6 +11,10 @@ import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note"
 import { LatencyMeter } from "./latency";
 import { TouchTracker, type GestureEvent } from "./gestures";
 import { holdDetector, recognize, shapePoints, transformShape, type ShapeSpec } from "./shapes";
+import {
+  IDENT, apply, applyPoints, compose, handleAt, invert, lassoPick, rotateAbout, scaleAbout, selectionBox, translate, uniformScale,
+  type Affine, type Box, type Handle,
+} from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
@@ -19,7 +23,22 @@ import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } f
 
 type Curve = (p: number) => number;
 /** Until the brush library (phase 4, task 10), tools are the three v0.3 brushes. */
-export type Tool = keyof typeof LEGACY | "eraser";
+export type Tool = keyof typeof LEGACY | "eraser" | "lasso";
+
+/** Selected strokes on one page, their page-local bounds, and the transform being dragged. */
+export interface Selection {
+  page: number;
+  ids: string[];
+  box: Box;
+  xf: Affine;
+}
+
+export type SelectionAction =
+  | { kind: "color"; color: string }
+  | { kind: "brush"; def: BrushDef }
+  | { kind: "duplicate" }
+  | { kind: "delete" }
+  | { kind: "layer"; layer: string };
 
 export interface EngineState {
   tool: Tool;
@@ -45,6 +64,9 @@ export interface EngineState {
   scrub: number | null;
   /** A snapped shape with its handles showing. */
   shape: ShapeEdit | null;
+  /** The lasso being drawn (screen px), and the current selection. */
+  lasso: [number, number][] | null;
+  selection: Selection | null;
   /** At the reset zoom (page width fitted, or 100% on an infinite canvas) and upright. */
   fitted: boolean;
 }
@@ -175,6 +197,11 @@ export class InkEngine {
   private excluded = new Set<string>();
   /** Live copies drawn over the layer every frame. */
   private overlay: DrawItem[] = [];
+  private lassoing: { pointerId: number; page: PageView; pts: number[]; screen: [number, number][] } | null = null;
+  private sel: Selection | null = null;
+  /** The selection's cached picture needs redrawing. */
+  private selDirty = false;
+  private selDrag: { pointerId: number; handle: Handle; start: Vec; xf0: Affine } | null = null;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -289,6 +316,7 @@ export class InkEngine {
     for (const ev of events) if (ev.target instanceof Y.Map) this.derived.delete(ev.target as YStroke);
     const old = this.pages;
     this.sync();
+    this.refreshSelection();
     const ed = this.shapeEdit;
     if (ed) {
       const s = this.pages[ed.page]?.strokes.find((x) => x.id === ed.id);
@@ -357,6 +385,8 @@ export class InkEngine {
       blocked: this.blocked,
       scrub: this.scrub,
       shape: this.shapeEdit,
+      lasso: this.lassoing ? this.lassoing.screen : null,
+      selection: this.sel,
     };
   }
 
@@ -477,9 +507,16 @@ export class InkEngine {
     if (this.layerDirty || (this.viewStale && (this.active || this.erasing))) {
       this.renderer.rebuild(this.pageDraws(), this.groups());
       this.layerDirty = this.viewStale = false;
+      this.selDirty = true;
       clearTimeout(this.settle);
     }
-    this.renderer.present(this.active ? [...this.overlay, this.active.shown] : this.overlay);
+    if (this.sel && this.selDirty) {
+      const pg = this.pages[this.sel.page];
+      const ids = new Set(this.sel.ids);
+      this.renderer.drawSelection(pg ? pg.strokes.filter((x) => ids.has(x.id)).map((x) => this.item(x, pg)) : []);
+      this.selDirty = false;
+    }
+    this.renderer.present(this.active ? [...this.overlay, this.active.shown] : this.overlay, this.selWorldXf());
     if (this.pendingInput >= 0) {
       this.latency.add(performance.now() - this.pendingInput);
       this.pendingInput = -1;
@@ -541,6 +578,7 @@ export class InkEngine {
       this.gesture = null;
     }
     if (this.shapeEdit && e.pointerType !== "touch") this.editShape(null);
+    if (this.sel && this.tool !== "lasso" && e.pointerType !== "touch") this.select(null);
     if (e.pointerType === "mouse" && (e.button === 1 || (e.button === 0 && this.space))) {
       this.canvas.setPointerCapture(e.pointerId);
       this.panning = { pointerId: e.pointerId, last: p };
@@ -552,6 +590,11 @@ export class InkEngine {
     // The pen's own erasers follow the penEraser option at a fixed screen size; an eraser brush
     // brings its own mode and size.
     const pen = e.button === 5 || (e.buttons & 32) !== 0 || (e.pointerType === "pen" && (e.buttons & 2) !== 0);
+    if (this.tool === "lasso" && !pen) {
+      this.lassoDown(e, p);
+      this.changed();
+      return;
+    }
     const hard = this.tool === "eraser" ? "stroke" : pen ? this.penEraser : null;
     const brushErase = hard ? null : (this.brush?.eraser ?? null);
     if (hard || brushErase) {
@@ -677,6 +720,22 @@ export class InkEngine {
       for (const ce of coalesced(e)) this.eraseAlong(this.local(ce));
       return;
     }
+    if (this.lassoing?.pointerId === e.pointerId) {
+      const l = this.lassoing;
+      const [ox, oy] = origin(l.page.rect);
+      for (const ce of coalesced(e)) {
+        const q = this.local(ce);
+        const [wx, wy] = toWorld(this.view, ...q);
+        l.pts.push(wx - ox, wy - oy);
+        l.screen.push(q);
+      }
+      this.changed();
+      return;
+    }
+    if (this.selDrag?.pointerId === e.pointerId) {
+      this.dragSelection(this.local(e), e.shiftKey);
+      return;
+    }
     const a = this.active;
     if (a?.pointerId !== e.pointerId) return;
     if (a.shape) {
@@ -705,6 +764,15 @@ export class InkEngine {
       this.changed();
       return;
     }
+    if (this.lassoing?.pointerId === e.pointerId) {
+      this.finishLasso();
+      return;
+    }
+    if (this.selDrag?.pointerId === e.pointerId) {
+      this.selDrag = null;
+      this.commitSelection();
+      return;
+    }
     const a = this.active;
     if (a?.pointerId !== e.pointerId) return;
     this.active = null;
@@ -728,6 +796,185 @@ export class InkEngine {
     this.render();
     this.changed();
   };
+
+  // ---- lasso and selection ---------------------------------------------------
+
+  private lassoDown(e: PointerEvent, p: Vec) {
+    const sel = this.sel;
+    if (sel) {
+      const pg = this.pages[sel.page];
+      const h = pg ? handleAt(sel.box, sel.xf, this.view, p[0], p[1], origin(pg.rect)) : null;
+      if (h) {
+        this.selDrag = { pointerId: e.pointerId, handle: h, start: toWorld(this.view, ...p), xf0: sel.xf };
+        return;
+      }
+      this.select(null);
+    }
+    const [wx, wy] = toWorld(this.view, ...p);
+    const i = pageAt(this.pages.map((q) => q.rect), wx, wy);
+    if (i < 0) {
+      this.panning = { pointerId: e.pointerId, last: p };
+      return;
+    }
+    const pg = this.pages[i];
+    const [ox, oy] = origin(pg.rect);
+    this.lassoing = { pointerId: e.pointerId, page: pg, pts: [wx - ox, wy - oy], screen: [p] };
+  }
+
+  private finishLasso() {
+    const l = this.lassoing!;
+    this.lassoing = null;
+    const i = this.pages.findIndex((q) => q.y === l.page.y);
+    const pg = this.pages[i];
+    if (!pg) return this.changed();
+    let len = 0;
+    for (let k = 1; k < l.screen.length; k++) len += Math.hypot(l.screen[k][0] - l.screen[k - 1][0], l.screen[k][1] - l.screen[k - 1][1]);
+    if (len < 8) {
+      // A tap: bring back a shape's handles.
+      const [x, y] = l.pts;
+      const hit = [...pg.strokes].reverse().find((x2) => x2.shape && this.editable(pg, x2) && hitStroke(x2, x, y, 6 / this.view.scale));
+      if (hit && this.shapesEditable) this.editShape({ page: i, id: hit.id, spec: hit.shape! });
+      return this.changed();
+    }
+    const ids = lassoPick(l.pts, pg.strokes.filter((x2) => this.editable(pg, x2)));
+    this.select(ids.length ? { page: i, ids } : null);
+  }
+
+  /** Selects strokes on a page (or clears the selection). Selected strokes leave the layer and draw from their own picture. */
+  select(next: { page: number; ids: string[] } | null) {
+    if (this.sel) for (const id of this.sel.ids) this.excluded.delete(id);
+    this.sel = null;
+    const pg = next && this.pages[next.page];
+    const want = new Set(next?.ids ?? []);
+    const strokes = pg ? pg.strokes.filter((x) => want.has(x.id)) : [];
+    if (strokes.length) {
+      this.sel = { page: next!.page, ids: strokes.map((x) => x.id), box: selectionBox(strokes), xf: IDENT };
+      for (const id of this.sel.ids) this.excluded.add(id);
+      this.selDirty = true;
+    }
+    this.invalidate();
+  }
+
+  /** After any document change: drop selected strokes that are gone, and refit the box. */
+  private refreshSelection() {
+    const sel = this.sel;
+    if (!sel || this.selDrag) return;
+    const pg = this.pages[sel.page];
+    const want = new Set(sel.ids);
+    const have = pg ? pg.strokes.filter((x) => want.has(x.id)) : [];
+    if (!have.length) {
+      for (const id of sel.ids) this.excluded.delete(id);
+      this.sel = null;
+      return;
+    }
+    sel.ids = have.map((x) => x.id);
+    sel.box = selectionBox(have);
+    this.selDirty = true;
+  }
+
+  /** The selection's drag transform in world space, for the renderer; null when nothing is selected. */
+  private selWorldXf(): Affine | null {
+    const sel = this.sel;
+    const pg = sel && this.pages[sel.page];
+    if (!sel || !pg) return null;
+    const [ox, oy] = origin(pg.rect);
+    return compose(translate(ox, oy), compose(sel.xf, translate(-ox, -oy)));
+  }
+
+  private dragSelection(q: Vec, shift: boolean) {
+    const d = this.selDrag!;
+    const sel = this.sel!;
+    const pg = this.pages[sel.page];
+    if (!pg) return;
+    const [ox, oy] = origin(pg.rect);
+    const [wx, wy] = toWorld(this.view, ...q);
+    const p: Vec = [wx - ox, wy - oy];
+    const s0: Vec = [d.start[0] - ox, d.start[1] - oy];
+    const b = sel.box;
+    if (d.handle === "move") {
+      sel.xf = compose(translate(p[0] - s0[0], p[1] - s0[1]), d.xf0);
+    } else if (d.handle === "rotate") {
+      const c = apply(d.xf0, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+      let a = Math.atan2(p[1] - c[1], p[0] - c[0]) - Math.atan2(s0[1] - c[1], s0[0] - c[0]);
+      if (shift) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
+      sel.xf = compose(rotateAbout(c[0], c[1], a), d.xf0);
+    } else {
+      // Scale about the opposite corner, in the box's own (possibly rotated) frame.
+      const opp: Vec = { nw: [b.x1, b.y1], ne: [b.x0, b.y1], se: [b.x0, b.y0], sw: [b.x1, b.y0] }[d.handle] as Vec;
+      const inv = invert(d.xf0);
+      const pl = apply(inv, p[0], p[1]);
+      const sl = apply(inv, s0[0], s0[1]);
+      let sx: number, sy: number;
+      if (shift) {
+        sx = (pl[0] - opp[0]) / (sl[0] - opp[0] || 1e-6);
+        sy = (pl[1] - opp[1]) / (sl[1] - opp[1] || 1e-6);
+      } else sx = sy = Math.hypot(pl[0] - opp[0], pl[1] - opp[1]) / (Math.hypot(sl[0] - opp[0], sl[1] - opp[1]) || 1e-6);
+      sel.xf = compose(d.xf0, scaleAbout(opp[0], opp[1], Math.max(0.02, sx), Math.max(0.02, sy)));
+    }
+    this.schedule();
+    this.changed();
+  }
+
+  /** Writes the dragged transform into the strokes (one undo step); onto another page if the box centre moved there. */
+  private commitSelection() {
+    const sel = this.sel;
+    if (!sel || sel.xf.every((v, i) => Math.abs(v - IDENT[i]) < 1e-6)) return this.changed();
+    const pg = this.pages[sel.page];
+    const xf = sel.xf;
+    const k = uniformScale(xf);
+    const uniform = Math.abs(Math.hypot(xf[0], xf[1]) - Math.hypot(xf[3], xf[4])) < 1e-4;
+    const want = new Set(sel.ids);
+    const edits = pg.strokes
+      .filter((x) => want.has(x.id))
+      .map((x) => ({ id: x.id, points: applyPoints(xf, x.points), size: x.size * k, shape: x.shape ? (uniform ? transformShape(x.shape, xf) : null) : undefined }));
+    const off = origin(pg.rect);
+    const b = sel.box;
+    const [cx, cy] = apply(xf, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+    const to = pageAt(this.pages.map((q) => q.rect), cx + off[0], cy + off[1]);
+    const ids = sel.ids;
+    const from = sel.page;
+    this.select(null);
+    this.doc.group(() => {
+      this.doc.rewriteStrokes(from, edits);
+      if (to >= 0 && to !== from) {
+        const o2 = origin(this.pages[to].rect);
+        this.doc.rehome(from, to, ids, off[0] - o2[0], off[1] - o2[1]);
+      }
+    });
+    this.select({ page: to >= 0 ? to : from, ids });
+  }
+
+  /** Acts on the selection from its action bar. */
+  selectionAction(a: SelectionAction) {
+    const sel = this.sel;
+    if (!sel) return;
+    const { page, ids } = sel;
+    switch (a.kind) {
+      case "color":
+        this.doc.restyle(page, ids, { color: a.color });
+        break;
+      case "brush":
+        this.doc.group(() => this.doc.restyle(page, ids, { brush: useBrush(this.doc.ydoc, a.def) }));
+        break;
+      case "duplicate":
+        this.select({ page, ids: this.doc.duplicateStrokes(page, ids, 16, 16) });
+        break;
+      case "delete":
+        this.select(null);
+        this.doc.deleteStrokes(page, ids);
+        break;
+      case "layer":
+        this.doc.moveToLayer(page, ids, a.layer);
+        this.select({ page, ids });
+        break;
+    }
+  }
+
+  /** Page origin in world units, for overlays. */
+  pageOrigin(i: number): [number, number] | null {
+    const pg = this.pages[i];
+    return pg ? origin(pg.rect) : null;
+  }
 
   // ---- shapes ------------------------------------------------------------
 
@@ -839,6 +1086,11 @@ export class InkEngine {
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
     if (this.erasing?.pointerId === e.pointerId) this.onUp(e); // keep what was erased, undoable
+    if (this.lassoing?.pointerId === e.pointerId) {
+      this.lassoing = null;
+      this.changed();
+    }
+    if (this.selDrag?.pointerId === e.pointerId) this.onUp(e); // keep the move
     if (this.active?.pointerId === e.pointerId) {
       this.active = null;
       this.schedule();

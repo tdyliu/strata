@@ -98,6 +98,11 @@ export class NoteDoc {
     });
   }
 
+  /** Runs several edits as one undo step (nested steps join it). */
+  group(fn: () => void) {
+    this.step(fn);
+  }
+
   private step(fn: () => void) {
     this.undo.stopCapturing();
     this.ydoc.transact(fn, LOCAL);

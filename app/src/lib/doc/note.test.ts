@@ -342,3 +342,21 @@ describe("layers and stroke ops", () => {
     expect(fromY(d.strokes().get(0)).shape).toBeUndefined();
   });
 });
+
+describe("group", () => {
+  it("joins nested steps into one undo step", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("a"));
+    d.addPage(1);
+    d.group(() => {
+      const pts = fromY(d.strokes().get(0)).points.map((v, i) => (i % 6 === 0 ? v + 5 : v));
+      d.rewriteStrokes(0, [{ id: "a", points: pts }]);
+      d.rehome(0, 1, ["a"], 0, -10);
+    });
+    expect(d.strokes(1).length).toBe(1);
+    d.undo.undo();
+    expect(d.strokes(0).length).toBe(1);
+    expect(d.strokes(1).length).toBe(0);
+    expect(fromY(d.strokes(0).get(0)).points[0]).toBeCloseTo(stroke("a").points[0]);
+  });
+});
