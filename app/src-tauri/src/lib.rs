@@ -91,14 +91,27 @@ async fn open_document(app: AppHandle, path: String) -> Result<Response, String>
     )?))
 }
 
+/// A command's byte payload. Desktop sends it raw; Android has no raw IPC channel,
+/// so Tauri sends a `Uint8Array` there as a JSON array of numbers.
+fn body_bytes(body: &InvokeBody) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    match body {
+        InvokeBody::Raw(b) => Ok(b.into()),
+        InvokeBody::Json(serde_json::Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_u64().filter(|&n| n <= 255).map(|n| n as u8))
+            .collect::<Option<Vec<u8>>>()
+            .map(Into::into)
+            .ok_or_else(|| "expected bytes".into()),
+        _ => Err("expected bytes".into()),
+    }
+}
+
 /// Writes a `.strata` file. Plain paths are replaced atomically (temp file, then rename),
 /// so a crash mid-save never leaves a half-written note.
 #[tauri::command]
 async fn save_document(app: AppHandle, request: Request<'_>) -> Result<(), String> {
-    let InvokeBody::Raw(body) = request.body() else {
-        return Err("expected raw document bytes".into());
-    };
-    let (path, doc) = unframe(body)?;
+    let body = body_bytes(request.body())?;
+    let (path, doc) = unframe(&body)?;
     let path = path.ok_or("no path")?;
     let bytes = strata_format::write(Cursor::new(Vec::new()), &doc)
         .map_err(err)?
@@ -226,11 +239,9 @@ fn brushlib_save(app: AppHandle, json: String) -> Result<(), String> {
 /// Raw image bytes; the name (sha-256 hex) comes in the `sha` header.
 #[tauri::command]
 fn brushlib_put_asset(app: AppHandle, request: Request<'_>) -> Result<(), String> {
-    let InvokeBody::Raw(body) = request.body() else {
-        return Err("expected raw image bytes".into());
-    };
+    let body = body_bytes(request.body())?;
     let sha = request.headers().get("sha").and_then(|v| v.to_str().ok()).ok_or("no sha header")?;
-    brushlib::put_asset(&brushlib_dir(&app)?, sha, body)
+    brushlib::put_asset(&brushlib_dir(&app)?, sha, &body)
 }
 
 #[tauri::command]
@@ -420,6 +431,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_bytes_accepts_raw_and_android_json_arrays() {
+        assert_eq!(&*body_bytes(&InvokeBody::Raw(vec![1, 2, 255])).unwrap(), &[1, 2, 255]);
+        // Android has no raw IPC channel: Tauri sends a Uint8Array as a JSON number array.
+        let json = InvokeBody::Json(serde_json::json!([1, 2, 255]));
+        assert_eq!(&*body_bytes(&json).unwrap(), &[1, 2, 255]);
+        assert!(body_bytes(&InvokeBody::Json(serde_json::json!([1, 256]))).is_err());
+        assert!(body_bytes(&InvokeBody::Json(serde_json::json!({"a": 1}))).is_err());
+    }
 
     #[test]
     fn free_name_sanitizes_and_numbers() {
