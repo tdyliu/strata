@@ -116,8 +116,11 @@ export class InkEngine {
   constructor(
     readonly canvas: HTMLCanvasElement,
     private onChange: (s: EngineState) => void = () => {},
+    /** false for a secondary surface (the brush editor's scratch pad): no window shortcuts. */
+    private keys = true,
   ) {
     this.renderer = new Renderer(canvas);
+    this.renderer.onAsset = () => this.invalidate(); // an image tip or grain arrived
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
     const opts = { passive: false } as const;
@@ -129,8 +132,10 @@ export class InkEngine {
     canvas.addEventListener("contextmenu", prevent);
     canvas.addEventListener("webglcontextlost", prevent);
     canvas.addEventListener("webglcontextrestored", this.onRestore);
-    window.addEventListener("keydown", this.onKey);
-    window.addEventListener("keyup", this.onKey);
+    if (keys) {
+      window.addEventListener("keydown", this.onKey);
+      window.addEventListener("keyup", this.onKey);
+    }
     this.load(NoteDoc.create());
     this.resize();
   }
@@ -255,6 +260,7 @@ export class InkEngine {
     clearTimeout(this.settle);
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("keyup", this.onKey);
+    this.renderer.gl.getExtension("WEBGL_lose_context")?.loseContext(); // free the context now, not at GC
   }
 
   get state(): EngineState {

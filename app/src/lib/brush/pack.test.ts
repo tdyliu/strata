@@ -29,6 +29,13 @@ describe("brush packs", () => {
     expect(lib.sets[1].brushes.every((b) => b.base === null && !b.id.startsWith("strata."))).toBe(true);
   });
 
+  it("exports a single brush when asked", async () => {
+    const lib = new BrushLibrary(io());
+    await lib.load();
+    const { json } = packOf(lib, [lib.sets[0].id], ["strata.chalk"]);
+    expect(JSON.parse(json).sets[0].brushes.map((b: { id: string }) => b.id)).toEqual(["strata.chalk"]);
+  });
+
   it("imports nothing from junk", async () => {
     const lib = new BrushLibrary(io());
     await lib.load();

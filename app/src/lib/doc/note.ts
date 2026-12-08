@@ -179,6 +179,16 @@ export function fromY(m: YStroke): Stroke {
 /** Brush snapshots: hash → BrushDef JSON. Not undo-tracked: a snapshot outliving its strokes is harmless. */
 const brushes = (doc: Y.Doc) => doc.getMap<string>("brushes");
 
+/** Images (sha-256 names) used by the note's brush snapshots: what a saved note must carry. */
+export function noteAssets(doc: Y.Doc): string[] {
+  const out = new Set<string>();
+  for (const key of brushes(doc).keys()) {
+    const d = brushOf(doc, key);
+    for (const sha of [d.tip.image, d.grain.image]) if (sha) out.add(sha);
+  }
+  return [...out];
+}
+
 /** Resolves a stroke's brush key: v0.3 id → legacy brush; hash → its snapshot; missing or corrupt → legacy pen. */
 export function brushOf(doc: Y.Doc, key: string): BrushDef {
   if (key in LEGACY) return LEGACY[key as keyof typeof LEGACY];

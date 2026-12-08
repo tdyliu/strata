@@ -1,5 +1,6 @@
 import type { BrushDef } from "../brush/def";
 import { STAMP_STRIDE } from "../brush/emitter";
+import { assetBytes, loadAsset, putAsset } from "../brush/assets";
 import { IDENTITY, screenBounds, viewMatrix, type View } from "./camera";
 import type { Rect } from "../doc/paper";
 import { ruleColor, type Template } from "../doc/templates";
@@ -293,8 +294,7 @@ export class Renderer {
   private cache = new WeakMap<Float32Array, { buf: WebGLBuffer; count: number }>();
   private colors = new Map<string, number[]>();
   /** Tip and grain PNGs by sha, kept so textures survive a context restore. */
-  private assets = new Map<string, Uint8Array>();
-  private textures = new Map<string, WebGLTexture | "loading">();
+  private textures = new Map<string, WebGLTexture | "loading" | "missing">();
   /** Called when an image tip or grain finishes loading, so the caller can rebuild the layer. */
   onAsset?: () => void;
 
@@ -441,15 +441,25 @@ export class Renderer {
 
   /** Registers a tip or grain PNG; strokes using it draw procedurally until it has loaded. */
   setAsset(sha: string, png: Uint8Array) {
-    this.assets.set(sha, png);
+    putAsset(sha, png);
   }
 
   private texture(sha: string | null): WebGLTexture | null {
     if (!sha) return null;
     const t = this.textures.get(sha);
-    if (t) return t === "loading" ? null : t;
-    const png = this.assets.get(sha);
-    if (!png) return null;
+    if (t) return typeof t === "string" ? null : t;
+    const png = assetBytes(sha);
+    if (!png) {
+      // Fetch it from the brush library once; draw procedurally meanwhile (or for good, if it is missing).
+      this.textures.set(sha, "loading");
+      loadAsset(sha).then((b) => {
+        if (this.textures.get(sha) !== "loading") return;
+        this.textures.delete(sha);
+        if (b) this.onAsset?.();
+        else this.textures.set(sha, "missing");
+      });
+      return null;
+    }
     this.textures.set(sha, "loading");
     createImageBitmap(new Blob([png as BlobPart], { type: "image/png" })).then((bmp) => {
       if (this.textures.get(sha) !== "loading") return; // context was restored meanwhile

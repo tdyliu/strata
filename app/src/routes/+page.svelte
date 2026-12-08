@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
+  import BrushEditor from "$lib/components/BrushEditor.svelte";
   import PressureControl from "$lib/components/PressureControl.svelte";
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
@@ -60,6 +61,8 @@
   let showLibrary = $state(false);
   let showPages = $state(false);
   let showBrushes = $state(false);
+  /** Library brush open in the editor. */
+  let editing = $state<string | null>(null);
   /** The rail: quick slots, plus the active brush when it is not one of them, so it stays one tap from the picker. */
   const slots = $derived(
     (brushes.quick.includes(brushes.active) ? brushes.quick : [...brushes.quick, brushes.active])
@@ -280,7 +283,20 @@
   </div>
 
   {#if showBrushes && s}
-    <BrushPicker lib={brushes} color={s.color} size={s.size} pressure={s.pressure} onclose={() => (showBrushes = false)} />
+    <BrushPicker
+      lib={brushes}
+      color={s.color}
+      size={s.size}
+      pressure={s.pressure}
+      onclose={() => (showBrushes = false)}
+      onedit={(id) => {
+        editing = id;
+        showBrushes = false;
+      }}
+    />
+  {/if}
+  {#if editing && s}
+    <BrushEditor lib={brushes} id={editing} color={s.color} pressure={s.pressure} onclose={() => (editing = null)} />
   {/if}
 
   {#if showPages && tabs.active}

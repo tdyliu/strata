@@ -198,3 +198,32 @@ test("partial eraser cuts a stroke in two; one undo restores it", async ({ page 
   await page.evaluate(() => (window as unknown as { __strata: E }).__strata.undo());
   expect((await strokeList(page)).map((s) => s.id)).toEqual([orig.id]);
 });
+
+test("editor change re-renders scratch pad", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  await page.getByRole("group", { name: "Brushes" }).getByRole("button", { name: "Fineliner", exact: true }).click();
+  await page.getByRole("group", { name: "Brushes" }).getByRole("button", { name: "Fineliner", exact: true }).click();
+  await page.getByRole("dialog", { name: "Brushes" }).getByRole("button", { name: "Edit" }).click();
+  const editor = page.getByRole("dialog", { name: "Edit brush" });
+  const pad = editor.getByTestId("scratch");
+  const box = (await pad.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 20, box.y + box.height / 2, { steps: 20 });
+  await page.mouse.up();
+  type S = { __strataScratch: { page: { strokes: { bbox: Float32Array }[] } } };
+  const height = () => page.evaluate(() => {
+    const b = (window as unknown as S).__strataScratch.page.strokes[0].bbox;
+    return b[3] - b[1];
+  });
+  const before = await height();
+  await editor.getByText("Size and opacity").click();
+  const slider = editor.getByRole("slider", { name: "Default size" });
+  await slider.focus();
+  await page.keyboard.press("End");
+  await expect.poll(height).toBeGreaterThan(before * 2);
+  expect(errors).toEqual([]);
+});
