@@ -13,7 +13,7 @@ A `.strata` file is a ZIP archive. MIME type: `application/vnd.strata.notes+zip`
 | `doc.yjs` | deflate | the Yjs document state (`Y.encodeStateAsUpdate`) |
 | `snapshots/<unix-ms>.ysnap` | deflate | Yjs snapshots (`Y.encodeSnapshot`), one per revision marker |
 | `thumbs/<page-id>.png` | stored | page thumbnails, 480 px wide, one per page, rewritten on every save |
-| `assets/…` | stored | images, embedded PDFs, brushes (from phases 4 and 6) |
+| `assets/…` | stored | brush images as `assets/<sha-256>.png` (phase 4); images and embedded PDFs (phase 6) |
 
 No other entry names are allowed. Readers reject names outside `assets/`, `thumbs/` and `snapshots/`, and names with empty, `.` or `..` segments or backslashes. Directory entries are ignored.
 
@@ -36,6 +36,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 
 - Readers refuse a `formatVersion` newer than they know, with a message to update Strata.
 - Older manifests are migrated step by step in `strata_format::migrate` before parsing. Version 1 is the first.
+- Version 2 (v0.4) adds the `brushes` map and brush images. Version 1 needs no conversion: its brush ids `pen`, `pencil` and `marker` read as the legacy brushes.
 - Saving always writes the current version.
 
 ## Document model (`doc.yjs`)
@@ -49,12 +50,13 @@ setup: Y.Map                (absent before v0.3: read as an infinite canvas)
   landscape: boolean
   color: "#RRGGBB"          paper colour
   template: string          template id for new pages
+brushes: Y.Map<string>    brush key -> brush definition JSON (see "Brushes")
 pages: Y.Array<Y.Map>
   id: string (UUID)
   template: string          "blank" | "lined" | "grid" | "dots" | "cornell" | "music" | a plugin's id; absent = blank
   strokes: Y.Array<Y.Map>
     id: string (UUID)
-    brush: "pen" | "pencil" | "marker"
+    brush: string       a key in `brushes` (16 hex chars); v1 notes: "pen" | "pencil" | "marker"
     color: "#RRGGBB"
     size: number        diameter at full pressure, world units
     pressure: { kind: "exp", k } | { kind: "points", points: [x, y][] }
@@ -64,7 +66,13 @@ pages: Y.Array<Y.Map>
 
 Points are relative to their page's top-left corner, so reordering pages never touches ink. On an infinite canvas the page origin is the world origin. Paged notes stack their pages top to bottom with a 32-unit gap; that layout is derived, not stored.
 
-Render data (stamps) is derived from `points` and never stored. Brush, colour and size are separate map keys so they can be edited later and merge independently.
+Render data (stamps) is derived from `points` and never stored.
+
+### Brushes
+
+A stroke's brush key is a hash of the brush definition's canonical JSON (keys sorted), so a brush used by many strokes is stored once. The definition is a snapshot: editing the brush in the library changes new strokes only. A definition has `v: 1` and these fields: `name`, `tip` (`image`, `hardness`, `roundness`), `angle` (`mode`: fixed, follow or tilt; `deg`), `spacing`, `scatter`, `jitter` (`size`, `opacity`, `hue`, `angle`), `grain` (`image`, `strength`, `scale`, `mode`: moving or stamped), `dynamics` (`size`, `opacity`, `flow`, `hue`, each `{input, curve, min}` with input none, pressure, tilt or velocity), `tiltWiden`, `stabilizer` (`streamline`, `lag`), `taper` (`in`, `out`), `size` (`min`, `max`, `default`), `opacity`, `flow`, `buildup`, `blend` (normal or multiply) and `eraser` (null, stroke or partial). Readers pass it through `normalize`, which fills missing fields and clamps values; an unreadable definition draws as the legacy pen. `image` fields are sha-256 names of PNGs in `assets/`. A missing image falls back to the procedural tip, or to no grain.
+
+Brush packs (`.strata-brushes`) use the same definitions: a zip of `pack.json` (`{v: 1, sets: [{id, name, brushes: [{id, base, def}]}]}`) and `assets/<sha-256>.png`. Brush, colour and size are separate map keys so they can be edited later and merge independently.
 
 ## Revisions
 

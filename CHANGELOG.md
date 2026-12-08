@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.0 — Phase 4 (2026-12-07)
+- A full brush engine. Brushes have a tip (soft or hard, round or flat, or an image), spacing, scatter, jitter, paper grain, a stabilizer, taper, and dynamics driven by pressure, tilt or speed.
+- 15 built-in brushes: five pencils (2H to 6B), fineliner, ballpoint, fountain pen, marker, highlighter, airbrush, watercolour, chalk, an eraser that cuts strokes and one that deletes whole strokes.
+- Brush picker: tap the active brush on the rail. Six quick slots, sets, duplicate, and add or remove quick slots.
+- Brush editor with a scratch pad that redraws as you change settings. Import an image as a tip or grain. Reset a changed built-in brush.
+- The eraser cuts through strokes where it passes, and one undo restores them. The pen's side button and eraser end cut too, or delete whole strokes if you choose that in Library options.
+- Notes keep a copy of every brush they use, so ink never changes when you edit a brush, and notes look the same on another device.
+- Brush packs: import and export `.strata-brushes` files.
+- Brush image quality option: Standard (faster, less memory) or High detail.
+- Sliders keep following your pen or finger when it leaves the track, and move more finely the further away you go.
+- Notes from v0.3 open unchanged.
+
 ## v0.3.0 — Phase 3 (2026-12-07)
 - Library home: your `Documents/Strata` folder, with nested folders, colour tags, pins, tags, search across titles and tags, sorting (last edited, created, name), and a page or list view. Each note shows its first page, and notes with more pages show stacked sheet edges.
 - Folders are real folders, so Explorer and OneDrive show the same tree. Rename, move and delete notes and folders. Open tabs follow a rename or a move.

@@ -60,6 +60,14 @@ Scale (1.25 ratio, 15 px base): 12 / 15 / 19 / 23 / 29. Weights 400 and 600. Sen
 - Destructive actions use `#A93A2A` text, and confirm with a dialog only when files are affected (move to bin, delete for good).
 - The canvas desk (outside pages) is `#E3E7E4`.
 
+## Brushes (phase 4)
+
+- **Brush samples are the brush.** Each slot and list row shows a short stroke drawn with that brush in the current colour (eraser brushes in pale `#B4BCBE`), never an icon. This is the phase's one memorable element.
+- The rail holds six quick slots. The active slot has a 2 px inset `--strata` ring; tapping it opens the picker beside the rail. A brush that isn't a quick slot gets a temporary extra slot while active.
+- The picker is a non-modal `--film` glass panel: set tabs, then rows with an 84 px sample, the name, and Edit, Duplicate and quick-slot actions. It closes on pen-down, Escape or tapping the active slot again.
+- The editor is a right-side panel: name, a scratch pad at the top, then collapsible sections (Tip open by default). Reset appears only for brushes with a built-in base.
+- Sliders are precise: dragging off the track slows them down instead of letting go.
+
 ## Motion
 
 Only in response to the pen: chrome fade on pen-down (120 ms) and pen-up (200 ms). `prefers-reduced-motion` removes the fade (opacity jumps).

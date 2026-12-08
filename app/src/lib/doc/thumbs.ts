@@ -132,7 +132,8 @@ const cache = new WeakMap<Y.Map<unknown>, { key: string; png: Uint8Array }>();
 
 /** PNG thumbnail of a page, cached until its ink, template or the paper changes. */
 export async function pageThumb(page: Y.Map<unknown>, setup: Setup): Promise<Uint8Array> {
-  const strokes = page.get("strokes") as Y.Array<YStroke>;
+  const strokes = page.get("strokes") as Y.Array<YStroke> | undefined;
+  if (!strokes) return new Uint8Array(); // page deleted while an earlier await was pending
   const last = strokes.length ? strokes.get(strokes.length - 1).get("id") : "";
   const key = `${strokes.length}|${last}|${page.get("template")}|${JSON.stringify(setup)}`;
   const hit = cache.get(page);
