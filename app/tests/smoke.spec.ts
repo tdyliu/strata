@@ -364,3 +364,15 @@ test("the rail docks to the right and stays there", async ({ page }) => {
   const rail = (await page.locator(".rail").boundingBox())!;
   expect(rail.x + rail.width).toBeGreaterThan(vw - 30);
 });
+
+test("right-click opens the tool wheel", async ({ page }) => {
+  await page.goto("/");
+  const canvas = page.getByTestId("canvas");
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
+  const wheel = page.getByRole("dialog", { name: "Tool wheel" });
+  await expect(wheel).toBeVisible();
+  await wheel.getByRole("button", { name: "Lasso" }).click();
+  await expect(wheel).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __strata: { tool: string } }).__strata.tool)).toBe("lasso");
+});

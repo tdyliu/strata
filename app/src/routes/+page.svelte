@@ -7,6 +7,8 @@
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
   import { ColorStore, INKS } from "$lib/color.svelte";
   import ColorPicker from "$lib/components/ColorPicker.svelte";
+  import ToolWheel from "$lib/components/ToolWheel.svelte";
+  import { hoverPress } from "$lib/components/wheel";
   import { dispatch, keysOf, registerCommand, type Command } from "$lib/commands";
   import BrushEditor from "$lib/components/BrushEditor.svelte";
   import { precise } from "$lib/components/precise";
@@ -65,9 +67,18 @@
   let showLayers = $state(false);
   let showShortcuts = $state(false);
   let showColors = $state(false);
+  /** The floating tool wheel's centre, in window pixels. */
+  let wheel = $state<{ x: number; y: number } | null>(null);
+  let lastPointer: { x: number; y: number } | null = null;
+  const openWheel = (x: number, y: number) => {
+    showBrushes = showLayers = showColors = false;
+    wheel = { x, y };
+  };
   const colors = new ColorStore();
   const rail = $derived(library.prefs.rail);
   const setRail = (patch: Partial<typeof rail>) => library.setPref("rail", { ...rail, ...patch });
+  /** The pinned wheel sits in the corner away from the rail. */
+  const pinCorner = $derived(rail.edge === "right" ? "bottom-left" : rail.edge === "bottom" ? "top-right" : "bottom-right");
   // Panels beside the rail follow its edge (see the global rules at the end of the styles).
   $effect(() => {
     document.documentElement.dataset.rail = rail.edge;
@@ -121,6 +132,7 @@
   $effect(() => {
     if (s?.drawing) {
       showBrushes = showLayers = showColors = false;
+      wheel = null;
       const c = s.color;
       untrack(() => colors.pushRecent(c)); // recents are colours actually drawn with
     }
@@ -224,6 +236,14 @@
       { id: "next-tab", label: "Next tab", keys: ["Ctrl+Tab"], run: () => tabs.cycle(1) },
       { id: "prev-tab", label: "Previous tab", keys: ["Ctrl+Shift+Tab"], run: () => tabs.cycle(-1) },
       { id: "hud", label: "Performance overlay", keys: ["F3"], run: () => (hud = !hud) },
+      {
+        id: "tool-wheel",
+        label: "Tool wheel",
+        keys: ["Tab"],
+        // Only from the page itself, so Tab still moves focus through the controls.
+        when: () => canvas() && (document.activeElement === document.body || document.activeElement?.tagName === "CANVAS"),
+        run: () => (wheel ? (wheel = null) : openWheel(lastPointer?.x ?? innerWidth / 2, lastPointer?.y ?? innerHeight / 2)),
+      },
     ];
     const offs = list.map(registerCommand);
     return () => offs.forEach((off) => off());
@@ -252,6 +272,29 @@
       error = e instanceof Error ? e.message : String(e);
     }
     const unregister = registerCommands();
+    // Tool wheel triggers: finger hold (engine), right-click, and the pen's button pressed while hovering.
+    if (engine) {
+      engine.onHold = (x, y) => {
+        const r = canvas.getBoundingClientRect();
+        if (library.prefs.wheelHold) openWheel(x + r.left, y + r.top);
+      };
+    }
+    const onContext = (e: MouseEvent) => {
+      // A pen's barrel press can arrive as a right-click too; the hover trigger owns pens.
+      if (library.prefs.wheelRightClick && (e as PointerEvent).pointerType !== "pen") openWheel(e.clientX, e.clientY);
+    };
+    let penButtons = 0;
+    const onHover = (e: PointerEvent) => {
+      lastPointer = { x: e.clientX, y: e.clientY };
+      if (e.pointerType !== "pen") return;
+      if (hoverPress(penButtons, e)) {
+        if (!library.prefs.hoverButtonSeen) library.setPref("hoverButtonSeen", true);
+        if (library.prefs.wheelPenHover) openWheel(e.clientX, e.clientY);
+      }
+      penButtons = e.buttons;
+    };
+    canvas.addEventListener("contextmenu", onContext);
+    canvas.addEventListener("pointermove", onHover);
     const onKey = (e: KeyboardEvent) => void dispatch(e);
     window.addEventListener("keydown", onKey);
     window.addEventListener("strata-intent", takeIntents);
@@ -267,6 +310,8 @@
     return () => {
       window.removeEventListener("keydown", onKey);
       unregister();
+      canvas.removeEventListener("contextmenu", onContext);
+      canvas.removeEventListener("pointermove", onHover);
       window.removeEventListener("strata-intent", takeIntents);
       unlisten?.then((f) => f());
       unclose?.then((f) => f());
@@ -471,6 +516,27 @@
         showBrushes = false;
       }}
     />
+  {/if}
+  {#if s && engine && (wheel || library.prefs.wheelPinned)}
+    {#each [wheel ? { ...wheel, pinned: false } : null, library.prefs.wheelPinned ? { x: 0, y: 0, pinned: true } : null].filter((w) => w !== null) as w (w.pinned)}
+      <ToolWheel
+        {engine}
+        {s}
+        {brushes}
+        {colors}
+        x={w.x}
+        y={w.y}
+        pinned={w.pinned}
+        corner={pinCorner}
+        {sizeRange}
+        oneraser={toggleEraser}
+        onmore={() => {
+          wheel = null;
+          showColors = true;
+        }}
+        onclose={() => (wheel = null)}
+      />
+    {/each}
   {/if}
   {#if showColors && s}
     <ColorPicker color={s.color} {colors} onpick={(hex) => engine?.set({ color: hex })} onclose={() => (showColors = false)} />

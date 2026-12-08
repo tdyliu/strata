@@ -1,6 +1,6 @@
 <script lang="ts">
   import { native, type LibFolder, type LibNote } from "$lib/doc/io";
-  import { FOLDER_COLORS, type LibraryStore, type StartView } from "$lib/doc/library.svelte";
+  import { ANDROID, FOLDER_COLORS, type LibraryStore, type StartView } from "$lib/doc/library.svelte";
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import type { Sort } from "$lib/doc/arrange";
   import AskDialog, { type Ask } from "./AskDialog.svelte";
@@ -232,6 +232,7 @@
               <label><input type="radio" name="start" checked={store.prefs.start === id} onchange={() => store.setPref("start", id)} />{label}</label>
             {/each}
           </fieldset>
+          <h3 class="section">Input</h3>
           <fieldset>
             <legend>Pen side button</legend>
             {#each [["erase-cut", "Erase, cutting where it passes"], ["erase-whole", "Erase whole strokes"], ["lasso", "Lasso"], ["none", "Nothing"]] as const as [v, label] (v)}
@@ -251,6 +252,17 @@
             {/each}
             <label><input type="checkbox" checked={store.prefs.shapesEditable} onchange={(e) => store.setPref("shapesEditable", e.currentTarget.checked)} />Shapes stay editable (select one to get its handles back)</label>
           </fieldset>
+          <fieldset>
+            <legend>Tool wheel opens with</legend>
+            <label><input type="checkbox" checked={store.prefs.wheelHold} onchange={(e) => store.setPref("wheelHold", e.currentTarget.checked)} />Press and hold a finger</label>
+            <label><input type="checkbox" checked={store.prefs.wheelRightClick} onchange={(e) => store.setPref("wheelRightClick", e.currentTarget.checked)} />Right-click</label>
+            {#if ANDROID || store.prefs.hoverButtonSeen}
+              <label><input type="checkbox" checked={store.prefs.wheelPenHover} onchange={(e) => store.setPref("wheelPenHover", e.currentTarget.checked)} />Pen side button, pressed while hovering</label>
+            {/if}
+            <label><input type="checkbox" checked={store.prefs.wheelPinned} onchange={(e) => store.setPref("wheelPinned", e.currentTarget.checked)} />Keep a small wheel in the corner</label>
+            <p class="aside">The Tab key opens it too (change it under Keyboard shortcuts).</p>
+          </fieldset>
+          <h3 class="section">Display</h3>
           <fieldset>
             <legend>Brush images</legend>
             <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "standard"} onchange={() => store.setPref("imageQuality", "standard")} />Standard (faster, less memory)</label>
@@ -876,6 +888,18 @@
   }
   .menu button[role="menuitem"]:hover {
     background: var(--film);
+  }
+  .menu .section {
+    margin: 8px 6px 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--rule);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .aside {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--slate);
   }
   .menu .shortcuts {
     min-height: 44px;

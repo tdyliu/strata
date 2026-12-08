@@ -74,6 +74,12 @@ Scale (1.25 ratio, 15 px base): 12 / 15 / 19 / 23 / 29. Weights 400 and 600. Sen
 - Size and opacity are two precise sliders side by side under one dot that previews both. On windows shorter than 860 px the rail tightens (38 px tools, shorter sliders) and scrolls only if it still doesn't fit.
 - The last swatch is "More colours": a rainbow ring around the current ink. It opens the picker: an HSL square (saturation across, lightness down) over a hue strip, HSL/RGB/Hex fields, recent colours (the last 12 actually drawn with), the Ink palette and the user's palettes. Palette chips are 36 px circles; the chosen one gets a 2 px `--strata` halo.
 
+## Tool wheel (phase 5)
+
+- **The ring of live brush samples is the phase's one memorable element.** A 248 px `--film` disc: the active brush drawn large in a white 72 px heart (tap to close), eight wedges around it (quick slots 1–6 as samples in the current ink, then eraser and lasso), the active wedge white with a `--strata` edge.
+- The outer band carries the rest: size on the left arc and opacity on the right (both fill upward in `--strata`), undo and redo at the top, the five most recent colours and "More colours" along the bottom.
+- It opens centred on the trigger, clamped inside the window, scaling in over 120 ms (none under reduced motion). Pinned, it sits at 70% in the corner away from the rail.
+
 ## Layers (phase 5)
 
 - The rail's layers button (stacked sheets) shows a `--strata` count badge once a page has more than one layer. Drawing on a locked or hidden layer swaps its glyph for a lock or crossed eye and pulses it for 1.5 s (a steady highlight under reduced motion).

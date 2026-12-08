@@ -26,10 +26,21 @@ interface Prefs {
   shapesEditable: boolean;
   /** The tool rail's window edge, and whether it is shrunk to the active brush. */
   rail: { edge: "left" | "right" | "top" | "bottom"; collapsed: boolean };
+  /** Ways to open the tool wheel. */
+  wheelHold: boolean;
+  wheelRightClick: boolean;
+  /** Pressing the pen's side button while hovering (offered on desktop once seen). */
+  wheelPenHover: boolean;
+  /** Keep a small wheel docked in a corner. */
+  wheelPinned: boolean;
+  /** A hovering pen has reported its side button here, so the hover option works on this device. */
+  hoverButtonSeen: boolean;
 }
 
+export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false } };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false }, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false };
   try {
     return { ...d, ...migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}")) };
   } catch {
