@@ -62,7 +62,8 @@ export const recoveryDir = () => invoke<string>("recovery_dir");
 export const listRecovery = () => invoke<string[]>("list_recovery");
 export const discardRecovery = (path: string) => invoke<void>("discard_recovery", { path });
 /** A free path in the default notes folder (Documents/Strata on desktop). */
-export const newNotePath = (title: string) => invoke<string>("new_note_path", { title });
+export const newNotePath = (title: string, folder?: string | null) =>
+  invoke<string>("new_note_path", { title, folder: folder || null });
 export const startupPaths = () => invoke<string[]>("startup_paths");
 
 /** "C:\\notes\\Trip.strata" or a content:// URI -> "Trip". */
@@ -70,3 +71,54 @@ export function titleFromPath(path: string): string {
   const name = decodeURIComponent(path.split(/[\\/]/).pop() ?? path);
   return name.replace(/\.strata$/i, "") || "Untitled";
 }
+
+// ---- library (src-tauri/src/library.rs) ----
+
+export interface LibFolder {
+  path: string;
+  parent: string;
+  name: string;
+  color: string | null;
+}
+
+export interface LibNote {
+  path: string;
+  folder: string;
+  name: string;
+  title: string;
+  modified: number;
+  created: number;
+  pages: number;
+  thumb: string | null;
+  error: string | null;
+  pinned?: boolean;
+  tags?: string[];
+}
+
+export interface Library {
+  root: string;
+  folders: LibFolder[];
+  notes: LibNote[];
+}
+
+export interface Trashed {
+  id: string;
+  name: string;
+  original: string;
+  deleted: number;
+  isDir: boolean;
+}
+
+export const lib = {
+  scan: () => invoke<Library>("library_scan"),
+  entry: async (path: string, name: string) => new Uint8Array(await invoke<ArrayBuffer>("library_entry", { path, name })),
+  mkdir: (parent: string, name: string) => invoke<string>("library_mkdir", { parent, name }),
+  rename: (path: string, name: string) => invoke<string>("library_rename", { path, name }),
+  move: (paths: string[], dest: string) => invoke<[string, string][]>("library_move", { paths, dest }),
+  setNote: (path: string, patch: { pinned?: boolean; tags?: string[] }) => invoke<void>("library_set_note", { path, ...patch }),
+  setColor: (path: string, color: string | null) => invoke<void>("library_set_color", { path, color }),
+  trash: (paths: string[]) => invoke<void>("library_trash", { paths }),
+  bin: () => invoke<Trashed[]>("library_bin"),
+  restore: (ids: string[]) => invoke<string[]>("library_restore", { ids }),
+  purge: (ids: string[]) => invoke<void>("library_purge", { ids }),
+};

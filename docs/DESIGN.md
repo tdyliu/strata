@@ -16,7 +16,7 @@ Subject: a pen-first notebook and sketchbook. Audience: people who write and dra
 |---|---|---|
 | `--paper` | `#F6F7F4` | Canvas background, cool off-white with a faint green cast (graphite on drafting film, not cream) |
 | `--graphite` | `#22282A` | Default ink and primary chrome text |
-| `--slate` | `#7B8588` | Secondary text, inactive icons |
+| `--slate` | `#667073` | Secondary text, inactive icons (4.7:1 on `--paper`; was `#7B8588` until v0.3, which failed AA for small text) |
 | `--film` | `rgb(233 237 235 / 0.86)` | Floating chrome surface (with backdrop blur) |
 | `--rule` | `#D3D9D7` | Hairline borders on chrome only |
 | `--strata` | `#1F6E78` | Selection, active tool ring, focus ring. A deep mineral teal, the colour of a cut rock face |
@@ -50,6 +50,15 @@ Scale (1.25 ratio, 15 px base): 12 / 15 / 19 / 23 / 29. Weights 400 and 600. Sen
 - Undo/redo: top right, the most-used pair, reachable by the non-drawing hand's thumb.
 - View indicator: bottom right, appears only when rotated or zoomed away from 100%; tap resets.
 - Radius: 22 px on the rail (pill), 12 px on buttons. Shadow: one soft shadow, `0 6px 24px rgb(34 40 42 / 0.12)`, rail only.
+
+## Library and page manager (phase 3)
+
+- The library is a full-screen page on `--paper`: a top bar (Notes / Recent / Bin, search, options), then the folder title at 29 px.
+- **Note cards are their first page.** A note with more pages shows up to three sheet edges under the card, 4 px apart, like strata in a rock face. This is the library's one memorable element; folders, pins and tags stay quiet.
+- Folders are white tiles with a 6 px colour tag on the left. Folder tags use the ink palette plus slate.
+- The page manager is a bottom sheet (22 px top radius) over the canvas, with Pages and Page setup views. Selection is a 3 px `--strata` outline; a drop position is a 3 px `--strata` bar.
+- Destructive actions use `#A93A2A` text, and confirm with a dialog only when files are affected (move to bin, delete for good).
+- The canvas desk (outside pages) is `#E3E7E4`.
 
 ## Motion
 

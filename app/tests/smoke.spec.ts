@@ -85,3 +85,34 @@ test("tabs keep separate documents", async ({ page }) => {
   await expect(page.getByRole("tab")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
+
+test("pages: add, set up, reorder and delete", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  const pages = () => page.evaluate(() => (window as unknown as { __strata: { pages: unknown[] } }).__strata.pages.length);
+  await page.getByRole("button", { name: /pages, open the page manager/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Pages" });
+  await sheet.getByRole("button", { name: "Add page" }).click();
+  await sheet.getByRole("button", { name: "Add page" }).click();
+  await expect(sheet.getByRole("button", { name: /^Page \d/ })).toHaveCount(3);
+  expect(await pages()).toBe(3);
+
+  await sheet.getByRole("button", { name: "Page setup" }).click();
+  await expect(sheet.getByRole("button", { name: "Infinite canvas" })).toBeDisabled();
+  await sheet.getByRole("button", { name: "Lined" }).click();
+  await sheet.getByRole("button", { name: "Landscape" }).click();
+  const setup = await page.evaluate(() => (window as unknown as { __strata: { setup: object } }).__strata.setup);
+  expect(setup).toMatchObject({ landscape: true, template: "lined" });
+
+  await sheet.getByRole("button", { name: "Pages", exact: true }).click();
+  await sheet.getByRole("button", { name: /^Page 3/ }).focus();
+  await page.keyboard.press("Alt+ArrowLeft");
+  await sheet.getByRole("button", { name: "Select page 1" }).click();
+  await sheet.getByRole("button", { name: "Delete" }).click();
+  await expect(sheet.getByRole("button", { name: /^Page \d/ })).toHaveCount(2);
+  await sheet.getByRole("button", { name: "Close pages" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole("button", { name: /pages, open the page manager/ })).toContainText("2");
+  expect(errors).toEqual([]);
+});

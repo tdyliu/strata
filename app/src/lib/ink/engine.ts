@@ -1,12 +1,14 @@
 import { BRUSHES, StampEmitter, type BrushId, type Curve } from "./brushes";
-import { IDENTITY, pan, pinch, rotateAt, toWorld, zoomAt, type Vec, type View } from "./camera";
+import { IDENTITY, pan, pinch, rotateAt, screenBounds, toWorld, zoomAt, type Vec, type View } from "./camera";
 import { OneEuro } from "./filter";
 import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { LOCAL, NoteDoc, fromY, toY, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
-import { Renderer, type DrawItem } from "./renderer";
+import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { hitStroke, type Stroke } from "./stroke";
+import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
+import { template, type Template } from "../doc/templates";
 
 export type Tool = BrushId | "eraser";
 
@@ -21,6 +23,21 @@ export interface EngineState {
   drawing: boolean;
   strokes: number;
   desynchronized: boolean;
+  /** Page nearest the screen centre, and the page count. */
+  page: number;
+  pages: number;
+  setup: Setup;
+  /** At the reset zoom (page width fitted, or 100% on an infinite canvas) and upright. */
+  fitted: boolean;
+}
+
+/** A page as shown: its stored map, derived strokes (page-local) and place in the stack. */
+export interface PageView {
+  id: string;
+  y: Y.Map<unknown>;
+  strokes: Stroke[];
+  rect: Rect;
+  template: Template;
 }
 
 interface Active {
@@ -31,6 +48,8 @@ interface Active {
   fy: OneEuro;
   emitter: StampEmitter;
   stroke: Stroke;
+  page: PageView;
+  off: [number, number];
   /** What to show this frame: the emitter, or a clone extended with predicted points. */
   shown: DrawItem;
 }
@@ -42,13 +61,16 @@ interface Erasing {
 
 const ERASER_RADIUS = 10; // CSS px
 const SETTLE_MS = 120;
+/** Screen space kept around a page when fitting it: room for the tool rail and tab strip. */
+const FIT_X = 76;
+const FIT_TOP = 56;
 
 /** Input pipeline: pointer events → smoothed world points → stamps → renderer. */
 export class InkEngine {
-  /** Strokes of the shown page with derived stamps, mirrored from the Yjs doc. */
-  readonly page = { strokes: [] as Stroke[] };
+  /** Every page with derived stamps, mirrored from the Yjs doc and laid out top to bottom. */
+  pages: PageView[] = [];
+  setup: Setup = LEGACY_SETUP;
   doc!: NoteDoc;
-  private yStrokes: Y.Array<YStroke> | null = null;
   /** Derived render data per stored stroke; Y.Maps are stable, so this survives undo and redo. */
   private derived = new WeakMap<YStroke, Stroke>();
   readonly latency = new LatencyMeter();
@@ -103,21 +125,75 @@ export class InkEngine {
   }
 
   /** Shows another document (a tab switch), at the given view. */
-  load(doc: NoteDoc, view: View = IDENTITY) {
+  load(doc: NoteDoc, view?: View | null) {
     this.active = this.erasing = null;
-    this.yStrokes?.unobserve(this.onStrokes);
+    (this.doc as NoteDoc | undefined)?.pages.unobserveDeep(this.onPages);
+    (this.doc as NoteDoc | undefined)?.setupMap.unobserve(this.onSetup);
     // Undo/redo stacks change after a transaction's observers run, so they report separately.
     (this.doc as NoteDoc | undefined)?.undo.off("stack-item-added", this.changed);
     (this.doc as NoteDoc | undefined)?.undo.off("stack-item-popped", this.changed);
     doc.undo.on("stack-item-added", this.changed);
     doc.undo.on("stack-item-popped", this.changed);
     this.doc = doc;
-    this.yStrokes = doc.strokes();
-    this.yStrokes.observe(this.onStrokes);
-    this.page.strokes = this.yStrokes.map(this.derive);
-    this.view = view;
-    this.renderer.setView(view);
+    doc.pages.observeDeep(this.onPages);
+    doc.setupMap.observe(this.onSetup);
+    this.sync();
+    this.view = view ?? this.fitView();
+    this.renderer.setView(this.view);
     this.invalidate();
+  }
+
+  /** The page nearest the screen centre (what the page manager and page counter call "this page"). */
+  get page(): PageView {
+    return this.pages[this.currentPage()] ?? this.pages[0];
+  }
+
+  private currentPage(): number {
+    const [x, y] = toWorld(this.view, (this.rect.width || innerWidth) / 2, (this.rect.height || innerHeight) / 2);
+    let best = 0;
+    let dist = Infinity;
+    this.pages.forEach((p, i) => {
+      const r = p.rect;
+      const d = Math.hypot(Math.max(r.x - x, 0, x - r.x - r.w), Math.max(r.y - y, 0, y - r.y - r.h));
+      if (d < dist) [best, dist] = [i, d];
+    });
+    return best;
+  }
+
+  /** Rebuilds the page list from the doc. Derived strokes are reused, so this is cheap. */
+  private sync() {
+    this.setup = this.doc.setup;
+    const ys = this.doc.pages.toArray();
+    const strokes = ys.map((p) => (p.get("strokes") as Y.Array<YStroke>).map(this.derive));
+    let bottom = 0;
+    if (this.setup.paper === "endless") for (const s of strokes[0] ?? []) bottom = Math.max(bottom, s.bbox[3]);
+    const rects = layout(this.setup, ys.length, bottom);
+    // Infinite and endless notes show one page; extra pages wait until the paper is paged again.
+    this.pages = rects.map((rect, i) => ({
+      id: String(ys[i].get("id")),
+      y: ys[i],
+      strokes: strokes[i],
+      rect,
+      template: template(ys[i].get("template") as string | undefined),
+    }));
+  }
+
+  /** The first page, fitted to the window's width (at most 125%), top just under the tab strip. */
+  fitView(page = 0): View {
+    const r = this.pages[page]?.rect;
+    if (!r || unbounded(this.setup)) return IDENTITY;
+    const w = this.rect.width || innerWidth;
+    const scale = Math.min(1.25, Math.max(0.1, (w - 2 * FIT_X) / r.w));
+    return { x: (w - r.w * scale) / 2 - r.x * scale, y: FIT_TOP - r.y * scale, scale, angle: 0 };
+  }
+
+  /** Scrolls page i to the top, keeping the zoom. */
+  goToPage(i: number) {
+    const r = this.pages[i]?.rect;
+    if (!r || unbounded(this.setup)) return;
+    const w = this.rect.width || innerWidth;
+    const scale = this.view.scale;
+    this.setView({ x: (w - r.w * scale) / 2 - r.x * scale, y: FIT_TOP - r.y * scale, scale, angle: 0 });
   }
 
   private derive = (m: YStroke): Stroke => {
@@ -126,24 +202,38 @@ export class InkEngine {
     return s;
   };
 
-  /** Any change to the stored strokes: local, undo/redo, or (later) remote. */
-  private onStrokes = (ev: Y.YArrayEvent<YStroke>) => {
-    const before = this.page.strokes.length;
-    this.page.strokes = ev.target.map(this.derive);
-    let kept = 0;
-    let removed = 0;
-    for (const d of ev.changes.delta) {
-      kept += d.retain ?? 0;
-      removed += d.delete ?? 0;
+  /** Any change to pages or strokes: local, undo/redo, or (later) remote. */
+  private onPages = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+    const old = this.pages;
+    this.sync();
+    // Fast path: strokes appended to one page, and the layout didn't move.
+    const ev = events.length === 1 ? events[0] : null;
+    const i = ev && ev.target instanceof Y.Array ? this.pages.findIndex((p) => p.y === ev.target.parent) : -1;
+    const same =
+      old.length === this.pages.length &&
+      old.every((p, k) => p.y === this.pages[k].y && p.rect.y === this.pages[k].rect.y && p.rect.h === this.pages[k].rect.h);
+    if (i >= 0 && same && !this.layerDirty && !this.viewStale) {
+      const before = old[i].strokes.length;
+      let kept = 0;
+      let removed = 0;
+      for (const d of ev!.changes.delta) {
+        kept += d.retain ?? 0;
+        removed += d.delete ?? 0;
+      }
+      if (removed === 0 && kept === before && !!ev!.changes.delta.at(-1)?.insert) {
+        const pg = this.pages[i];
+        for (const s of pg.strokes.slice(before)) this.renderer.append(this.item(s, pg));
+        this.schedule();
+        this.changed();
+        return;
+      }
     }
-    const appended = removed === 0 && kept === before && !!ev.changes.delta.at(-1)?.insert;
-    if (appended && !this.layerDirty && !this.viewStale) {
-      for (const s of this.page.strokes.slice(before)) this.renderer.append({ ...s, brush: BRUSHES[s.brush] });
-      this.schedule();
-      this.changed();
-    } else {
-      this.invalidate();
-    }
+    this.invalidate();
+  };
+
+  private onSetup = () => {
+    this.sync();
+    this.invalidate();
   };
 
   destroy() {
@@ -164,8 +254,12 @@ export class InkEngine {
       canRedo: this.doc.undo.canRedo(),
       view: this.view,
       drawing: !!(this.active || this.erasing),
-      strokes: this.page.strokes.length,
+      strokes: this.pages.reduce((n, p) => n + p.strokes.length, 0),
       desynchronized: this.renderer.desynchronized,
+      page: this.currentPage(),
+      fitted: Math.abs(this.view.scale - (unbounded(this.setup) ? 1 : this.fitView().scale)) < 0.005 && this.view.angle === 0,
+      pages: this.pages.length,
+      setup: this.setup,
     };
   }
 
@@ -185,8 +279,16 @@ export class InkEngine {
     this.doc.undo.redo();
   }
 
-  /** Back to 100% and upright, keeping the screen centre fixed. */
+  /** Paged notes: fit the current page's width. Infinite canvas: back to 100% and upright, centre fixed. */
   resetView() {
+    if (!unbounded(this.setup)) {
+      const i = this.currentPage();
+      const fit = this.fitView(i);
+      const [, cy] = toWorld(this.view, 0, (this.rect.height || innerHeight) / 2);
+      const r = this.pages[i].rect;
+      // Keep the same part of the page at mid-screen, at the fitted zoom.
+      return this.setView({ ...fit, y: (this.rect.height || innerHeight) / 2 - Math.max(r.y, Math.min(cy, r.y + r.h)) * fit.scale });
+    }
     const cx = this.rect.width / 2;
     const cy = this.rect.height / 2;
     const v = rotateAt(this.view, cx, cy, -this.view.angle);
@@ -219,15 +321,33 @@ export class InkEngine {
     if (!this.frame) this.frame = requestAnimationFrame(() => this.render());
   }
 
+  private item(s: Stroke, pg: PageView): DrawItem {
+    return { ...s, brush: BRUSHES[s.brush], off: origin(pg.rect), clip: pg.rect };
+  }
+
+  private visible(pg: PageView): boolean {
+    if (unbounded(this.setup)) return true;
+    const r = pg.rect;
+    const [x0, y0, x1, y1] = screenBounds(this.view, [r.x, r.y, r.x + r.w, r.y + r.h]);
+    return x1 >= 0 && y1 >= 0 && x0 <= (this.rect.width || innerWidth) && y0 <= (this.rect.height || innerHeight);
+  }
+
   private *items(): Generator<DrawItem> {
-    for (const s of this.page.strokes) yield { ...s, brush: BRUSHES[s.brush] };
+    for (const pg of this.pages) if (this.visible(pg)) for (const s of pg.strokes) yield this.item(s, pg);
+  }
+
+  private pageDraws(): PageDraw[] {
+    const u = unbounded(this.setup);
+    return this.pages
+      .filter((pg) => this.visible(pg))
+      .map((pg) => ({ rect: pg.rect, color: this.setup.color, template: pg.template, unbounded: u }));
   }
 
   render() {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     if (this.layerDirty || (this.viewStale && (this.active || this.erasing))) {
-      this.renderer.rebuild(this.items());
+      this.renderer.rebuild(this.pageDraws(), this.items());
       this.layerDirty = this.viewStale = false;
       clearTimeout(this.settle);
     }
@@ -301,13 +421,18 @@ export class InkEngine {
       this.doc.undo.stopCapturing(); // one gesture, one undo step
       this.erasing = { pointerId: e.pointerId, last: p };
       this.eraseAlong(p);
-    } else {
-      this.begin(e);
+    } else if (!this.begin(e)) {
+      this.panning = { pointerId: e.pointerId, last: p }; // off the page: drag the stack instead
     }
     this.changed();
   };
 
-  private begin(e: PointerEvent) {
+  /** Starts a stroke on the page under the pointer; false over the gap between pages. */
+  private begin(e: PointerEvent): boolean {
+    const i = pageAt(this.pages.map((p) => p.rect), ...toWorld(this.view, ...this.local(e)));
+    if (i < 0) return false;
+    const page = this.pages[i];
+    const off = origin(page.rect);
     const brush = BRUSHES[this.tool as BrushId];
     const emitter = new StampEmitter(brush, this.size, this.curve);
     const stroke: Stroke = {
@@ -321,7 +446,7 @@ export class InkEngine {
       count: 0,
       bbox: emitter.bbox,
     };
-    const shown = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, brush };
+    const shown = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, brush, off, clip: page.rect };
     this.active = {
       pointerId: e.pointerId,
       pointerType: e.pointerType,
@@ -330,10 +455,13 @@ export class InkEngine {
       fy: new OneEuro(),
       emitter,
       stroke,
+      page,
+      off,
       shown,
     };
     this.sample(this.active, e, true);
     this.showActive(this.active, e);
+    return true;
   }
 
   /** Smooth one event in screen space, convert to world, feed the stroke. */
@@ -341,7 +469,9 @@ export class InkEngine {
     const [x, y] = this.local(e);
     const sx = a.fx.filter(x, e.timeStamp);
     const sy = a.fy.filter(y, e.timeStamp);
-    const [wx, wy] = toWorld(this.view, sx, sy);
+    const [gx, gy] = toWorld(this.view, sx, sy);
+    const wx = gx - a.off[0]; // page-local
+    const wy = gy - a.off[1];
     const p = e.pointerType === "pen" ? e.pressure : 0.5;
     if (commit && e.pointerType === "pen") this.onPressure?.(p);
     a.emitter.add(wx, wy, p, e.tiltX, e.tiltY);
@@ -413,7 +543,8 @@ export class InkEngine {
     const m = toY(s);
     this.derived.set(m, s); // already stamped: don't derive again
     this.doc.undo.stopCapturing();
-    this.doc.ydoc.transact(() => this.yStrokes!.push([m]), LOCAL); // onStrokes appends it to the layer
+    const target = a.page.y.get("strokes") as Y.Array<YStroke>;
+    this.doc.ydoc.transact(() => target.push([m]), LOCAL); // onPages appends it to the layer
     this.render();
     this.changed();
   };
@@ -444,19 +575,23 @@ export class InkEngine {
     const [x0, y0] = toWorld(this.view, ...er.last);
     const [x1, y1] = toWorld(this.view, ...p);
     const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / rad));
-    const hits: number[] = [];
-    for (let i = this.page.strokes.length - 1; i >= 0; i--) {
-      const s = this.page.strokes[i];
-      for (let k = 0; k <= steps; k++) {
-        if (hitStroke(s, x0 + ((x1 - x0) * k) / steps, y0 + ((y1 - y0) * k) / steps, rad)) {
-          hits.push(i);
-          break;
+    const hits: [Y.Array<YStroke>, number][] = [];
+    for (const pg of this.pages) {
+      if (!this.visible(pg)) continue;
+      const [ox, oy] = origin(pg.rect);
+      for (let i = pg.strokes.length - 1; i >= 0; i--) {
+        const s = pg.strokes[i];
+        for (let k = 0; k <= steps; k++) {
+          if (hitStroke(s, x0 - ox + ((x1 - x0) * k) / steps, y0 - oy + ((y1 - y0) * k) / steps, rad)) {
+            hits.push([pg.y.get("strokes") as Y.Array<YStroke>, i]);
+            break;
+          }
         }
       }
     }
     er.last = p;
-    // Descending, so each index is still valid when its turn comes.
-    if (hits.length) this.doc.ydoc.transact(() => hits.forEach((i) => this.yStrokes!.delete(i, 1)), LOCAL);
+    // Descending per page, so each index is still valid when its turn comes.
+    if (hits.length) this.doc.ydoc.transact(() => hits.forEach(([arr, i]) => arr.delete(i, 1)), LOCAL);
   }
 
   private onWheel = (e: WheelEvent) => {

@@ -1,9 +1,11 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { IDENTITY, type View } from "../ink/camera";
+import type { View } from "../ink/camera";
+import type * as Y from "yjs";
 import { LOAD, NoteDoc } from "./note";
 import * as io from "./io";
+import { pageThumb } from "./thumbs";
 
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.3.0";
 const AUTOSAVE_MS = 2000;
 /** A revision marker at most this often during autosave; explicit saves always add one. */
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
@@ -11,6 +13,8 @@ const RECENT_KEY = "strata.recent";
 const RECENT_MAX = 12;
 /** The autosave choice last made, used for new tabs. */
 const AUTOSAVE_KEY = "strata.autosave";
+/** Paths of the tabs open at the end of the last session, for the "resume" start option. */
+const SESSION_KEY = "strata.session";
 const FILTERS = [{ name: "Strata note", extensions: ["strata"] }];
 
 export interface Tab {
@@ -19,6 +23,8 @@ export interface Tab {
   title: string;
   /** The user's file, or null while untitled. */
   path: string | null;
+  /** Library folder an untitled note will be saved into (the notes folder when null). */
+  folder: string | null;
   /** Autosave copy for untitled notes, deleted once the note is saved or closed. */
   recovery: string | null;
   /** Edits not yet in the user's file. */
@@ -27,7 +33,8 @@ export interface Tab {
   autosave: boolean;
   /** A write is in flight. */
   saving: boolean;
-  view: View;
+  /** Last view of this tab; null until first shown, so the engine fits the page. */
+  view: View | null;
   /** Entries carried through from the opened file (snapshots, later assets and thumbs). */
   files: Map<string, Uint8Array>;
   /** Bumped per edit; a save clears `dirty` only if nothing changed while it ran. */
@@ -47,30 +54,35 @@ export class Tabs {
   confirming: { tab: Tab; resolve: (c: CloseChoice) => void } | null = $state(null);
   /** Called when the active tab changes, so the engine can show it and the old tab keep its view. */
   onActivate: (next: Tab, prev: Tab | undefined) => void = () => {};
+  /** Called when the last tab closes (the page shows the library). */
+  onEmpty: () => void = () => {};
 
   get active(): Tab | undefined {
     return this.list.find((t) => t.id === this.activeId);
   }
 
-  private add(doc: NoteDoc, init: Partial<Tab>): Tab {
+  private blank(): Omit<Tab, "doc"> {
     const untitled = this.list.filter((t) => !t.path && t.title.startsWith("Untitled")).length;
-    const raw: Tab = {
+    return {
       id: crypto.randomUUID(),
-      doc,
       title: untitled ? `Untitled ${untitled + 1}` : "Untitled",
       path: null,
+      folder: null,
       recovery: null,
       dirty: false,
       autosave: localStorage.getItem(AUTOSAVE_KEY) !== "off",
       saving: false,
-      view: IDENTITY,
+      view: null,
       files: new Map(),
       rev: 0,
       lastSnapshot: 0,
       timer: 0,
       error: "",
-      ...init,
     };
+  }
+
+  private add(doc: NoteDoc, init: Partial<Tab>): Tab {
+    const raw: Tab = { ...this.blank(), doc, ...init };
     this.list.push(raw);
     const tab = this.list.at(-1)!; // the reactive proxy
     doc.ydoc.on("update", (_u: Uint8Array, origin: unknown) => {
@@ -83,7 +95,46 @@ export class Tabs {
       }
     });
     this.activate(tab.id);
+    this.persist();
     return tab;
+  }
+
+  /** Remembers which files are open, for resuming next launch. */
+  private persist() {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(this.list.flatMap((t) => (t.path ? [t.path] : []))));
+  }
+
+  lastSession(): string[] {
+    try {
+      const v = JSON.parse(localStorage.getItem(SESSION_KEY) ?? "[]");
+      return Array.isArray(v) ? v.filter((p) => typeof p === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Follows renames and moves made in the library, including notes inside a moved folder. */
+  retarget(pairs: [string, string][]) {
+    for (const t of this.list) {
+      for (const [from, to] of pairs) {
+        if (!t.path) continue;
+        if (t.path === from) t.path = to;
+        else if (t.path.startsWith(from + "\\") || t.path.startsWith(from + "/")) t.path = to + t.path.slice(from.length);
+        else continue;
+        t.title = io.titleFromPath(t.path);
+      }
+    }
+    this.recent = this.recent.map((r) => pairs.reduce((p, [from, to]) => (p === from ? to : p.startsWith(from + "\\") || p.startsWith(from + "/") ? to + p.slice(from.length) : p), r));
+    localStorage.setItem(RECENT_KEY, JSON.stringify(this.recent));
+    this.persist();
+  }
+
+  /** Closes, without saving, tabs whose files (or folders) went to the bin. */
+  closeDeleted(paths: string[]) {
+    const gone = (p: string | null) => !!p && paths.some((d) => p === d || p.startsWith(d + "\\") || p.startsWith(d + "/"));
+    for (const t of this.list.filter((t) => gone(t.path))) this.drop(t);
+    this.recent = this.recent.filter((r) => !gone(r));
+    localStorage.setItem(RECENT_KEY, JSON.stringify(this.recent));
   }
 
   activate(id: string) {
@@ -94,8 +145,8 @@ export class Tabs {
     this.onActivate(next, prev);
   }
 
-  newNote(): Tab {
-    return this.add(NoteDoc.create(), {});
+  newNote(folder: string | null = null): Tab {
+    return this.add(NoteDoc.create(), { folder });
   }
 
   /** Opens files as tabs; a file that is already open just comes to the front. */
@@ -120,6 +171,31 @@ export class Tabs {
     }
   }
 
+  /**
+   * Appends pages (from `NoteDoc.exportPages`) to the note at `path`: through its tab if open
+   * (autosave writes it), otherwise by loading, appending and writing the file directly.
+   */
+  async appendPages(path: string, pages: Y.Map<unknown>[]): Promise<boolean> {
+    const open = this.list.find((t) => t.path === path);
+    if (open) {
+      open.doc.insertPages(open.doc.pages.length, pages);
+      return true;
+    }
+    try {
+      const f = await io.readNote(path);
+      const doc = NoteDoc.load(f.doc);
+      doc.insertPages(doc.pages.length, pages);
+      const temp: Tab = { ...this.blank(), doc, path, title: io.titleFromPath(path), files: f.files };
+      const ok = await this.write(temp, path, true);
+      doc.destroy();
+      if (!ok && this.active) this.active.error = temp.error;
+      return ok;
+    } catch (e) {
+      if (this.active) this.active.error = `Couldn't add pages to ${io.titleFromPath(path)}: ${e}`;
+      return false;
+    }
+  }
+
   async openWithDialog() {
     const picked = await openDialog({ multiple: true, filters: FILTERS });
     if (picked) await this.openPaths(picked);
@@ -141,7 +217,7 @@ export class Tabs {
   async save(tab: Tab, as = false): Promise<boolean> {
     if (!io.native) return false;
     let path = tab.path;
-    if (!path && !as) path = await io.newNotePath(tab.title);
+    if (!path && !as) path = await io.newNotePath(tab.title, tab.folder);
     if (!path || as) {
       path = await saveDialog({ defaultPath: `${tab.title}.strata`, filters: FILTERS });
       if (!path) return false;
@@ -150,6 +226,7 @@ export class Tabs {
     if (path !== tab.path) {
       tab.path = path;
       tab.title = io.titleFromPath(path);
+      this.persist();
     }
     if (tab.recovery) {
       await io.discardRecovery(tab.recovery).catch(() => {});
@@ -184,13 +261,22 @@ export class Tabs {
     if (snapshot) files.set(`snapshots/${now}.ysnap`, tab.doc.snapshot());
     tab.saving = true;
     try {
+      // Thumbnails for the library and page manager; unchanged pages come from the cache.
+      const thumbnails: Record<string, string> = {};
+      for (const k of files.keys()) if (k.startsWith("thumbs/")) files.delete(k);
+      const setup = tab.doc.setup;
+      for (const page of tab.doc.pages.toArray()) {
+        const name = `thumbs/${page.get("id")}.png`;
+        thumbnails[String(page.get("id"))] = name;
+        files.set(name, await pageThumb(page, setup));
+      }
       await io.writeNote(path, {
         manifest: {
           formatVersion: 1,
           appVersion: APP_VERSION,
           title: tab.title,
           pages: tab.doc.pageIds,
-          thumbnails: {},
+          thumbnails,
           modified: now,
         },
         doc: tab.doc.encode(),
@@ -216,12 +302,14 @@ export class Tabs {
     clearTimeout(tab.timer);
     const i = this.list.indexOf(tab);
     this.list.splice(i, 1);
-    tab.doc.destroy();
     if (this.activeId === tab.id) {
-      const next = this.list[Math.min(i, this.list.length - 1)] ?? this.newNote();
+      const next = this.list[Math.min(i, this.list.length - 1)];
       this.activeId = "";
-      this.activate(next.id);
+      if (next) this.activate(next.id);
+      else this.onEmpty();
     }
+    tab.doc.destroy(); // after the engine has moved off it
+    this.persist();
   }
 
   /**
@@ -241,7 +329,9 @@ export class Tabs {
   async closeAll(): Promise<boolean> {
     if (this.confirming) return false;
     for (const tab of [...this.list]) if (!(await this.settle(tab))) return false;
+    const session = localStorage.getItem(SESSION_KEY); // closing the window isn't closing the notes
     for (const tab of [...this.list]) await this.finish(tab);
+    if (session) localStorage.setItem(SESSION_KEY, session);
     return true;
   }
 

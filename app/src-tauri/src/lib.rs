@@ -8,6 +8,8 @@ use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
+mod library;
+
 /// Emitted with `Vec<String>` when the OS asks a running app to open files.
 const OPEN_EVENT: &str = "open-paths";
 
@@ -164,10 +166,14 @@ fn notes_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(dir)
 }
 
-/// A free path in the notes folder for a note titled `title` ("Trip.strata", "Trip 2.strata", ...).
+/// A free path for a note titled `title` ("Trip.strata", "Trip 2.strata", ...): in `folder`
+/// (a library folder) if given and still there, else in the notes folder.
 #[tauri::command]
-fn new_note_path(app: AppHandle, title: String) -> Result<String, String> {
-    let dir = notes_dir(&app)?;
+fn new_note_path(app: AppHandle, title: String, folder: Option<String>) -> Result<String, String> {
+    let root = notes_dir(&app)?;
+    let dir = folder
+        .and_then(|f| library::folder_in(&root, &f))
+        .unwrap_or(root);
     Ok(free_name(&dir, &title).to_string_lossy().into_owned())
 }
 
@@ -193,6 +199,77 @@ fn free_name(dir: &std::path::Path, title: &str) -> std::path::PathBuf {
         })
         .find(|p| !p.exists())
         .unwrap()
+}
+
+// ---- library (see library.rs) ----
+
+#[tauri::command]
+async fn library_scan(app: AppHandle) -> Result<library::Library, String> {
+    library::scan(&notes_dir(&app)?)
+}
+
+/// A thumbnail (or other stored entry) of a note, as raw bytes.
+#[tauri::command]
+async fn library_entry(app: AppHandle, path: String, name: String) -> Result<Response, String> {
+    Ok(Response::new(library::entry(
+        &notes_dir(&app)?,
+        &path,
+        &name,
+    )?))
+}
+
+#[tauri::command]
+fn library_mkdir(app: AppHandle, parent: String, name: String) -> Result<String, String> {
+    library::mkdir(&notes_dir(&app)?, &parent, &name)
+}
+
+#[tauri::command]
+fn library_rename(app: AppHandle, path: String, name: String) -> Result<String, String> {
+    library::rename(&notes_dir(&app)?, &path, &name)
+}
+
+#[tauri::command]
+fn library_move(
+    app: AppHandle,
+    paths: Vec<String>,
+    dest: String,
+) -> Result<Vec<(String, String)>, String> {
+    library::move_to(&notes_dir(&app)?, &paths, &dest)
+}
+
+#[tauri::command]
+fn library_set_note(
+    app: AppHandle,
+    path: String,
+    pinned: Option<bool>,
+    tags: Option<Vec<String>>,
+) -> Result<(), String> {
+    library::set_note(&notes_dir(&app)?, &path, pinned, tags)
+}
+
+#[tauri::command]
+fn library_set_color(app: AppHandle, path: String, color: Option<String>) -> Result<(), String> {
+    library::set_folder_color(&notes_dir(&app)?, &path, color)
+}
+
+#[tauri::command]
+fn library_trash(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
+    library::trash(&notes_dir(&app)?, &paths)
+}
+
+#[tauri::command]
+fn library_bin(app: AppHandle) -> Result<Vec<library::Trashed>, String> {
+    library::trash_list(&notes_dir(&app)?)
+}
+
+#[tauri::command]
+fn library_restore(app: AppHandle, ids: Vec<String>) -> Result<Vec<String>, String> {
+    library::restore(&notes_dir(&app)?, &ids)
+}
+
+#[tauri::command]
+fn library_purge(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    library::purge(&notes_dir(&app)?, &ids)
 }
 
 /// Files macOS asked to open before the page was listening.
@@ -240,7 +317,18 @@ pub fn run() {
             list_recovery,
             discard_recovery,
             new_note_path,
-            startup_paths
+            startup_paths,
+            library_scan,
+            library_entry,
+            library_mkdir,
+            library_rename,
+            library_move,
+            library_set_note,
+            library_set_color,
+            library_trash,
+            library_bin,
+            library_restore,
+            library_purge
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

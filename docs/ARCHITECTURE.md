@@ -1,6 +1,6 @@
 # Architecture
 
-_Kept current each phase. Last updated: phase 2._
+_Kept current each phase. Last updated: phase 3._
 
 ## Processes
 ```
@@ -20,6 +20,8 @@ _Kept current each phase. Last updated: phase 2._
 | Area | Location | Status |
 |---|---|---|
 | App shell | `app/src-tauri/src/lib.rs` | phase 2: document open/save (framed bytes), recovery folder, startup and single-instance file hand-off |
+| Library | `app/src-tauri/src/library.rs`, `app/src/lib/doc/library.svelte.ts`, `components/Library.svelte` | phase 3: folders, sidecar metadata, bin, thumbnails |
+| Pages | `app/src/lib/doc/paper.ts`, `templates.ts`, `thumbs.ts`, `components/PageManager.svelte` | phase 3: page setup, stacked layout, template registry, page manager |
 | Frontend shell | `app/src/routes/+page.svelte` | phase 2: canvas, tool rail, tab strip, undo/redo, view chip, latency HUD (F3 or `?hud`) |
 | Documents | `app/src/lib/doc/` | phase 2: Yjs `NoteDoc`, `Tabs` store (open, save, autosave, recovery, recents), IPC framing |
 | Ink engine | `app/src/lib/ink/` | phase 1: see "Ink engine" below |
@@ -71,3 +73,13 @@ The WebView adds about 1 ms. End-to-end pen latency on the Galaxy Book is theref
 | Windows, Linux | file association in `tauri.conf.json`. The first launch reads argv (`startup_paths`). Later launches are caught by `tauri-plugin-single-instance`, which emits `open-paths` to the running window. |
 | macOS | `RunEvent::Opened`. Paths are queued for `startup_paths` and emitted as `open-paths`. |
 | Android | intent filters (VIEW for our MIME type and `*.strata`, SEND/SEND_MULTIPLE). `MainActivity` queues the URIs; the page drains them with `StrataIntent.take()` on start and on the `strata-intent` event. |
+
+## Library and pages (phase 3)
+
+`library_scan -> LibraryStore -> Library.svelte`, and `NoteDoc.pages + setup -> InkEngine.pages (layout) -> Renderer`
+
+- `library.rs`: the notes folder as the library. `scan` walks it (hidden entries skipped), reading only each note's manifest (`strata_format::read_manifest`), and purges bin items older than 30 days. Every command checks that its paths are inside the notes folder. Renames and moves return old/new path pairs, so `Tabs.retarget` moves open tabs along.
+- `paper.ts`: `Setup` (paper kind, size, orientation, colour, default template) and `layout`, which stacks page rectangles top to bottom. Infinite canvas and endless scroll are one page.
+- `engine.ts` keeps a `PageView` per page (stored map, derived strokes, rectangle, template), rebuilt from the doc on any change; derived strokes are cached per Y.Map, so this is cheap. Pen-down picks the page under the pen and records points relative to it. Only visible pages are drawn and hit-tested.
+- `renderer.ts`: each layer rebuild draws the visible pages' backgrounds with one shader (paper colour plus template ruling, computed per pixel so it is sharp at any zoom), then the strokes, each offset by its page origin and clipped to its page.
+- `thumbs.ts`: a Canvas 2D page drawer for thumbnails (saved to `thumbs/`, shown in the library and page manager) and template previews.

@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { BRUSHES, StampEmitter, type BrushId } from "../ink/brushes";
 import { compile, isPressureSpec, type PressureSpec } from "../ink/pressure";
 import { POINT_STRIDE, type Stroke } from "../ink/stroke";
+import { DEFAULT_SETUP, readSetup, type Setup } from "./paper";
 
 /** Transaction origin for edits made on this device; only these are undoable. */
 export const LOCAL = Symbol("local");
@@ -20,12 +21,72 @@ export class NoteDoc {
   readonly ydoc = new Y.Doc({ gc: false });
   readonly undo: Y.UndoManager;
   readonly pages = this.ydoc.getArray<Y.Map<unknown>>("pages");
+  /** Page setup (see `Setup`). Empty in files from before phase 3, which read as an infinite canvas. */
+  readonly setupMap = this.ydoc.getMap<unknown>("setup");
 
   private constructor(update?: Uint8Array) {
     if (update) Y.applyUpdate(this.ydoc, update, LOAD);
-    if (this.pages.length === 0) this.ydoc.transact(() => this.pages.push([newPage()]), LOAD);
+    else this.ydoc.transact(() => Object.entries(DEFAULT_SETUP).forEach(([k, v]) => this.setupMap.set(k, v)), LOAD);
+    if (this.pages.length === 0) this.ydoc.transact(() => this.pages.push([newPage(this.setup.template)]), LOAD);
     // Each stroke or erase is one step: callers split steps with stopCapturing(), not by time.
-    this.undo = new Y.UndoManager(this.pages, { trackedOrigins: new Set([LOCAL]), captureTimeout: 2 ** 31 });
+    this.undo = new Y.UndoManager([this.pages, this.setupMap], {
+      trackedOrigins: new Set([LOCAL]),
+      captureTimeout: 2 ** 31,
+    });
+  }
+
+  get setup(): Setup {
+    return readSetup(this.setupMap);
+  }
+
+  /** One undo step. With `allPages`, a template change also restyles every existing page. */
+  setSetup(patch: Partial<Setup>, allPages = false) {
+    this.step(() => {
+      if (this.setupMap.get("paper") === undefined)
+        Object.entries(this.setup).forEach(([k, v]) => this.setupMap.set(k, v)); // pin legacy values first
+      Object.entries(patch).forEach(([k, v]) => this.setupMap.set(k, v));
+      if (allPages && patch.template) this.pages.forEach((p) => p.set("template", patch.template));
+    });
+  }
+
+  addPage(at: number, template = this.setup.template) {
+    this.step(() => this.pages.insert(at, [newPage(template)]));
+  }
+
+  duplicatePage(i: number) {
+    this.step(() => this.pages.insert(i + 1, [withNewId(this.pages.get(i).clone())]));
+  }
+
+  /** Yjs has no move: the page is cloned (same id) and the original deleted, in one step. */
+  movePage(from: number, to: number) {
+    if (from === to) return;
+    this.step(() => {
+      const p = this.pages.get(from).clone();
+      this.pages.delete(from, 1);
+      this.pages.insert(to, [p]);
+    });
+  }
+
+  /** Deletes pages by index; the first page left standing is kept if all are chosen. */
+  deletePages(indices: number[]) {
+    const del = [...new Set(indices)].filter((i) => i >= 0 && i < this.pages.length).sort((a, b) => b - a);
+    if (del.length >= this.pages.length) del.pop();
+    if (del.length) this.step(() => del.forEach((i) => this.pages.delete(i, 1)));
+  }
+
+  /** Detached copies of pages, for `insertPages` into another note. */
+  exportPages(indices: number[]): Y.Map<unknown>[] {
+    return indices.map((i) => this.pages.get(i).clone());
+  }
+
+  insertPages(at: number, pages: Y.Map<unknown>[]) {
+    this.step(() => this.pages.insert(at, pages.map(withNewId)));
+  }
+
+  private step(fn: () => void) {
+    this.undo.stopCapturing();
+    this.ydoc.transact(fn, LOCAL);
+    this.undo.stopCapturing();
   }
 
   static create(): NoteDoc {
@@ -59,10 +120,16 @@ export class NoteDoc {
   }
 }
 
-function newPage(): Y.Map<unknown> {
+function newPage(template: string): Y.Map<unknown> {
   const p = new Y.Map<unknown>();
   p.set("id", crypto.randomUUID());
+  p.set("template", template);
   p.set("strokes", new Y.Array<YStroke>());
+  return p;
+}
+
+function withNewId(p: Y.Map<unknown>): Y.Map<unknown> {
+  p.set("id", crypto.randomUUID());
   return p;
 }
 

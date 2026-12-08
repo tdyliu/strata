@@ -1,0 +1,99 @@
+/** Page setup and the stacked page layout. World units: 1 = 1 CSS px at 100%, 96 per inch. */
+
+export type PaperKind = "a4" | "letter" | "a5" | "custom" | "infinite" | "endless";
+
+export interface Setup {
+  paper: PaperKind;
+  /** Portrait size for "custom"; ignored otherwise. */
+  w: number;
+  h: number;
+  landscape: boolean;
+  /** Paper colour, "#RRGGBB". */
+  color: string;
+  /** Template id for new pages. Each page stores its own. */
+  template: string;
+}
+
+export const SIZES: Record<"a4" | "letter" | "a5", [number, number]> = {
+  a4: [794, 1123],
+  letter: [816, 1056],
+  a5: [559, 794],
+};
+
+export const PAPER_LABELS: Record<PaperKind, string> = {
+  a4: "A4",
+  letter: "Letter",
+  a5: "A5",
+  custom: "Custom",
+  infinite: "Infinite canvas",
+  endless: "Endless scroll",
+};
+
+export const PAPER_COLORS = [
+  ["#FFFFFF", "White"],
+  ["#F6F7F4", "Drafting film"],
+  ["#F4EEDC", "Cream"],
+  ["#22282A", "Dark"],
+] as const;
+
+/** Notes from before page setup existed were all infinite canvases. */
+export const LEGACY_SETUP: Setup = { paper: "infinite", w: 794, h: 1123, landscape: false, color: "#F6F7F4", template: "blank" };
+export const DEFAULT_SETUP: Setup = { ...LEGACY_SETUP, paper: "a4", color: "#FFFFFF" };
+
+/** Space between stacked pages. */
+export const GAP = 32;
+/** An endless page keeps this much room below the lowest ink. */
+export const ENDLESS_SLACK = 800;
+/** Stand-in for "unbounded" that stays exact in float32 shader maths near the origin. */
+const FAR = 1e7;
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const unbounded = (s: Setup) => s.paper === "infinite";
+
+/** Width and height of one page, before endless growth. */
+export function pageSize(s: Setup): [number, number] {
+  const [w, h] = s.paper === "custom" ? [s.w, s.h] : s.paper in SIZES ? SIZES[s.paper as keyof typeof SIZES] : SIZES.a4;
+  return s.landscape && s.paper !== "endless" ? [h, w] : [w, h];
+}
+
+/**
+ * Page rectangles, stacked top to bottom from the origin. An infinite canvas is one page
+ * covering everything; an endless page is one page that grows with its lowest ink (`bottom`).
+ */
+export function layout(s: Setup, count: number, bottom = 0): Rect[] {
+  if (unbounded(s)) return [{ x: -FAR, y: -FAR, w: 2 * FAR, h: 2 * FAR }];
+  const [w, h] = pageSize(s);
+  if (s.paper === "endless") return [{ x: 0, y: 0, w, h: Math.max(h, bottom + ENDLESS_SLACK) }];
+  return Array.from({ length: count }, (_, i) => ({ x: 0, y: i * (h + GAP), w, h }));
+}
+
+/** Index of the page containing (x, y), or -1 over the gap between pages. */
+export function pageAt(rects: Rect[], x: number, y: number): number {
+  return rects.findIndex((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+}
+
+/** Origin of page-local coordinates: strokes are stored relative to their page, so pages can move. */
+export function origin(r: Rect): [number, number] {
+  return r.w >= 2 * FAR ? [0, 0] : [r.x, r.y];
+}
+
+export function readSetup(m: { get(k: string): unknown } | null): Setup {
+  if (!m || m.get("paper") === undefined) return LEGACY_SETUP;
+  const pick = <K extends keyof Setup>(k: K, ok: (v: unknown) => boolean): Setup[K] =>
+    ok(m.get(k)) ? (m.get(k) as Setup[K]) : LEGACY_SETUP[k];
+  const num = (v: unknown) => typeof v === "number" && v >= 50 && v <= 20000;
+  return {
+    paper: pick("paper", (v) => typeof v === "string" && v in PAPER_LABELS),
+    w: pick("w", num),
+    h: pick("h", num),
+    landscape: pick("landscape", (v) => typeof v === "boolean"),
+    color: pick("color", (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)),
+    template: pick("template", (v) => typeof v === "string"),
+  };
+}

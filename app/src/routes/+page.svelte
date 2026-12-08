@@ -5,6 +5,10 @@
   import PressureControl from "$lib/components/PressureControl.svelte";
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
+  import Library from "$lib/components/Library.svelte";
+  import PageManager from "$lib/components/PageManager.svelte";
+  import { LibraryStore } from "$lib/doc/library.svelte";
+  import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { native, startupPaths } from "$lib/doc/io";
@@ -52,6 +56,20 @@
   let hud = $state(new URLSearchParams(location.search).has("hud"));
   let lat = $state({ n: 0, p50: 0, p95: 0, max: 0 });
   const tabs = new Tabs();
+  const library = new LibraryStore();
+  let showLibrary = $state(false);
+  let showPages = $state(false);
+
+  function home() {
+    showPages = false;
+    showLibrary = true;
+    library.refresh();
+  }
+
+  function openNotes(paths: string[]) {
+    showLibrary = false;
+    tabs.openPaths(paths);
+  }
 
   /** Android: MainActivity queues content:// URIs from "Open with" and "Share to" (see MainActivity.kt). */
   type Bridge = { take(): string };
@@ -60,20 +78,24 @@
     if (b) tabs.openPaths(JSON.parse(b.take()));
   };
 
+  /** Recovered work and files the OS handed over always open; otherwise the start option decides. */
   async function startDocuments() {
-    if (native) {
-      await tabs.restoreRecovery();
-      await tabs.openPaths(await startupPaths());
-      takeIntents();
-    }
-    if (!tabs.list.length) tabs.newNote();
+    if (!native) return void tabs.newNote(); // browser preview and smoke tests: no library
+    await tabs.restoreRecovery();
+    await tabs.openPaths(await startupPaths());
+    takeIntents();
+    if (tabs.list.length) return;
+    const start = library.prefs.start;
+    if (start === "resume") await tabs.openPaths(tabs.lastSession());
+    else if (start === "new") tabs.newNote();
+    if (!tabs.list.length) home();
   }
 
   function onDocKey(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey)) return;
     const k = e.key.toLowerCase();
     const t = tabs.active;
-    if (k === "n") tabs.newNote();
+    if (k === "n") (tabs.newNote(), (showLibrary = false));
     else if (k === "o" && native) tabs.openWithDialog();
     else if (k === "s" && t) tabs.save(t, e.shiftKey);
     else if (k === "w" && t) tabs.close(t);
@@ -88,12 +110,18 @@
       tabs.onActivate = (next, prev) => {
         if (prev) prev.view = engine!.view;
         engine!.load(next.doc, next.view);
+        showPages = false;
+      };
+      // The last tab closed: back to the library, with a throwaway page behind it.
+      tabs.onEmpty = () => {
+        engine!.load(NoteDoc.create());
+        home();
       };
       startDocuments();
       const saved = savedPressure();
       if (saved) engine.set({ pressure: saved });
       s = engine.state;
-      Object.assign(window, { __strata: engine, __strataTabs: tabs }); // smoke tests and scripts/
+      Object.assign(window, { __strata: engine, __strataTabs: tabs, __strataLibrary: library }); // smoke tests and scripts/
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -101,6 +129,9 @@
       if (e.key === "F3") {
         e.preventDefault();
         hud = !hud;
+      } else if (engine && !showLibrary && (e.key === "PageDown" || e.key === "PageUp")) {
+        e.preventDefault();
+        engine.goToPage(engine.state.page + (e.key === "PageDown" ? 1 : -1));
       } else if (!e.ctrlKey && !e.metaKey && engine && (e.key === "[" || e.key === "]")) {
         engine.set({ size: Math.min(40, Math.max(1, engine.size + (e.key === "]" ? 1 : -1))) });
       }
@@ -136,13 +167,23 @@
 
 <CloseDialog {tabs} />
 
+{#if showLibrary}
+  <Library
+    store={library}
+    {tabs}
+    onopen={openNotes}
+    onnew={(folder) => ((showLibrary = false), tabs.newNote(folder))}
+    onback={tabs.list.length ? () => (showLibrary = false) : undefined}
+  />
+{/if}
+
 {#if error}
   <p class="error" role="alert">Drawing needs WebGL2, which this device didn't provide ({error}).</p>
 {/if}
 
 {#if s && engine}
   <div class="chrome" class:drawing={s.drawing}>
-    <TabStrip {tabs} />
+    <TabStrip {tabs} onhome={home} />
     <nav class="rail" aria-label="Tools">
       <div class="group" role="group" aria-label="Brushes">
         {#each BRUSH_IDS as id (id)}
@@ -207,13 +248,26 @@
       </button>
     </div>
 
-    {#if zoom !== 100 || degrees !== 0}
-      <button class="view" title="Reset view (Ctrl+0)" onclick={() => engine?.resetView()}>
-        <span>{zoom}%</span>{#if degrees !== 0}<span>{degrees}°</span>{/if}
-        <span class="sr">Reset view</span>
+    <div class="corner">
+      {#if !s.fitted}
+        <button class="view" title="Reset view (Ctrl+0)" onclick={() => engine?.resetView()}>
+          <span>{zoom}%</span>{#if degrees !== 0}<span>{degrees}°</span>{/if}
+          <span class="sr">Reset view</span>
+        </button>
+      {/if}
+      <button class="view" title="Pages and page setup" onclick={() => (showPages = true)}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8 4h9a2 2 0 0 1 2 2v12M5 7h9a1 1 0 0 1 1 1v12H6a1 1 0 0 1-1-1V7Z" /></svg>
+        <span>{s.page + 1} / {s.pages}</span>
+        <span class="sr">pages, open the page manager</span>
       </button>
-    {/if}
+    </div>
   </div>
+
+  {#if showPages && tabs.active}
+    {#key tabs.active.id}
+      <PageManager {engine} {tabs} notes={library.data?.notes ?? []} onclose={() => (showPages = false)} />
+    {/key}
+  {/if}
 
   {#if hud}
     <output class="hud" data-testid="hud">
@@ -227,7 +281,7 @@
   :global(:root) {
     --paper: #f6f7f4;
     --graphite: #22282a;
-    --slate: #7b8588;
+    --slate: #667073;
     --film: rgb(233 237 235 / 0.86);
     --rule: #d3d9d7;
     --strata: #1f6e78;
@@ -400,10 +454,14 @@
     accent-color: var(--strata);
   }
 
-  .view {
+  .corner {
     position: fixed;
     right: max(12px, env(safe-area-inset-right));
     bottom: max(12px, env(safe-area-inset-bottom));
+    display: flex;
+    gap: 8px;
+  }
+  .view {
     min-height: 44px;
     padding: 0 14px;
     display: flex;

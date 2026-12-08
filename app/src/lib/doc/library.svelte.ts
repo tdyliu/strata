@@ -1,0 +1,197 @@
+import { arrange, type Sort } from "./arrange";
+import { lib, native, type LibFolder, type LibNote, type Library, type Trashed } from "./io";
+
+export type Place = "folder" | "recent" | "bin";
+export type StartView = "resume" | "home" | "new";
+
+const PREFS = "strata.library";
+const RECENT_COUNT = 30;
+
+interface Prefs {
+  sort: Sort;
+  view: "grid" | "list";
+  start: StartView;
+}
+
+function loadPrefs(): Prefs {
+  const d: Prefs = { sort: "modified", view: "grid", start: "home" };
+  try {
+    return { ...d, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
+  } catch {
+    return d;
+  }
+}
+
+/** Folder colour tags: the ink swatches plus slate, so tags and ink share one palette. */
+export const FOLDER_COLORS = [
+  ["#1F6E78", "Teal"],
+  ["#2450A8", "Cobalt"],
+  ["#C8412E", "Vermilion"],
+  ["#4F7A2E", "Moss"],
+  ["#C99A2E", "Ochre"],
+  ["#7B8588", "Slate"],
+] as const;
+
+/** The library home: browsing state over the notes folder, and the file operations. */
+export class LibraryStore {
+  data: Library | null = $state(null);
+  bin: Trashed[] = $state([]);
+  /** Current folder path; the root when empty. */
+  folder = $state("");
+  place: Place = $state("folder");
+  query = $state("");
+  tag = $state("");
+  prefs: Prefs = $state(loadPrefs());
+  error = $state("");
+  busy = $state(false);
+  /** Note path -> object URL of its first-page thumbnail. */
+  thumbs: Record<string, string> = $state({});
+  private thumbKey = new Map<string, string>();
+
+  get here(): string {
+    return this.folder || this.data?.root || "";
+  }
+
+  get subfolders(): LibFolder[] {
+    if (this.query || this.tag || this.place !== "folder") return [];
+    return (this.data?.folders ?? []).filter((f) => f.parent === this.here);
+  }
+
+  get notes(): LibNote[] {
+    const all = this.data?.notes ?? [];
+    if (this.place === "recent")
+      return arrange(all, "modified", this.query, this.tag)
+        .sort((a, b) => b.modified - a.modified)
+        .slice(0, RECENT_COUNT);
+    // Searching or filtering by tag looks through every folder.
+    const pool = this.query || this.tag ? all : all.filter((n) => n.folder === this.here);
+    return arrange(pool, this.prefs.sort, this.query, this.tag);
+  }
+
+  get tags(): string[] {
+    return [...new Set((this.data?.notes ?? []).flatMap((n) => n.tags ?? []))].sort((a, b) => a.localeCompare(b));
+  }
+
+  /** Root first, down to the current folder. */
+  get crumbs(): { path: string; name: string }[] {
+    const root = this.data?.root ?? "";
+    const out = [{ path: root, name: "Notes" }];
+    let f = this.data?.folders.find((x) => x.path === this.here);
+    const chain: LibFolder[] = [];
+    while (f) {
+      chain.unshift(f);
+      const parent = f.parent;
+      f = this.data?.folders.find((x) => x.path === parent);
+    }
+    return out.concat(chain.map((c) => ({ path: c.path, name: c.name })));
+  }
+
+  folderNoteCount(path: string): number {
+    return (this.data?.notes ?? []).filter((n) => n.folder === path).length;
+  }
+
+  setPref<K extends keyof Prefs>(k: K, v: Prefs[K]) {
+    this.prefs[k] = v;
+    localStorage.setItem(PREFS, JSON.stringify(this.prefs));
+  }
+
+  open(place: Place, folder = "") {
+    this.place = place;
+    this.folder = folder;
+    if (place === "bin") this.refreshBin();
+  }
+
+  async refresh() {
+    if (!native) return;
+    try {
+      this.data = await lib.scan();
+      if (this.folder && !this.data.folders.some((f) => f.path === this.folder)) this.folder = "";
+      this.error = "";
+      this.loadThumbs();
+    } catch (e) {
+      this.error = `Couldn't read the notes folder: ${e}`;
+    }
+  }
+
+  async refreshBin() {
+    if (native) this.bin = await this.run(() => lib.bin(), []);
+  }
+
+  /** Loads thumbnails for every listed note whose file changed since its thumbnail was read. */
+  private async loadThumbs() {
+    for (const n of this.data?.notes ?? []) {
+      const key = `${n.modified}|${n.thumb}`;
+      if (!n.thumb || this.thumbKey.get(n.path) === key) continue;
+      this.thumbKey.set(n.path, key);
+      try {
+        const png = await lib.entry(n.path, n.thumb);
+        if (this.thumbs[n.path]) URL.revokeObjectURL(this.thumbs[n.path]);
+        this.thumbs[n.path] = URL.createObjectURL(new Blob([png as BlobPart], { type: "image/png" }));
+      } catch {
+        this.thumbKey.delete(n.path);
+      }
+    }
+  }
+
+  /** Runs a file operation, reports failure inline, and rescans. */
+  private async run<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+    this.busy = true;
+    try {
+      return await fn();
+    } catch (e) {
+      this.error = String(e);
+      return fallback;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async mkdir(name: string): Promise<string | null> {
+    const p = await this.run(() => lib.mkdir(this.here, name), null);
+    await this.refresh();
+    return p;
+  }
+
+  async rename(path: string, name: string): Promise<string | null> {
+    const p = await this.run(() => lib.rename(path, name), null);
+    await this.refresh();
+    return p;
+  }
+
+  async move(paths: string[], dest: string): Promise<[string, string][]> {
+    const pairs = await this.run(() => lib.move(paths, dest), []);
+    await this.refresh();
+    return pairs;
+  }
+
+  async pin(n: LibNote, pinned: boolean) {
+    await this.run(() => lib.setNote(n.path, { pinned }), undefined);
+    await this.refresh();
+  }
+
+  async setTags(n: LibNote, tags: string[]) {
+    await this.run(() => lib.setNote(n.path, { tags }), undefined);
+    await this.refresh();
+  }
+
+  async color(f: LibFolder, color: string | null) {
+    await this.run(() => lib.setColor(f.path, color), undefined);
+    await this.refresh();
+  }
+
+  async trash(paths: string[]) {
+    await this.run(() => lib.trash(paths), undefined);
+    await this.refresh();
+  }
+
+  async restore(ids: string[]): Promise<string[]> {
+    const out = await this.run(() => lib.restore(ids), []);
+    await Promise.all([this.refresh(), this.refreshBin()]);
+    return out;
+  }
+
+  async purge(ids: string[]) {
+    await this.run(() => lib.purge(ids), undefined);
+    await this.refreshBin();
+  }
+}

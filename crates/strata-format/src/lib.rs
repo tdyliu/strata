@@ -133,6 +133,36 @@ pub fn write<W: Write + Seek>(w: W, d: &Document) -> Result<W> {
     Ok(z.finish()?)
 }
 
+/// Just the manifest, for listing notes without loading their documents.
+pub fn read_manifest<R: Read + Seek>(r: R) -> Result<Manifest> {
+    let mut z = ZipArchive::new(r)?;
+    let mut buf = Vec::new();
+    z.by_name(MIMETYPE)
+        .map_err(|_| Error::NotStrata("missing entry"))?
+        .read_to_end(&mut buf)?;
+    if buf != MIME.as_bytes() {
+        return Err(Error::NotStrata("wrong mimetype"));
+    }
+    let f = z
+        .by_name(MANIFEST)
+        .map_err(|_| Error::NotStrata("missing entry"))?;
+    migrate(serde_json::from_reader(f)?)
+}
+
+/// One entry under `assets/`, `thumbs/` or `snapshots/` (a thumbnail, say), or None if absent.
+pub fn read_entry<R: Read + Seek>(r: R, name: &str) -> Result<Option<Vec<u8>>> {
+    if !allowed(name) {
+        return Err(Error::BadEntry(name.into()));
+    }
+    let mut z = ZipArchive::new(r)?;
+    let Ok(mut f) = z.by_name(name) else {
+        return Ok(None);
+    };
+    let mut buf = Vec::with_capacity(f.size() as usize);
+    f.read_to_end(&mut buf)?;
+    Ok(Some(buf))
+}
+
 pub fn read<R: Read + Seek>(r: R) -> Result<Document> {
     let mut z = ZipArchive::new(r)?;
     let mut entry = |name: &str| -> Result<Vec<u8>> {
@@ -286,5 +316,24 @@ mod tests {
             // A trailing slash is a directory entry: harmless, skipped on read.
             assert!(bad.ends_with('/') || read(Cursor::new(b)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn reads_manifest_and_one_entry_alone() {
+        let d = sample();
+        let b = bytes(&d);
+        assert_eq!(read_manifest(Cursor::new(&b)).unwrap(), d.manifest);
+        assert_eq!(
+            read_entry(Cursor::new(&b), "thumbs/p1.png").unwrap(),
+            Some(vec![0x89, b'P', b'N', b'G'])
+        );
+        assert_eq!(
+            read_entry(Cursor::new(&b), "thumbs/none.png").unwrap(),
+            None
+        );
+        assert!(
+            read_entry(Cursor::new(&b), "doc.yjs").is_err(),
+            "only allowed entries"
+        );
     }
 }

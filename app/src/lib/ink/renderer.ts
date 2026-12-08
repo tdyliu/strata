@@ -1,5 +1,7 @@
 import type { Brush } from "./brushes";
 import { IDENTITY, screenBounds, viewMatrix, type View } from "./camera";
+import type { Rect } from "../doc/paper";
+import { ruleColor, type Template } from "../doc/templates";
 
 export interface DrawItem {
   stamps: Float32Array;
@@ -7,9 +9,24 @@ export interface DrawItem {
   bbox: Float32Array;
   color: string;
   brush: Brush;
+  /** World position of the stroke's page origin; stamps are page-local. */
+  off?: readonly [number, number];
+  /** World rectangle the stroke is clipped to (its page). */
+  clip?: Rect;
 }
 
-const PAPER = [0xf6 / 255, 0xf7 / 255, 0xf4 / 255];
+/** One page's background: paper colour and template ruling. */
+export interface PageDraw {
+  rect: Rect;
+  color: string;
+  template: Template;
+  /** Infinite canvas: fill the screen, rule from the world origin, no margins. */
+  unbounded: boolean;
+}
+
+/** Around and between pages. */
+const DESK = [0xe3 / 255, 0xe7 / 255, 0xe4 / 255];
+const NO_CLIP: Rect = { x: -1e7, y: -1e7, w: 2e7, h: 2e7 };
 
 const STAMP_VS = `#version 300 es
 layout(location = 0) in vec4 aStamp; // world x, y, r, alpha
@@ -17,6 +34,7 @@ uniform mat3 uView;    // world -> device px
 uniform mat3 uInv;     // device px -> world
 uniform vec2 uSize;    // device px
 uniform float uScale;  // world -> device px length
+uniform vec2 uOff;     // page origin, world
 out vec2 vLocal;
 out vec2 vWorld;
 out float vR;
@@ -26,7 +44,7 @@ void main() {
   float r = aStamp.z * uScale;
   float a = aStamp.w;
   if (r < 0.6) { a *= r / 0.6; r = 0.6; } // keep hairlines visible, fade instead of vanish
-  vec2 c = (uView * vec3(aStamp.xy, 1.0)).xy;
+  vec2 c = (uView * vec3(aStamp.xy + uOff, 1.0)).xy;
   vec2 p = c + corner * (r + 1.0);
   vLocal = p - c;
   vWorld = (uInv * vec3(p, 1.0)).xy;
@@ -42,6 +60,7 @@ in vec2 vWorld;
 in float vR;
 in float vA;
 uniform float uGrain;
+uniform vec4 uClip;    // world x0, y0, x1, y1
 out vec4 o;
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -54,6 +73,7 @@ float vnoise(vec2 p) {
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y);
 }
 void main() {
+  if (any(lessThan(vWorld, uClip.xy)) || any(greaterThan(vWorld, uClip.zw))) discard;
   float cov = clamp(vR - length(vLocal) + 0.5, 0.0, 1.0) * vA;
   if (uGrain > 0.0) {
     float g = vnoise(vWorld * 0.8) * 0.6 + vnoise(vWorld * 2.3) * 0.4;
@@ -77,6 +97,62 @@ out vec4 o;
 void main() {
   float c = texelFetch(uCov, ivec2(gl_FragCoord.xy), 0).r * uOpacity;
   o = vec4(uColor * c, c); // premultiplied; blend func picks normal vs multiply
+}`;
+
+const PAGE_VS = `#version 300 es
+uniform vec4 uRect;   // world x, y, w, h; w <= 0 covers the screen
+uniform mat3 uView;
+uniform mat3 uInv;
+uniform vec2 uSize;
+out vec2 vWorld;
+void main() {
+  vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  vec2 p = uRect.z > 0.0 ? (uView * vec3(uRect.xy + c * uRect.zw, 1.0)).xy : c * uSize;
+  vWorld = (uInv * vec3(p, 1.0)).xy;
+  gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
+}`;
+
+// Template ruling, all in page-local world units; see templates.ts for the features.
+const PAGE_FS = `#version 300 es
+precision highp float;
+in vec2 vWorld;
+uniform vec4 uRect;
+uniform vec3 uPaper;
+uniform vec3 uInk;
+uniform float uScale;  // world -> device px
+uniform float uPx;     // device px per CSS px
+uniform vec2 uRule;    // every, top
+uniform float uGrid;
+uniform float uDots;
+uniform float uMargin;
+uniform float uFooter;
+uniform vec3 uStaff;   // gap, every, top
+out vec4 o;
+float line(float d, float w) { return clamp(w * uPx * 0.5 + 0.5 - abs(d) * uScale, 0.0, 1.0); }
+float near(float v, float every) { return v - every * floor(v / every + 0.5); }
+// Hide rulings once they get denser than a few px, instead of letting them turn to grey mush.
+float fade(float every) { return smoothstep(3.0, 8.0, every * uScale / uPx); }
+void main() {
+  bool paged = uRect.z > 0.0;
+  vec2 p = paged ? vWorld - uRect.xy : vWorld;
+  float top = paged ? 0.0 : -1e9;
+  float a = 0.0;
+  if (uRule.x > 0.0 && p.y > top + uRule.y - uRule.x * 0.5)
+    a = max(a, line(near(p.y - uRule.y, uRule.x), 1.0) * fade(uRule.x));
+  if (uGrid > 0.0)
+    a = max(a, max(line(near(p.x, uGrid), 1.0), line(near(p.y, uGrid), 1.0)) * fade(uGrid));
+  if (uDots > 0.0) {
+    vec2 q = vec2(near(p.x, uDots), near(p.y, uDots));
+    a = max(a, clamp(1.4 * uPx + 0.5 - length(q) * uScale, 0.0, 1.0) * fade(uDots));
+  }
+  bool body = !paged || uFooter <= 0.0 || p.y < uRect.w - uFooter;
+  if (uMargin > 0.0 && body) a = max(a, line(p.x - uMargin, 1.5));
+  if (paged && uFooter > 0.0) a = max(a, line(p.y - (uRect.w - uFooter), 1.5));
+  if (uStaff.x > 0.0 && p.y > top + uStaff.z - uStaff.x) {
+    float s = mod(p.y - uStaff.z, uStaff.y);
+    if (s < 4.5 * uStaff.x) a = max(a, line(near(s, uStaff.x), 1.0) * fade(uStaff.x));
+  }
+  o = vec4(mix(uPaper, uInk, a * 0.6), 1.0);
 }`;
 
 const BLIT_FS = `#version 300 es
@@ -116,6 +192,9 @@ export class Renderer {
   private stamp!: Prog;
   private composite!: Prog;
   private blit!: Prog;
+  private page!: Prog;
+  /** Shown around the cached layer while it is resampled: desk, or paper on an infinite canvas. */
+  private backdrop = DESK;
   private vao!: WebGLVertexArrayObject;
   private stream!: WebGLBuffer;
   private layer!: Target;
@@ -143,7 +222,11 @@ export class Renderer {
   init() {
     const gl = this.gl;
     this.cache = new WeakMap();
-    this.stamp = program(gl, STAMP_VS, STAMP_FS, ["uView", "uInv", "uSize", "uScale", "uGrain"]);
+    this.stamp = program(gl, STAMP_VS, STAMP_FS, ["uView", "uInv", "uSize", "uScale", "uOff", "uGrain", "uClip"]);
+    this.page = program(gl, PAGE_VS, PAGE_FS, [
+      "uRect", "uView", "uInv", "uSize", "uPaper", "uInk", "uScale", "uPx",
+      "uRule", "uGrid", "uDots", "uMargin", "uFooter", "uStaff",
+    ]);
     this.composite = program(gl, FULL_VS, COMPOSITE_FS, ["uCov", "uColor", "uOpacity"]);
     this.blit = program(gl, FULL_VS, BLIT_FS, ["uTex", "uM", "uSize", "uPaper"]);
     this.vao = gl.createVertexArray()!;
@@ -188,15 +271,42 @@ export class Renderer {
   }
 
   /** Redraw the committed layer from scratch (view change, undo, erase). */
-  rebuild(items: Iterable<DrawItem>) {
+  rebuild(pages: PageDraw[], items: Iterable<DrawItem>) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
     gl.viewport(0, 0, this.w, this.h);
     gl.disable(gl.SCISSOR_TEST);
-    gl.clearColor(PAPER[0], PAPER[1], PAPER[2], 1);
+    gl.disable(gl.BLEND);
+    this.backdrop = pages[0]?.unbounded ? this.rgb(pages[0].color) : DESK;
+    gl.clearColor(this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.layerMat = this.mat.slice();
+    for (const pg of pages) this.drawPage(pg);
     for (const it of items) this.draw(this.layer, it, true);
+  }
+
+  private drawPage(pg: PageDraw) {
+    const gl = this.gl;
+    const u = this.page.u;
+    const t = pg.template;
+    gl.useProgram(this.page.p);
+    gl.bindVertexArray(null);
+    const r = pg.rect;
+    gl.uniform4f(u.uRect, r.x, r.y, pg.unbounded ? 0 : r.w, r.h);
+    gl.uniformMatrix3fv(u.uView, false, this.mat);
+    gl.uniformMatrix3fv(u.uInv, false, this.inv);
+    gl.uniform2f(u.uSize, this.w, this.h);
+    gl.uniform3fv(u.uPaper, this.rgb(pg.color));
+    gl.uniform3fv(u.uInk, this.rgb(ruleColor(pg.color)));
+    gl.uniform1f(u.uScale, this.view.scale * this.dpr);
+    gl.uniform1f(u.uPx, this.dpr);
+    gl.uniform2f(u.uRule, t.rule?.every ?? 0, t.rule?.top ?? 0);
+    gl.uniform1f(u.uGrid, t.grid ?? 0);
+    gl.uniform1f(u.uDots, t.dots ?? 0);
+    gl.uniform1f(u.uMargin, t.margin ?? 0);
+    gl.uniform1f(u.uFooter, t.footer ?? 0);
+    gl.uniform3f(u.uStaff, t.staff?.gap ?? 0, t.staff?.every ?? 1, t.staff?.top ?? 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   /** Add one finished stroke to the committed layer. */
@@ -222,7 +332,7 @@ export class Renderer {
     gl.uniform1i(this.blit.u.uTex, 0);
     gl.uniformMatrix3fv(this.blit.u.uM, false, mul3(this.layerMat, this.inv));
     gl.uniform2f(this.blit.u.uSize, this.w, this.h);
-    gl.uniform3fv(this.blit.u.uPaper, PAPER);
+    gl.uniform3fv(this.blit.u.uPaper, this.backdrop);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     for (const it of active) if (it.count) this.draw(null, it, false);
     gl.flush();
@@ -230,7 +340,9 @@ export class Renderer {
 
   private draw(dst: Target | null, it: DrawItem, cacheable: boolean) {
     const gl = this.gl;
-    const [sx0, sy0, sx1, sy1] = screenBounds(this.view, it.bbox);
+    const [ox, oy] = it.off ?? [0, 0];
+    const b = it.bbox;
+    const [sx0, sy0, sx1, sy1] = screenBounds(this.view, [b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy]);
     const d = this.dpr;
     const x0 = Math.max(0, Math.floor(sx0 * d) - 2);
     const y0 = Math.max(0, Math.floor(sy0 * d) - 2);
@@ -255,6 +367,9 @@ export class Renderer {
     gl.uniform2f(s.u.uSize, this.w, this.h);
     gl.uniform1f(s.u.uScale, this.view.scale * d);
     gl.uniform1f(s.u.uGrain, it.brush.grain);
+    gl.uniform2f(s.u.uOff, ox, oy);
+    const c = it.clip ?? NO_CLIP;
+    gl.uniform4f(s.u.uClip, c.x, c.y, c.x + c.w, c.y + c.h);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, cacheable ? this.buffer(it) : this.upload(it));
     gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
@@ -265,14 +380,14 @@ export class Renderer {
     gl.blendEquation(gl.FUNC_ADD);
     if (it.brush.blend === "multiply") gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
     else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const c = this.composite;
+    const cp = this.composite;
     gl.bindVertexArray(null);
-    gl.useProgram(c.p);
+    gl.useProgram(cp.p);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.scratch.tex);
-    gl.uniform1i(c.u.uCov, 0);
-    gl.uniform3fv(c.u.uColor, this.rgb(it.color));
-    gl.uniform1f(c.u.uOpacity, it.brush.opacity);
+    gl.uniform1i(cp.u.uCov, 0);
+    gl.uniform3fv(cp.u.uColor, this.rgb(it.color));
+    gl.uniform1f(cp.u.uOpacity, it.brush.opacity);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

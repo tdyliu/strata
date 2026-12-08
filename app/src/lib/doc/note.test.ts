@@ -90,3 +90,64 @@ describe("NoteDoc", () => {
     expect(strokes.join("")).toBe("ab");
   });
 });
+
+describe("pages", () => {
+  const tpl = (d: NoteDoc) => d.pages.map((p) => p.get("template")).join(",");
+
+  it("new notes are A4; files from before page setup read as an infinite canvas", () => {
+    const d = NoteDoc.create();
+    expect(d.setup.paper).toBe("a4");
+    expect(d.undo.canUndo()).toBe(false);
+    const legacy = new Y.Doc({ gc: false });
+    legacy.getArray("pages").push([new Y.Map()]);
+    expect(NoteDoc.load(Y.encodeStateAsUpdate(legacy)).setup.paper).toBe("infinite");
+  });
+
+  it("adds, duplicates, moves and deletes pages, each one undo step", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("a"));
+    d.addPage(1, "lined");
+    d.addPage(2, "dots");
+    expect(tpl(d)).toBe("blank,lined,dots");
+    d.duplicatePage(0);
+    expect(d.pages.length).toBe(4);
+    expect(d.strokes(1).get(0).get("id")).toBe("a");
+    expect(d.pageIds[1]).not.toBe(d.pageIds[0]);
+    const moved = d.pageIds[3];
+    d.movePage(3, 0);
+    expect(d.pageIds[0]).toBe(moved);
+    expect(tpl(d)).toBe("dots,blank,blank,lined");
+    d.deletePages([0, 2]);
+    expect(tpl(d)).toBe("blank,lined");
+    d.undo.undo();
+    expect(tpl(d)).toBe("dots,blank,blank,lined");
+    d.undo.undo();
+    expect(tpl(d)).toBe("blank,blank,lined,dots");
+  });
+
+  it("never deletes the last page", () => {
+    const d = NoteDoc.create();
+    d.deletePages([0]);
+    expect(d.pages.length).toBe(1);
+  });
+
+  it("setup changes are undoable and template can apply to every page", () => {
+    const d = NoteDoc.create();
+    d.addPage(1);
+    d.setSetup({ paper: "letter", template: "grid" }, true);
+    expect(d.setup.paper).toBe("letter");
+    expect(tpl(d)).toBe("grid,grid");
+    d.undo.undo();
+    expect(d.setup.paper).toBe("a4");
+    expect(tpl(d)).toBe("blank,blank");
+  });
+
+  it("copies pages between notes", () => {
+    const a = NoteDoc.create();
+    add(a, stroke("s"));
+    const b = NoteDoc.create();
+    b.insertPages(1, a.exportPages([0]));
+    expect(b.pages.length).toBe(2);
+    expect(b.strokes(1).get(0).get("id")).toBe("s");
+  });
+});

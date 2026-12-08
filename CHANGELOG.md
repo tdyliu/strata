@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.3.0 — Phase 3 (2026-12-07)
+- Library home: your `Documents/Strata` folder, with nested folders, colour tags, pins, tags, search across titles and tags, sorting (last edited, created, name), and a page or list view. Each note shows its first page, and notes with more pages show stacked sheet edges.
+- Folders are real folders, so Explorer and OneDrive show the same tree. Rename, move and delete notes and folders. Open tabs follow a rename or a move.
+- The bin keeps deleted notes and folders for 30 days. Restore puts them back where they were, recreating the folder if it's gone.
+- Pages: notes have pages stacked top to bottom (A4, Letter, A5 or a custom size, portrait or landscape), or one infinite canvas, or one endless scrolling page. Ink stays inside its page.
+- Templates: blank, lined, grid, dots, Cornell and music, drawn crisp at any zoom. Paper colours: white, drafting film, cream and dark.
+- Page manager: page thumbnails, tap to jump, drag (or Alt + arrows) to reorder, select several, add a page with a template, duplicate, delete, and move pages to another note. Page Up and Page Down step through pages.
+- Notes save a thumbnail per page.
+- Start option: when Strata opens, reopen the notes you had open, show the library, or start a new note. Closing the last tab shows the library.
+- Files from v0.2 open as an infinite canvas, as they were drawn.
+
 ## v0.2.0 — Phase 2 (2026-12-07)
 - Notes save as `.strata` files: a zip with a manifest, the Yjs document and revision snapshots. The format is documented in `docs/FORMAT.md`.
 - Tabs: several notes open at once, each with its own undo and view. Drag to reorder, middle-click or Ctrl+W to close, Ctrl+Tab to switch. A dot marks unsaved work.

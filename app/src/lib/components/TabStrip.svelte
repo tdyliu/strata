@@ -3,7 +3,7 @@
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import SaveStatus from "./SaveStatus.svelte";
 
-  let { tabs }: { tabs: Tabs } = $props();
+  let { tabs, onhome }: { tabs: Tabs; onhome: () => void } = $props();
 
   let strip: HTMLElement;
   let showRecent = $state(false);
@@ -35,6 +35,9 @@
 </script>
 
 <div class="bar" role="toolbar" aria-label="Notes">
+  <button class="icon home" aria-label="Library" title="Library" onclick={onhome}>
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16" /></svg>
+  </button>
   <div class="tabs" role="tablist" aria-label="Open notes" bind:this={strip}>
     {#each tabs.list as t (t.id)}
       <div class="tab" data-tab aria-selected={t.id === tabs.activeId} role="tab" tabindex="-1">
