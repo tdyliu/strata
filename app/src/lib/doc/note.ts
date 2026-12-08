@@ -75,13 +75,26 @@ export class NoteDoc {
     if (del.length) this.step(() => del.forEach((i) => this.pages.delete(i, 1)));
   }
 
-  /** Detached copies of pages, for `insertPages` into another note. */
-  exportPages(indices: number[]): Y.Map<unknown>[] {
-    return indices.map((i) => this.pages.get(i).clone());
+  /** Detached copies of pages and the brush snapshots their strokes use, for `insertPages` into another note. */
+  exportPages(indices: number[]): PageExport {
+    const pages = indices.map((i) => this.pages.get(i).clone());
+    const map = brushes(this.ydoc);
+    const used: Record<string, string> = {};
+    for (const i of indices)
+      for (const m of this.strokes(i).toArray()) {
+        const key = String(m.get("brush"));
+        const json = map.get(key);
+        if (typeof json === "string") used[key] = json;
+      }
+    return { pages, brushes: used };
   }
 
-  insertPages(at: number, pages: Y.Map<unknown>[]) {
-    this.step(() => this.pages.insert(at, pages.map(withNewId)));
+  insertPages(at: number, exp: PageExport) {
+    this.step(() => {
+      const map = brushes(this.ydoc);
+      for (const [key, json] of Object.entries(exp.brushes)) if (!map.has(key)) map.set(key, json);
+      this.pages.insert(at, exp.pages.map(withNewId));
+    });
   }
 
   private step(fn: () => void) {
@@ -168,7 +181,7 @@ export function fromY(m: YStroke): Stroke {
   return buildStroke({
     id: String(m.get("id")),
     brush,
-    def: m.doc ? brushOf(m.doc, brush) : (LEGACY[brush as keyof typeof LEGACY] ?? LEGACY.pen),
+    def: m.doc ? brushOf(m.doc, brush) : Object.hasOwn(LEGACY, brush) ? LEGACY[brush as keyof typeof LEGACY] : LEGACY.pen,
     color: String(m.get("color") ?? "#22282A"),
     size: Number(m.get("size")) || 4,
     pressure: isPressureSpec(p) ? p : { kind: "exp", k: 0 },
@@ -178,6 +191,12 @@ export function fromY(m: YStroke): Stroke {
 
 /** Brush snapshots: hash → BrushDef JSON. Not undo-tracked: a snapshot outliving its strokes is harmless. */
 const brushes = (doc: Y.Doc) => doc.getMap<string>("brushes");
+
+/** Pages copied out of a note with the brush snapshots they need. */
+export interface PageExport {
+  pages: Y.Map<unknown>[];
+  brushes: Record<string, string>;
+}
 
 /** Images (sha-256 names) used by the note's brush snapshots: what a saved note must carry. */
 export function noteAssets(doc: Y.Doc): string[] {
@@ -191,7 +210,7 @@ export function noteAssets(doc: Y.Doc): string[] {
 
 /** Resolves a stroke's brush key: v0.3 id → legacy brush; hash → its snapshot; missing or corrupt → legacy pen. */
 export function brushOf(doc: Y.Doc, key: string): BrushDef {
-  if (key in LEGACY) return LEGACY[key as keyof typeof LEGACY];
+  if (Object.hasOwn(LEGACY, key)) return LEGACY[key as keyof typeof LEGACY];
   const json = brushes(doc).get(key);
   if (typeof json !== "string") return LEGACY.pen;
   try {
@@ -205,6 +224,7 @@ export function brushOf(doc: Y.Doc, key: string): BrushDef {
 export function useBrush(doc: Y.Doc, def: BrushDef): string {
   const key = brushHash(def);
   const map = brushes(doc);
-  if (!map.has(key)) map.set(key, JSON.stringify(def));
+  // A stored snapshot must hash to its key: a note can't pre-seed a built-in's key with other content.
+  if (!map.has(key) || brushHash(brushOf(doc, key)) !== key) map.set(key, JSON.stringify(def));
   return key;
 }

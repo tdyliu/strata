@@ -1,7 +1,7 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type { View } from "../ink/camera";
 import type * as Y from "yjs";
-import { LOAD, NoteDoc, noteAssets } from "./note";
+import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
 import { loadAsset, putAsset } from "../brush/assets";
 import * as io from "./io";
 import { pageThumb } from "./thumbs";
@@ -181,7 +181,7 @@ export class Tabs {
    * Appends pages (from `NoteDoc.exportPages`) to the note at `path`: through its tab if open
    * (autosave writes it), otherwise by loading, appending and writing the file directly.
    */
-  async appendPages(path: string, pages: Y.Map<unknown>[]): Promise<boolean> {
+  async appendPages(path: string, pages: PageExport): Promise<boolean> {
     const open = this.list.find((t) => t.path === path);
     if (open) {
       open.doc.insertPages(open.doc.pages.length, pages);

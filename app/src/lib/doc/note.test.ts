@@ -177,6 +177,33 @@ describe("pages", () => {
     expect(back.def).toEqual(def);
   });
 
+  it("pages moved to another note keep their brush snapshots", () => {
+    const a = NoteDoc.create();
+    const def = normalize({ v: 1, name: "Airbrush", tip: { hardness: 0 }, buildup: true })!;
+    const key = useBrush(a.ydoc, def);
+    add(a, stroke("s", 0, key, def));
+    const b = NoteDoc.create();
+    b.insertPages(1, a.exportPages([0]));
+    expect(fromY(b.strokes(1).get(0)).def).toEqual(def);
+  });
+
+  it("a brush key from Object.prototype reads as the legacy pen", () => {
+    const d = NoteDoc.create();
+    for (const k of ["constructor", "toString", "__proto__"]) {
+      expect(brushOf(d.ydoc, k)).toEqual(LEGACY.pen);
+      add(d, stroke(k, 0, k));
+    }
+    expect(() => d.strokes().toArray().map(fromY)).not.toThrow();
+  });
+
+  it("useBrush replaces a snapshot whose content doesn't match its key", () => {
+    const d = NoteDoc.create();
+    const def = normalize({ v: 1, name: "Fineliner" })!;
+    d.ydoc.getMap("brushes").set(brushHash(def), JSON.stringify(normalize({ v: 1, name: "Trap", eraser: "partial" })));
+    const key = useBrush(d.ydoc, def);
+    expect(brushOf(d.ydoc, key)).toEqual(def);
+  });
+
   it("restyle changes several strokes in one undo step", () => {
     const d = NoteDoc.create();
     add(d, stroke("a"));
