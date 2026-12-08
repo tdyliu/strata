@@ -21,7 +21,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 
 ```json
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "appVersion": "0.2.0",
   "title": "Field notes",
   "pages": ["7f0c…", "…"],

@@ -1,5 +1,6 @@
+import { LEGACY } from "../brush/defaults";
+import { brushOf } from "./note";
 import type * as Y from "yjs";
-import { BRUSHES, type BrushId } from "../ink/brushes";
 import { POINT_STRIDE } from "../ink/stroke";
 import { pageSize, type Setup } from "./paper";
 import { ruleColor, template } from "./templates";
@@ -58,7 +59,8 @@ export function drawPage(ctx: Ctx, page: Y.Map<unknown>, setup: Setup, scale: nu
   for (const m of (page.get("strokes") as Y.Array<YStroke>).toArray()) {
     const p = points(m);
     if (p.length < POINT_STRIDE) continue;
-    const brush = BRUSHES[m.get("brush") as BrushId] ?? BRUSHES.pen;
+    const brush = m.doc ? brushOf(m.doc, String(m.get("brush"))) : LEGACY.pen;
+    if (brush.eraser) continue;
     ctx.globalAlpha = brush.opacity;
     ctx.globalCompositeOperation = brush.blend === "multiply" ? "multiply" : "source-over";
     ctx.strokeStyle = String(m.get("color") ?? "#22282A");

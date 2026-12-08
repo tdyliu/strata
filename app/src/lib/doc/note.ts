@@ -1,7 +1,8 @@
 import * as Y from "yjs";
-import { BRUSHES, StampEmitter, type BrushId } from "../ink/brushes";
-import { compile, isPressureSpec, type PressureSpec } from "../ink/pressure";
-import { POINT_STRIDE, type Stroke } from "../ink/stroke";
+import { brushHash, normalize, type BrushDef } from "../brush/def";
+import { LEGACY } from "../brush/defaults";
+import { isPressureSpec, type PressureSpec } from "../ink/pressure";
+import { buildStroke, type Stroke } from "../ink/stroke";
 import { DEFAULT_SETUP, readSetup, type Setup } from "./paper";
 
 /** Transaction origin for edits made on this device; only these are undoable. */
@@ -101,6 +102,19 @@ export class NoteDoc {
     return this.pages.map((p) => p.get("id") as string);
   }
 
+  /** Changes brush, colour or size of the given strokes on one page, as one undo step. */
+  restyle(page: number, ids: string[], patch: Partial<{ brush: string; color: string; size: number }>) {
+    const want = new Set(ids);
+    this.undo.stopCapturing();
+    this.ydoc.transact(() => {
+      for (const m of this.strokes(page)) {
+        if (!want.has(String(m.get("id")))) continue;
+        for (const [k, v] of Object.entries(patch)) m.set(k, v);
+      }
+    }, LOCAL);
+    this.undo.stopCapturing();
+  }
+
   strokes(page = 0): Y.Array<YStroke> {
     return this.pages.get(page).get("strokes") as Y.Array<YStroke>;
   }
@@ -149,23 +163,38 @@ export function fromY(m: YStroke): Stroke {
   const raw = m.get("points") as Uint8Array;
   // Copy: a Uint8Array from Yjs may sit at an offset that isn't 4-byte aligned.
   const points = Array.from(new Float32Array(raw.slice().buffer));
-  const brushId = (m.get("brush") as BrushId) in BRUSHES ? (m.get("brush") as BrushId) : "pen";
+  const brush = String(m.get("brush") ?? "pen");
   const p = m.get("pressure");
-  const pressure: PressureSpec = isPressureSpec(p) ? p : { kind: "exp", k: 0 };
-  const size = Number(m.get("size")) || 4;
-  const e = new StampEmitter(BRUSHES[brushId], size, compile(pressure));
-  for (let i = 0; i + POINT_STRIDE <= points.length; i += POINT_STRIDE) {
-    e.add(points[i], points[i + 1], points[i + 2], points[i + 3], points[i + 4]);
-  }
-  return {
+  return buildStroke({
     id: String(m.get("id")),
-    brush: brushId,
+    brush,
+    def: m.doc ? brushOf(m.doc, brush) : (LEGACY[brush as keyof typeof LEGACY] ?? LEGACY.pen),
     color: String(m.get("color") ?? "#22282A"),
-    size,
-    pressure,
+    size: Number(m.get("size")) || 4,
+    pressure: isPressureSpec(p) ? p : { kind: "exp", k: 0 },
     points,
-    stamps: e.stamps,
-    count: e.count,
-    bbox: e.bbox,
-  };
+  });
+}
+
+/** Brush snapshots: hash → BrushDef JSON. Not undo-tracked: a snapshot outliving its strokes is harmless. */
+const brushes = (doc: Y.Doc) => doc.getMap<string>("brushes");
+
+/** Resolves a stroke's brush key: v0.3 id → legacy brush; hash → its snapshot; missing or corrupt → legacy pen. */
+export function brushOf(doc: Y.Doc, key: string): BrushDef {
+  if (key in LEGACY) return LEGACY[key as keyof typeof LEGACY];
+  const json = brushes(doc).get(key);
+  if (typeof json !== "string") return LEGACY.pen;
+  try {
+    return normalize(JSON.parse(json)) ?? LEGACY.pen;
+  } catch {
+    return LEGACY.pen;
+  }
+}
+
+/** Stores a snapshot of `def` in the note if it isn't there yet, and returns its key. Call inside the stroke's transaction. */
+export function useBrush(doc: Y.Doc, def: BrushDef): string {
+  const key = brushHash(def);
+  const map = brushes(doc);
+  if (!map.has(key)) map.set(key, JSON.stringify(def));
+  return key;
 }

@@ -34,7 +34,7 @@ function capsuleCov(st: Float32Array, n: number, x: number, y: number): number {
 describe("legacy brushes keep their v0.3 look", () => {
   for (const id of ["pen", "pencil", "marker"] as const) {
     it(id, () => {
-      const old = (fixture as Record<string, number[]>)[id];
+      const old = (fixture as unknown as Record<string, number[]>)[id];
       const e = emitAll(LEGACY[id], fixture.size, compile(fixture.pressure as PressureSpec), "x", fixture.points);
       expect(e.ribbon).toBe(true);
       // v0.3 stopped up to one step short of the last point; ribbon mode ends exactly on it.

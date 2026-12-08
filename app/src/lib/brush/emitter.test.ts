@@ -162,3 +162,12 @@ describe("smoothing (streamline)", () => {
     expect(wobble(1)).toBeLessThan(wobble(0.8));
   });
 });
+
+describe("repeated points", () => {
+  it("add no stamps when the pen hasn't moved", () => {
+    const e = new StampEmitter(def({ tip: { hardness: 0.5 } }), 10, id, "s");
+    e.add(5, 5, 0.5, 0, 0, 0);
+    for (let t = 1; t < 20; t++) e.add(5, 5, 0.5, 0, 0, t);
+    expect(e.count).toBe(1);
+  });
+});

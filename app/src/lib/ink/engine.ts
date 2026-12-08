@@ -1,16 +1,20 @@
-import { BRUSHES, StampEmitter, type BrushId, type Curve } from "./brushes";
+import type { BrushDef } from "../brush/def";
+import { LEGACY } from "../brush/defaults";
+import { StampEmitter } from "../brush/emitter";
 import { IDENTITY, pan, pinch, rotateAt, screenBounds, toWorld, zoomAt, type Vec, type View } from "./camera";
 import { OneEuro } from "./filter";
 import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
 import * as Y from "yjs";
-import { LOCAL, NoteDoc, fromY, toY, type YStroke } from "../doc/note";
+import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { hitStroke, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
 
-export type Tool = BrushId | "eraser";
+type Curve = (p: number) => number;
+/** Until the brush library (phase 4, task 10), tools are the three v0.3 brushes. */
+export type Tool = keyof typeof LEGACY | "eraser";
 
 export interface EngineState {
   tool: Tool;
@@ -77,6 +81,8 @@ export class InkEngine {
   readonly renderer: Renderer;
   view: View = IDENTITY;
   tool: Tool = "pen";
+  /** Brush to draw with; null uses the legacy brush named by `tool`. Ignored while `tool` is "eraser". */
+  brush: BrushDef | null = null;
   color = "#22282A";
   size = 4;
   /** Treat as immutable: replace via set({ pressure }) so the compiled curve stays in step. */
@@ -204,6 +210,8 @@ export class InkEngine {
 
   /** Any change to pages or strokes: local, undo/redo, or (later) remote. */
   private onPages = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+    // A restyled stroke (brush, colour, size) must be derived again.
+    for (const ev of events) if (ev.target instanceof Y.Map) this.derived.delete(ev.target as YStroke);
     const old = this.pages;
     this.sync();
     // Fast path: strokes appended to one page, and the layout didn't move.
@@ -263,7 +271,7 @@ export class InkEngine {
     };
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "color" | "size" | "pressure">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure">>) {
     Object.assign(this, patch);
     if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
@@ -322,7 +330,7 @@ export class InkEngine {
   }
 
   private item(s: Stroke, pg: PageView): DrawItem {
-    return { ...s, brush: BRUSHES[s.brush], off: origin(pg.rect), clip: pg.rect };
+    return { ...s, off: origin(pg.rect), clip: pg.rect };
   }
 
   private visible(pg: PageView): boolean {
@@ -433,11 +441,14 @@ export class InkEngine {
     if (i < 0) return false;
     const page = this.pages[i];
     const off = origin(page.rect);
-    const brush = BRUSHES[this.tool as BrushId];
-    const emitter = new StampEmitter(brush, this.size, this.curve);
+    const def = this.brush ?? LEGACY[this.tool as keyof typeof LEGACY];
+    const id = crypto.randomUUID();
+    const emitter = new StampEmitter(def, this.size, this.curve, id);
     const stroke: Stroke = {
-      id: crypto.randomUUID(),
-      brush: brush.id,
+      id,
+      brush: "", // keyed when committed (useBrush)
+      def,
+      ribbon: emitter.ribbon,
       color: this.color,
       size: this.size,
       pressure: this.pressure,
@@ -446,7 +457,7 @@ export class InkEngine {
       count: 0,
       bbox: emitter.bbox,
     };
-    const shown = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, brush, off, clip: page.rect };
+    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, def, ribbon: emitter.ribbon, off, clip: page.rect };
     this.active = {
       pointerId: e.pointerId,
       pointerType: e.pointerType,
@@ -474,7 +485,7 @@ export class InkEngine {
     const wy = gy - a.off[1];
     const p = e.pointerType === "pen" ? e.pressure : 0.5;
     if (commit && e.pointerType === "pen") this.onPressure?.(p);
-    a.emitter.add(wx, wy, p, e.tiltX, e.tiltY);
+    a.emitter.add(wx, wy, p, e.tiltX, e.tiltY, e.timeStamp - a.t0);
     if (commit) a.stroke.points.push(wx, wy, p, e.tiltX, e.tiltY, e.timeStamp - a.t0);
   }
 
@@ -537,14 +548,18 @@ export class InkEngine {
     this.active = null;
     // Drop predicted tail; pointerup itself carries pressure 0, so it is not sampled.
     const s = a.stroke;
+    a.emitter.finish(); // lag tail and taper-out
     s.stamps = a.emitter.stamps;
     s.count = a.emitter.count;
     s.bbox = a.emitter.bbox;
-    const m = toY(s);
-    this.derived.set(m, s); // already stamped: don't derive again
     this.doc.undo.stopCapturing();
     const target = a.page.y.get("strokes") as Y.Array<YStroke>;
-    this.doc.ydoc.transact(() => target.push([m]), LOCAL); // onPages appends it to the layer
+    this.doc.ydoc.transact(() => {
+      s.brush = useBrush(this.doc.ydoc, s.def);
+      const m = toY(s);
+      this.derived.set(m, s); // already stamped: don't derive again
+      target.push([m]);
+    }, LOCAL); // onPages appends it to the layer
     this.render();
     this.changed();
   };

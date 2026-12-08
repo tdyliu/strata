@@ -5,7 +5,7 @@ const strokes = (page: Page) =>
 
 test("draw, undo, redo", async ({ page }) => {
   const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
   await page.goto("/");
   await expect(page.getByTestId("canvas")).toBeVisible();
   await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
@@ -39,7 +39,7 @@ test("draw, undo, redo", async ({ page }) => {
 
 test("tabs keep separate documents", async ({ page }) => {
   const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
   await page.goto("/");
   const draw = async (y: number) => {
     await page.mouse.move(400, y);
@@ -88,7 +88,7 @@ test("tabs keep separate documents", async ({ page }) => {
 
 test("pages: add, set up, reorder and delete", async ({ page }) => {
   const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
   await page.goto("/");
   const pages = () => page.evaluate(() => (window as unknown as { __strata: { pages: unknown[] } }).__strata.pages.length);
   await page.getByRole("button", { name: /pages, open the page manager/ }).click();
@@ -115,4 +115,47 @@ test("pages: add, set up, reorder and delete", async ({ page }) => {
   await expect(sheet).toBeHidden();
   await expect(page.getByRole("button", { name: /pages, open the page manager/ })).toContainText("2");
   expect(errors).toEqual([]);
+});
+
+/** Reads one device pixel of what was just presented (the drawing buffer is only valid right after render). */
+const pixel = (page: import("@playwright/test").Page, x: number, y: number) =>
+  page.evaluate(([x, y]) => {
+    const e = (window as unknown as { __strata: { render(): void; renderer: { gl: WebGL2RenderingContext } } }).__strata;
+    e.render();
+    const gl = e.renderer.gl;
+    const d = devicePixelRatio;
+    const px = new Uint8Array(4);
+    gl.readPixels(Math.round(x * d), gl.drawingBufferHeight - Math.round(y * d), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return px[0] + px[1] + px[2];
+  }, [x, y]);
+
+async function swipe(page: import("@playwright/test").Page, y: number) {
+  await page.mouse.move(350, y);
+  await page.mouse.down();
+  await page.mouse.move(650, y, { steps: 30 });
+  await page.mouse.up();
+}
+
+test("brush engine: ribbon pen draws ink; buildup brush darkens where it overlaps", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const paper = await pixel(page, 500, 300);
+  await swipe(page, 300);
+  expect(await pixel(page, 500, 300)).toBeLessThan(paper - 200); // dark ink over light paper
+
+  await page.evaluate(() => {
+    const e = (window as unknown as { __strata: { set(p: object): void } }).__strata;
+    e.set({ color: "#000000", size: 30, brush: { v: 1, name: "Air", buildup: true, flow: 0.03, spacing: 0.05, tip: { hardness: 0, roundness: 1, image: null }, angle: { mode: "fixed", deg: 0 }, scatter: 0, jitter: { size: 0, opacity: 0, hue: 0, angle: 0 }, grain: { image: null, strength: 0, scale: 1, mode: "moving" }, dynamics: { size: { input: "none", curve: { kind: "exp", k: 0 }, min: 0 }, opacity: { input: "none", curve: { kind: "exp", k: 0 }, min: 0 }, flow: { input: "none", curve: { kind: "exp", k: 0 }, min: 0 }, hue: { input: "none", curve: { kind: "exp", k: 0 }, min: 0 } }, tiltWiden: 0, stabilizer: { streamline: 0, lag: 0 }, taper: { in: 0, out: 0 }, size: { min: 1, max: 100, default: 30 }, opacity: 1, blend: "normal", eraser: null } });
+  });
+  await swipe(page, 420); // one pass
+  // One stroke that goes there and back: buildup layers its own dabs, MAX would not.
+  await page.mouse.move(350, 520);
+  await page.mouse.down();
+  await page.mouse.move(650, 520, { steps: 30 });
+  await page.mouse.move(350, 520, { steps: 30 });
+  await page.mouse.up();
+  const once = await pixel(page, 500, 420);
+  const twice = await pixel(page, 500, 520);
+  expect(once).toBeLessThan(paper - 20);
+  expect(twice).toBeLessThan(once - 20);
 });

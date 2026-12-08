@@ -13,7 +13,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { native, startupPaths } from "$lib/doc/io";
   import { Tabs } from "$lib/doc/tabs.svelte";
-  import { BRUSHES, type BrushId } from "$lib/ink/brushes";
+  import { LEGACY } from "$lib/brush/defaults";
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, type EngineState } from "$lib/ink/engine";
 
@@ -25,7 +25,7 @@
     ["#C99A2E", "Ochre"],
     ["#F2D43A", "Highlighter yellow"],
   ] as const;
-  const BRUSH_IDS = Object.keys(BRUSHES) as BrushId[];
+  const BRUSH_IDS = Object.keys(LEGACY) as (keyof typeof LEGACY)[];
   const PRESSURE_KEY = "strata.pressure";
 
   /** Saved pressure response; also migrates the v0.1.0 single-number setting. */
@@ -190,11 +190,11 @@
           <button
             class="tool"
             aria-pressed={s.tool === id}
-            aria-label={BRUSHES[id].label}
-            title={BRUSHES[id].label}
+            aria-label={LEGACY[id].name}
+            title={LEGACY[id].name}
             onclick={() => engine?.set({ tool: id })}
           >
-            <BrushSample brush={id} color={s.color} size={s.size} pressure={s.pressure} />
+            <BrushSample def={LEGACY[id]} color={s.color} size={s.size} pressure={s.pressure} />
           </button>
         {/each}
         <button

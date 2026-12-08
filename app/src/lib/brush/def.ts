@@ -107,8 +107,20 @@ function canonical(v: unknown): string {
   return JSON.stringify(v);
 }
 
-/** First 16 hex chars of SHA-256 over the def's canonical JSON (sorted keys). */
-export async function brushHash(def: BrushDef): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(def))));
-  return [...bytes.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+/**
+ * 64-bit content hash (two mixed 32-bit lanes, cyrb53-style) of the def's canonical JSON, as 16 hex chars.
+ * Synchronous so a stroke can name its brush inside a pointer handler. Not cryptographic:
+ * it only dedupes snapshots inside one note.
+ */
+export function brushHash(def: BrushDef): string {
+  const s = canonical(def);
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
 }
