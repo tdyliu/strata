@@ -3,10 +3,16 @@
   import { STAMP_STRIDE, emitAll } from "$lib/brush/emitter";
   import { compile, type PressureSpec } from "$lib/ink/pressure";
 
-  let { def, color, size, pressure }: { def: BrushDef; color: string; size: number; pressure: PressureSpec } = $props();
+  let {
+    def,
+    color,
+    size,
+    pressure,
+    width = 36,
+  }: { def: BrushDef; color: string; size: number; pressure: PressureSpec; width?: number } = $props();
   let canvas: HTMLCanvasElement;
 
-  const W = 36;
+  const W = $derived(width);
   const H = 22;
 
   // Rasterise the real stamp stream (dabs, or capsules for ribbon brushes) with MAX coverage,
@@ -43,7 +49,8 @@
           if (c > cov[y * w + x]) cov[y * w + x] = c;
         }
     }
-    const n = Number.parseInt(color.slice(1), 16);
+    // Erasers remove ink, so they are shown as a pale rub-out rather than as ink.
+    const n = Number.parseInt((def.eraser ? "#B4BCBE" : color).slice(1), 16);
     const img = new ImageData(w, h);
     const g = def.grain.strength;
     for (let i = 0; i < cov.length; i++) {

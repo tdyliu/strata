@@ -21,7 +21,9 @@ test("draw, undo, redo", async ({ page }) => {
   await page.getByRole("button", { name: "Redo" }).click();
   expect(await strokes(page)).toBe(1);
 
-  await page.getByRole("button", { name: "Eraser" }).click();
+  // The rail's Eraser cuts; the whole-stroke eraser is in the picker.
+  await page.getByRole("group", { name: "Brushes" }).locator("[aria-pressed=true]").click();
+  await page.getByRole("dialog", { name: "Brushes" }).getByRole("button", { name: "Stroke eraser", exact: true }).click();
   await page.mouse.move(400, 360);
   await page.mouse.down();
   await page.mouse.move(500, 240, { steps: 10 });
@@ -158,4 +160,41 @@ test("brush engine: ribbon pen draws ink; buildup brush darkens where it overlap
   const twice = await pixel(page, 500, 520);
   expect(once).toBeLessThan(paper - 20);
   expect(twice).toBeLessThan(once - 20);
+});
+
+type E = { page: { strokes: { id: string; def: { name: string } }[] }; undo(): void };
+const strokeList = (page: import("@playwright/test").Page) =>
+  page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.strokes.map((s) => ({ id: s.id, name: s.def.name })));
+
+test("picks a brush from the picker in two taps", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  await page.getByRole("group", { name: "Brushes" }).locator("[aria-pressed=true]").click();
+  await page.getByRole("dialog", { name: "Brushes" }).getByRole("button", { name: "Fountain", exact: true }).click();
+  await page.mouse.move(450, 300); // right of the open picker
+  await page.mouse.down();
+  await page.mouse.move(750, 300, { steps: 30 });
+  await page.mouse.up();
+  expect((await strokeList(page)).at(-1)?.name).toBe("Fountain");
+  await expect(page.getByRole("dialog", { name: "Brushes" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("partial eraser cuts a stroke in two; one undo restores it", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  await swipe(page, 300);
+  const [orig] = await strokeList(page);
+  await page.getByRole("group", { name: "Brushes" }).getByRole("button", { name: "Eraser", exact: true }).click();
+  await page.mouse.move(500, 250);
+  await page.mouse.down();
+  await page.mouse.move(500, 350, { steps: 10 });
+  await page.mouse.up();
+  const cut = await strokeList(page);
+  expect(cut).toHaveLength(2);
+  expect(cut.every((s) => s.id !== orig.id)).toBe(true);
+  await page.evaluate(() => (window as unknown as { __strata: E }).__strata.undo());
+  expect((await strokeList(page)).map((s) => s.id)).toEqual([orig.id]);
 });

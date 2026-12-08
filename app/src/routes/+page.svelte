@@ -2,6 +2,7 @@
   import "@fontsource-variable/atkinson-hyperlegible-next";
   import { onMount } from "svelte";
   import BrushSample from "$lib/components/BrushSample.svelte";
+  import BrushPicker from "$lib/components/BrushPicker.svelte";
   import PressureControl from "$lib/components/PressureControl.svelte";
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
@@ -13,7 +14,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { native, startupPaths } from "$lib/doc/io";
   import { Tabs } from "$lib/doc/tabs.svelte";
-  import { LEGACY } from "$lib/brush/defaults";
+  import { library as brushes } from "$lib/brush/library.svelte";
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, type EngineState } from "$lib/ink/engine";
 
@@ -25,7 +26,6 @@
     ["#C99A2E", "Ochre"],
     ["#F2D43A", "Highlighter yellow"],
   ] as const;
-  const BRUSH_IDS = Object.keys(LEGACY) as (keyof typeof LEGACY)[];
   const PRESSURE_KEY = "strata.pressure";
 
   /** Saved pressure response; also migrates the v0.1.0 single-number setting. */
@@ -59,6 +59,31 @@
   const library = new LibraryStore();
   let showLibrary = $state(false);
   let showPages = $state(false);
+  let showBrushes = $state(false);
+  /** The rail: quick slots, plus the active brush when it is not one of them, so it stays one tap from the picker. */
+  const slots = $derived(
+    (brushes.quick.includes(brushes.active) ? brushes.quick : [...brushes.quick, brushes.active])
+      .map((id) => brushes.find(id))
+      .filter((b) => b !== undefined),
+  );
+  const sizeRange = $derived(brushes.def?.size ?? { min: 1, max: 40, default: 4 });
+  const clampSize = (v: number) => Math.min(sizeRange.max, Math.max(sizeRange.min, v));
+
+  // The engine draws with the active library brush; its size stays within the brush's range.
+  $effect(() => {
+    const def = brushes.def;
+    if (!engine || !def) return;
+    engine.set({ brush: $state.snapshot(def), size: Math.min(def.size.max, Math.max(def.size.min, engine.size)) });
+  });
+  // Pen-down on the page closes the picker.
+  $effect(() => {
+    if (s?.drawing) showBrushes = false;
+  });
+
+  function tapSlot(id: string) {
+    if (brushes.active === id) showBrushes = !showBrushes;
+    else brushes.active = id;
+  }
 
   function home() {
     showPages = false;
@@ -121,7 +146,8 @@
       const saved = savedPressure();
       if (saved) engine.set({ pressure: saved });
       s = engine.state;
-      Object.assign(window, { __strata: engine, __strataTabs: tabs, __strataLibrary: library }); // smoke tests and scripts/
+      // Exposed once the brush library is in, so scripts never race its first brush.
+      brushes.load().then(() => Object.assign(window, { __strata: engine, __strataTabs: tabs, __strataLibrary: library, __strataBrushes: brushes })); // smoke tests and scripts/
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -133,7 +159,7 @@
         e.preventDefault();
         engine.goToPage(engine.state.page + (e.key === "PageDown" ? 1 : -1));
       } else if (!e.ctrlKey && !e.metaKey && engine && (e.key === "[" || e.key === "]")) {
-        engine.set({ size: Math.min(40, Math.max(1, engine.size + (e.key === "]" ? 1 : -1))) });
+        engine.set({ size: clampSize(engine.size + (e.key === "]" ? 1 : -1)) });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -186,28 +212,18 @@
     <TabStrip {tabs} onhome={home} />
     <nav class="rail" aria-label="Tools">
       <div class="group" role="group" aria-label="Brushes">
-        {#each BRUSH_IDS as id (id)}
+        {#each slots as b (b.id)}
           <button
             class="tool"
-            aria-pressed={s.tool === id}
-            aria-label={LEGACY[id].name}
-            title={LEGACY[id].name}
-            onclick={() => engine?.set({ tool: id })}
+            aria-pressed={brushes.active === b.id}
+            aria-expanded={brushes.active === b.id ? showBrushes : undefined}
+            aria-label={b.def.name}
+            title={brushes.active === b.id ? `${b.def.name}: tap again for all brushes` : b.def.name}
+            onclick={() => tapSlot(b.id)}
           >
-            <BrushSample def={LEGACY[id]} color={s.color} size={s.size} pressure={s.pressure} />
+            <BrushSample def={b.def} color={s.color} size={s.size} pressure={s.pressure} />
           </button>
         {/each}
-        <button
-          class="tool"
-          aria-pressed={s.tool === "eraser"}
-          aria-label="Eraser"
-          title="Eraser (or flip the pen, or hold its side button)"
-          onclick={() => engine?.set({ tool: "eraser" })}
-        >
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-            <path d="M4 15.5 13.5 6a2 2 0 0 1 2.8 0l3.7 3.7a2 2 0 0 1 0 2.8L13 19.5H8L4 15.5Z M9 10.5l6.5 6.5 M8 19.5h12" />
-          </svg>
-        </button>
       </div>
 
       <div class="swatches" role="group" aria-label="Ink colour">
@@ -218,7 +234,7 @@
             aria-pressed={s.color === hex}
             aria-label={name}
             title={name}
-            onclick={() => engine?.set({ color: hex, tool: s?.tool === "eraser" ? "pen" : s?.tool })}
+            onclick={() => engine?.set({ color: hex })}
           ></button>
         {/each}
       </div>
@@ -227,8 +243,8 @@
         <span class="dot" style:--d="{Math.min(s.size, 28)}px" style:--ink={s.color}></span>
         <input
           type="range"
-          min="1"
-          max="40"
+          min={sizeRange.min}
+          max={sizeRange.max}
           step="1"
           value={s.size}
           aria-label="Brush size"
@@ -262,6 +278,10 @@
       </button>
     </div>
   </div>
+
+  {#if showBrushes && s}
+    <BrushPicker lib={brushes} color={s.color} size={s.size} pressure={s.pressure} onclose={() => (showBrushes = false)} />
+  {/if}
 
   {#if showPages && tabs.active}
     {#key tabs.active.id}
