@@ -21,6 +21,7 @@
 - Plugin principle: built-ins go through the same registry a plugin would use (`registerBrushSet`).
 - Log non-obvious choices in `docs/DECISIONS.md`. Phase ends with a CHANGELOG entry, tag `v0.4.0` and a summary under 10 lines. Ask before pushing the tag.
 - Bash needs `export PATH="$HOME/.cargo/bin:$PATH"`.
+- Performance budget (owner, 2026-12-07: "perform well even on limited resources"): live drawing adds < 1 ms of CPU per pointer event on a 4×-throttled CPU; a 300-unit pen stroke stores ≤ 400 stamps; 10k pen strokes hold ≤ 100 MB of stamp data (CPU + GPU); buildup brushes stay at 60 fps while drawing on the emulator.
 
 ## Review Focus
 
@@ -162,6 +163,22 @@ export function emitAll(def: BrushDef, size: number, pressure: (p: number) => nu
 - [ ] **Step 4:** → PASS. Also run `pnpm test` (all): the old `brushes.test.ts` may now fail on stride; leave it failing only if Task 5 replaces it, otherwise adapt it.
 - [ ] **Step 5:** Commit `brush: emitter v2 with stabilizer, jitter, taper, angle`.
 
+### Task 3b: Ribbon mode (capsule segments)
+
+Measured after Task 3: a 300-unit pen stroke at size 4 emits about 2,300 dense stamps (55 KB), so 10k strokes would hold over 500 MB. Hard round brushes don't need dense stamps: the renderer can draw a tapered capsule between consecutive nodes.
+
+**Files:** Modify `app/src/lib/brush/emitter.ts`, `emitter.test.ts`.
+
+**Interfaces:**
+- Produces: `export function isRibbon(def: BrushDef): boolean`. It's true when the brush has no tip image, hardness ≥ 0.95, roundness 1, scatter 0, all jitter 0, no buildup and no stamped grain. Also `StampEmitter.ribbon: boolean`. In ribbon mode, stamps are capsule *nodes*: one at every brush position, plus fill nodes at most 4·r apart. The renderer (Task 4) draws a capsule from node i−1 to node i.
+- [ ] **Step 1: Failing tests:**
+  - `isRibbon` is true for a default def, and false with scatter, jitter, buildup or an image tip.
+  - A 300-unit pen stroke (size 4, 200 input points) in ribbon mode emits ≤ 400 nodes.
+  - An L-shaped path has a node exactly at the corner.
+  - Consecutive nodes are ≤ 4·r + 1e-3 apart.
+- [ ] **Step 2–4:** FAIL → implement → PASS.
+- [ ] **Step 5:** Commit `brush: ribbon mode emits capsule nodes`.
+
 ### Task 4: Renderer stamp pass v2
 
 **Files:**
@@ -178,6 +195,8 @@ export function emitAll(def: BrushDef, size: number, pressure: (p: number) => nu
   - Grain: `moving` samples at world coordinates × `scale` (the current behaviour). `stamped` samples at tip-local coordinates.
   - COMPOSITE_FS reads the premultiplied texel × `def.opacity`. `multiply` keeps the existing blend func.
   - Strokes with `def.eraser` are never drawn.
+  - Ribbon strokes draw one instanced quad per node pair (two attribute pointers into the same buffer, offset by one node), shaded by tapered-capsule distance. A one-node stroke draws a dot.
+  - Once a finished stroke is uploaded, its CPU stamp array is dropped (bbox and count are kept). Hit tests and partial erase rebuild stamps on demand from the points.
 - [ ] **Step 1:** Add a Playwright test, `renders a buildup stroke darker where it overlaps`. Draw an airbrush-like def (buildup, flow 0.2) over the same path twice through `window.__strata`, then read pixels: the centre alpha must be greater than after one pass.
 - [ ] **Step 2:** `pnpm test:e2e` → FAIL.
 - [ ] **Step 3:** Implement the shader and draw changes.
@@ -326,6 +345,6 @@ export const library: BrushLibrary;
 
 - [ ] **Step 1:** Add decisions: snapshot-by-hash (owner's choice); all brushes are stamps (no separate ribbon mesher, because dense hard stamps with a rotated elliptical tip cover pens and calligraphy); RGBA coverage with MAX/OVER; seeded jitter; dynamics curves reuse the monotone spline instead of bezier handles (the spline can't overshoot, which matches the pressure curve); input denoise (One Euro) stays at capture while the brush stabilizer is applied at render; format v2; Procreate/ABR deferred.
 - [ ] **Step 2:** `pnpm test`, `pnpm check`, `pnpm test:e2e`, `cargo test --workspace`: all pass.
-- [ ] **Step 3:** Run a native Windows check over CDP: draw with each default brush, then screenshot and compare. Do the same on the emulator AVD `strata36`. Draw 2,000 airbrush strokes and confirm the frame time stays under 16 ms while panning.
+- [ ] **Step 3:** Run a native Windows check over CDP: draw with each default brush, then screenshot and compare. Do the same on the emulator AVD `strata36`. Draw 2,000 airbrush strokes and confirm the frame time stays under 16 ms while panning. Low-end check: throttle the CPU 4× through CDP `Emulation.setCPUThrottlingRate`, then measure the CPU time per pointer event (must be < 1 ms) and the heap plus GPU buffer bytes for 10k pen strokes (must be ≤ 100 MB).
 - [ ] **Step 4:** `graphify update .`, CHANGELOG `## 0.4.0`, commit, `git tag v0.4.0`. **Ask the owner before pushing.**
 - [ ] **Step 5:** Summary under 10 lines; update memory `strata-build-progress`.

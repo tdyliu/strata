@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_STAMPS_PER_STROKE, normalize, type BrushDef } from "./def";
-import { STAMP_STRIDE, StampEmitter, emitAll } from "./emitter";
+import { STAMP_STRIDE, StampEmitter, emitAll, isRibbon } from "./emitter";
 
 const id = (p: number) => p;
 const def = (o: object = {}): BrushDef => normalize({ v: 1, ...o })!;
@@ -32,7 +32,7 @@ describe("StampEmitter v2", () => {
   });
 
   it("spaces stamps by spacing × diameter", () => {
-    const e = emitAll(def({ spacing: 0.1 }), 10, id, "s", line(0, 0, 100, 0, 10));
+    const e = emitAll(def({ spacing: 0.1, tip: { hardness: 0.5 } }), 10, id, "s", line(0, 0, 100, 0, 10));
     for (let i = 1; i < e.count; i++) {
       expect(e.stamps[i * STAMP_STRIDE] - e.stamps[(i - 1) * STAMP_STRIDE]).toBeCloseTo(1, 3);
     }
@@ -94,5 +94,52 @@ describe("StampEmitter v2", () => {
       expect(x - r).toBeGreaterThanOrEqual(e.bbox[0]);
       expect(y + r).toBeLessThanOrEqual(e.bbox[3]);
     }
+  });
+});
+
+describe("ribbon mode", () => {
+  const pen = () => def({ dynamics: { size: { input: "pressure", curve: { kind: "exp", k: 0 }, min: 0.2 } } });
+
+  it("isRibbon only for hard round unjittered brushes", () => {
+    expect(isRibbon(def())).toBe(true);
+    expect(isRibbon(def({ scatter: 0.1 }))).toBe(false);
+    expect(isRibbon(def({ jitter: { size: 0.1 } }))).toBe(false);
+    expect(isRibbon(def({ buildup: true }))).toBe(false);
+    expect(isRibbon(def({ tip: { image: "a".repeat(64) } }))).toBe(false);
+    expect(isRibbon(def({ tip: { hardness: 0.5 } }))).toBe(false);
+    expect(isRibbon(def({ grain: { mode: "stamped", strength: 0.5 } }))).toBe(false);
+  });
+
+  it("a 300-unit pen stroke emits at most 400 nodes", () => {
+    const pts: number[] = [];
+    for (let i = 0; i < 200; i++) pts.push(i * 1.5, Math.sin(i / 10) * 30, 0.6, 0, 0, i * 8);
+    const e = emitAll(pen(), 4, id, "s", pts);
+    expect(e.ribbon).toBe(true);
+    expect(e.count).toBeLessThanOrEqual(400);
+  });
+
+  it("puts a node exactly on each corner", () => {
+    const e = emitAll(pen(), 4, id, "s", [0, 0, 0.5, 0, 0, 0, 50, 0, 0.5, 0, 0, 8, 50, 50, 0.5, 0, 0, 16]);
+    const nodes = Array.from({ length: e.count }, (_, i) => [e.stamps[i * STAMP_STRIDE], e.stamps[i * STAMP_STRIDE + 1]]);
+    expect(nodes.some(([x, y]) => Math.abs(x - 50) < 1e-4 && Math.abs(y) < 1e-4)).toBe(true);
+  });
+
+  it("nodes are at most 4r apart", () => {
+    const e = emitAll(pen(), 4, id, "s", line(0, 0, 300, 0, 3));
+    for (let i = 1; i < e.count; i++) {
+      const gap = e.stamps[i * STAMP_STRIDE] - e.stamps[(i - 1) * STAMP_STRIDE];
+      expect(gap).toBeLessThanOrEqual(4 * e.stamps[(i - 1) * STAMP_STRIDE + 2] + 1e-3);
+    }
+  });
+});
+
+describe("spacing across short segments", () => {
+  it("keeps even spacing when each segment is shorter than a step", () => {
+    const e = new StampEmitter(def({ spacing: 0.5, tip: { hardness: 0.5 } }), 10, id, "s"); // step 5
+    for (let x = 0; x <= 40; x += 0.7) e.add(x, 0, 0.5, 0, 0, x * 8);
+    for (let i = 1; i < e.count; i++) {
+      expect(e.stamps[i * STAMP_STRIDE] - e.stamps[(i - 1) * STAMP_STRIDE]).toBeCloseTo(5, 3);
+    }
+    expect(e.count).toBeGreaterThan(6);
   });
 });

@@ -18,8 +18,27 @@ export function taperFactor(d: number, len: number): number {
   return 0.05 + 0.95 * t * t * (3 - 2 * t); // smoothstep: soft point, never zero
 }
 
+/**
+ * Hard, round, unjittered brushes render as tapered capsules between sparse nodes
+ * instead of dense stamps: about 7× less memory and fill for pens.
+ */
+export function isRibbon(def: BrushDef): boolean {
+  const j = def.jitter;
+  return (
+    def.tip.image === null &&
+    def.tip.hardness >= 0.95 &&
+    def.tip.roundness === 1 &&
+    def.scatter === 0 &&
+    j.size + j.opacity + j.hue + j.angle === 0 &&
+    !def.buildup &&
+    !(def.grain.mode === "stamped" && def.grain.strength > 0)
+  );
+}
+
 /** Turns raw input points into stamps: stabilizer → spacing → dynamics → jitter/scatter → taper. */
 export class StampEmitter {
+  /** Stamps are capsule nodes (see isRibbon). */
+  readonly ribbon: boolean;
   stamps = new Float32Array(256 * STAMP_STRIDE);
   count = 0;
   bbox = new Float32Array([Infinity, Infinity, -Infinity, -Infinity]);
@@ -53,6 +72,7 @@ export class StampEmitter {
     pressure: (p: number) => number,
     seed: string,
   ) {
+    this.ribbon = isRibbon(def);
     const d = def.dynamics;
     this.size = compileDyn(d.size, pressure);
     const op = compileDyn(d.opacity, pressure);
@@ -137,17 +157,23 @@ export class StampEmitter {
     const d = Math.hypot(dx, dy);
     this.params(s, tiltAng);
     const r1 = this.lr, a1 = this.la, h1 = this.lh, t1 = this.lang;
-    let pos = Math.max(this.def.spacing * 2 * r0, MIN_STEP) * this.stepMul - this.carry;
-    let last = pos;
-    for (; pos <= d; ) {
+    // Ribbon nodes only need to be close enough for the capsule's linear radius to look right.
+    const step = () =>
+      (this.ribbon ? Math.max(4 * Math.min(r0, r1), MIN_STEP) : Math.max(this.def.spacing * 2 * r0, MIN_STEP)) * this.stepMul;
+    let last = -this.carry; // where the previous stamp sits, relative to this segment's start
+    for (let pos = last + step(); pos <= d; pos = last + step()) {
       const t = pos / d;
       this.lang = lerp(t0, t1, t);
       this.push(x0 + dx * t, y0 + dy * t, lerp(r0, r1, t), lerp(a0, a1, t), this.angleAt(dx, dy), lerp(h0, h1, t), this.len + pos, dx / d, dy / d);
       last = pos;
-      pos += Math.max(this.def.spacing * 2 * r0, MIN_STEP) * this.stepMul;
+    }
+    this.lang = t1;
+    if (this.ribbon && d - last > 1e-6) {
+      // A node on every brush position keeps corners exact.
+      this.push(x, y, r1, a1, this.angleAt(dx, dy), h1, this.len + d, dx / d, dy / d);
+      last = d;
     }
     this.carry = d - last;
-    this.lang = t1;
     this.len += d;
     this.bx = x;
     this.by = y;
