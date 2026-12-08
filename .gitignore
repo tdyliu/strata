@@ -13,3 +13,5 @@ graphify-out/
 test-results/
 playwright-report/
 .claude/
+
+.superpowers/
