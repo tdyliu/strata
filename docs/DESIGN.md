@@ -16,7 +16,7 @@ Subject: a pen-first notebook and sketchbook. Audience: people who write and dra
 |---|---|---|
 | `--paper` | `#F6F7F4` | Canvas background, cool off-white with a faint green cast (graphite on drafting film, not cream) |
 | `--graphite` | `#22282A` | Default ink and primary chrome text |
-| `--slate` | `#667073` | Secondary text, inactive icons (4.7:1 on `--paper`; was `#7B8588` until v0.3, which failed AA for small text) |
+| `--slate` | `#5B6568` | Secondary text, inactive icons (5.5:1 on `--paper`, 5:1 on `--film`; was `#667073` until v0.4, under 4.5:1 for small text on `--film`, and `#7B8588` until v0.3) |
 | `--film` | `rgb(233 237 235 / 0.86)` | Floating chrome surface (with backdrop blur) |
 | `--rule` | `#D3D9D7` | Hairline borders on chrome only |
 | `--strata` | `#1F6E78` | Selection, active tool ring, focus ring. A deep mineral teal, the colour of a cut rock face |
@@ -73,6 +73,11 @@ Scale (1.25 ratio, 15 px base): 12 / 15 / 19 / 23 / 29. Weights 400 and 600. Sen
 - The rail docks to any window edge: drag its grip (the dotted end button) and it jumps to the nearest edge; on top and bottom it lies down. Tapping the grip collapses the rail to the active brush and an expand chevron. Panels that open beside the rail follow its edge (`--beside-*` variables on `html[data-rail]`).
 - Size and opacity are two precise sliders side by side under one dot that previews both. On windows shorter than 860 px the rail tightens (38 px tools, shorter sliders) and scrolls only if it still doesn't fit.
 - The last swatch is "More colours": a rainbow ring around the current ink. It opens the picker: an HSL square (saturation across, lightness down) over a hue strip, HSL/RGB/Hex fields, recent colours (the last 12 actually drawn with), the Ink palette and the user's palettes. Palette chips are 36 px circles; the chosen one gets a 2 px `--strata` halo.
+
+## Selection and shapes (phase 5)
+
+- The lasso draws a dashed `--strata` path. The selection is a dashed box that rotates with its contents, with four 44 px corner handles and a rotate handle 32 px above the top edge. A `--film` action bar floats under the box: Recolour (shows the current ink), Change brush, Duplicate, Move to layer (only with more than one layer), Delete, Deselect.
+- A snapped shape shows round 44 px handles at its control points (ends, corners, the arc's middle, an ellipse's axes, and a rotate handle on rectangles). Tapping a shape with the lasso brings them back.
 
 ## Tool wheel (phase 5)
 

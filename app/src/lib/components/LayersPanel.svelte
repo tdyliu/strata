@@ -147,7 +147,20 @@
           </label>
         </div>
 
-        <span class="grip" role="button" tabindex="-1" aria-label="Drag to reorder" onpointerdown={(e) => grip(e, row)}>
+        <span
+          class="grip"
+          role="button"
+          tabindex="0"
+          aria-label="Move {l.name}: drag, or use the up and down arrow keys"
+          onpointerdown={(e) => grip(e, row)}
+          onkeydown={(e) => {
+            const to = row + (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0);
+            if (to === row || to < 0 || to > last) return;
+            e.preventDefault();
+            doc().moveLayer(s.page, last - row, last - to);
+            tick().then(() => (list.children[to]?.querySelector(".grip") as HTMLElement | null)?.focus());
+          }}
+        >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 9h14M5 15h14" /></svg>
         </span>
 
@@ -296,6 +309,11 @@
   }
   .opacity span {
     text-align: right;
+  }
+  .grip:focus-visible {
+    outline: 2px solid var(--strata);
+    outline-offset: 2px;
+    border-radius: 6px;
   }
   .grip {
     height: 44px;

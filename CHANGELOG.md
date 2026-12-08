@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.5.0 — Phase 5 (2026-12-08)
+- Layers on every page: add, hide, lock, rename, set opacity, drag to reorder, and delete. Drawing on a locked or hidden layer shows a lock or eye on the layers button instead of drawing.
+- Lasso: circle ink to select it, then move, scale (Shift for non-uniform), rotate (Shift snaps to 15°), recolour, change brush, duplicate, move to another layer, or delete. Undo puts it back exactly.
+- Draw a shape and hold still: it snaps to a line, arc, circle, ellipse, rectangle or polygon, and keeps handles you can drag. Snap delay and editable shapes are options.
+- Touch gestures: two-finger tap undoes, three-finger tap redoes, two fingers held then dragged sideways scrub through undo. Rotation snaps to right angles. A resting palm is ignored. Fingers can draw, navigate, or draw until you use a pen.
+- Tool wheel: your quick brushes as live samples around the active one, with size and opacity arcs, recent colours, and undo and redo. Open it by holding a finger, right-clicking, pressing Tab, or pressing the pen's side button while hovering (on Android, and on desktops whose pens report it). It can also stay pinned in a corner.
+- Colour picker with HSL, RGB and hex, the last 12 colours you drew with, and your own palettes. Brush opacity.
+- The toolbar docks to any edge of the window and collapses to the active brush.
+- Keyboard shortcuts for every tool and action, all remappable in Library options.
+- The pen's side button can erase by cutting, erase whole strokes, lasso, or do nothing.
+- Notes are now format 3. Notes from v0.4 and earlier open unchanged.
+
 ## v0.4.0 — Phase 4 (2026-12-07)
 - A full brush engine. Brushes have a tip (soft or hard, round or flat, or an image), spacing, scatter, jitter, paper grain, a stabilizer, taper, and dynamics driven by pressure, tilt or speed.
 - 15 built-in brushes: five pencils (2H to 6B), fineliner, ballpoint, fountain pen, marker, highlighter, airbrush, watercolour, chalk, an eraser that cuts strokes and one that deletes whole strokes.

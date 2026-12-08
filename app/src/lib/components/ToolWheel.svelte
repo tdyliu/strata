@@ -120,6 +120,12 @@
     hot = segmentAt((e.clientX - r.left) / k - C, (e.clientY - r.top) / k - C, INNER, OUTER, 8);
   }
 
+  // Opened from the keyboard or not, focus lands on the active tool so arrows and Tab work at once.
+  $effect(() => {
+    if (pinned) return;
+    (root.querySelector<HTMLElement>(".seg[aria-pressed='true']") ?? root.querySelector<HTMLElement>(".seg:not(:disabled)"))?.focus({ preventScroll: true });
+  });
+
   $effect(() => {
     if (pinned) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onclose();
@@ -174,7 +180,7 @@
         aria-valuetext={which === "size" ? `${s.size}` : `${Math.round(s.opacity * 100)}%`}
         onpointerdown={(e) => arcDown(e, which)}
         onkeydown={(e) => arcKey(e, which)}
-      />
+      ><title>{which === "size" ? "Size" : "Opacity"}</title></path>
     {/each}
   </svg>
 
@@ -193,7 +199,7 @@
       {#if r.brush}
         <BrushSample def={r.brush.def} color={s.color} size={s.size} pressure={s.pressure} width={40} />
       {:else if r.key === "eraser"}
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m7 17 9.5-9.5a2 2 0 0 0-2.8-2.8L4.2 14.2a2 2 0 0 0 0 2.8L7 19.8h11" /></svg>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 19 3.7 13.7a1.5 1.5 0 0 1 0-2.1l7.6-7.6a1.5 1.5 0 0 1 2.1 0l5.3 5.3a1.5 1.5 0 0 1 0 2.1L11 19Zm-2.5-8.5 7 7M9 19h11" /></svg>
       {:else if r.key === "lasso"}
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5c-5 0-8 2.2-8 5s3 5 8 5 8-2.2 8-5-3-5-8-5Z" stroke-dasharray="3 2.5" /><path d="M8 14.5c-1 1.5-1 3 .5 4.5" /></svg>
       {/if}
@@ -269,7 +275,7 @@
     filter: drop-shadow(0 6px 18px rgb(34 40 42 / 0.18));
   }
   .disc {
-    fill: var(--film);
+    fill: rgb(236 240 238 / 0.97); /* nearly opaque: ink below mustn't compete with the samples */
     stroke: var(--rule);
   }
   .wedge {
@@ -349,6 +355,7 @@
     box-shadow: inset 0 0 0 1px var(--rule);
   }
   .mini {
+    position: absolute;
     width: 30px;
     height: 30px;
     border-radius: 50%;
@@ -365,10 +372,11 @@
   .chip[aria-pressed="true"] {
     box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--strata);
   }
-  .chip::after {
+  .chip::after,
+  .mini::after {
     content: "";
     position: absolute;
-    inset: -4px;
+    inset: -7px;
   }
   .chip.more {
     background: conic-gradient(#e04040, #e0c040, #40c060, #40a0e0, #8050d0, #e04040);

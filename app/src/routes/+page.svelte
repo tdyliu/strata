@@ -566,7 +566,7 @@
   :global(:root) {
     --paper: #f6f7f4;
     --graphite: #22282a;
-    --slate: #667073;
+    --slate: #5b6568;
     --film: rgb(233 237 235 / 0.86);
     --rule: #d3d9d7;
     --strata: #1f6e78;
