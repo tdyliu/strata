@@ -11,6 +11,7 @@
   import CloseDialog from "$lib/components/CloseDialog.svelte";
   import Library from "$lib/components/Library.svelte";
   import PageManager from "$lib/components/PageManager.svelte";
+  import ShapeHandles from "$lib/components/ShapeHandles.svelte";
   import { LibraryStore } from "$lib/doc/library.svelte";
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
@@ -83,7 +84,7 @@
   // Drawing options from the library's options menu.
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
-    engine?.set({ penEraser: library.prefs.penEraser, maxFps: library.prefs.fps, fingerMode: library.prefs.finger });
+    engine?.set({ penEraser: library.prefs.penEraser, maxFps: library.prefs.fps, fingerMode: library.prefs.finger, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
   });
   // Pen-down on the page closes the picker.
   $effect(() => {
@@ -168,6 +169,8 @@
       } else if (engine && !showLibrary && (e.key === "PageDown" || e.key === "PageUp")) {
         e.preventDefault();
         engine.goToPage(engine.state.page + (e.key === "PageDown" ? 1 : -1));
+      } else if (e.key === "Escape" && engine?.state.shape) {
+        engine.editShape(null);
       } else if (!e.ctrlKey && !e.metaKey && engine && (e.key === "[" || e.key === "]")) {
         engine.set({ size: clampSize(engine.size + (e.key === "]" ? 1 : -1)) });
       }
@@ -294,6 +297,8 @@
       </button>
     </div>
   </div>
+
+  <ShapeHandles {engine} {s} />
 
   {#if showBrushes && s}
     <BrushPicker

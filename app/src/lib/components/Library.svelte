@@ -242,6 +242,13 @@
             <label><input type="radio" name="finger" checked={store.prefs.finger === "navigate"} onchange={() => store.setPref("finger", "navigate")} />Only navigate</label>
           </fieldset>
           <fieldset>
+            <legend>Shapes (draw, then hold still)</legend>
+            {#each [[350, "Snap quickly"], [500, "Snap after half a second"], [800, "Snap after a long hold"], [0, "Never snap"]] as [ms, label] (ms)}
+              <label><input type="radio" name="shape-hold" checked={store.prefs.shapeHold === ms} onchange={() => store.setPref("shapeHold", +ms)} />{label}</label>
+            {/each}
+            <label><input type="checkbox" checked={store.prefs.shapesEditable} onchange={(e) => store.setPref("shapesEditable", e.currentTarget.checked)} />Shapes stay editable (select one to get its handles back)</label>
+          </fieldset>
+          <fieldset>
             <legend>Brush images</legend>
             <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "standard"} onchange={() => store.setPref("imageQuality", "standard")} />Standard (faster, less memory)</label>
             <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "high"} onchange={() => store.setPref("imageQuality", "high")} />High detail</label>

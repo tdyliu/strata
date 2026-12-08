@@ -19,10 +19,14 @@ interface Prefs {
   fps: number;
   /** Fingers: draw until a pen is seen (auto), always draw, or only navigate. */
   finger: "auto" | "draw" | "navigate";
+  /** Draw-and-hold delay before a stroke snaps to a shape, ms; 0 = off. */
+  shapeHold: number;
+  /** Snapped shapes keep their handles for later edits. */
+  shapesEditable: boolean;
 }
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penEraser: "partial", fps: 0, finger: "auto" };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penEraser: "partial", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
   } catch {

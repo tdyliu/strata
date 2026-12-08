@@ -10,6 +10,7 @@ import * as Y from "yjs";
 import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
 import { TouchTracker, type GestureEvent } from "./gestures";
+import { holdDetector, recognize, shapePoints, transformShape, type ShapeSpec } from "./shapes";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
@@ -42,6 +43,8 @@ export interface EngineState {
   blocked: "locked" | "hidden" | null;
   /** Net undo (negative) or redo steps of a two-finger scrub in progress. */
   scrub: number | null;
+  /** A snapped shape with its handles showing. */
+  shape: ShapeEdit | null;
   /** At the reset zoom (page width fitted, or 100% on an infinite canvas) and upright. */
   fitted: boolean;
 }
@@ -69,6 +72,20 @@ interface Active {
   off: [number, number];
   /** What to show this frame: the emitter, or a clone extended with predicted points. */
   shown: DrawItem;
+  /** Draw-and-hold: fires once the pen rests. */
+  still: { feed(x: number, y: number, t: number): boolean };
+  stillTimer: number;
+  last: [number, number, number];
+  tried: boolean;
+  /** Once snapped: the shape as recognised, where the pen was then (page-local), and the even pressure. */
+  shape: { base: ShapeSpec; spec: ShapeSpec; grab: Vec; pressure: number } | null;
+}
+
+/** A shape whose handles are showing. */
+export interface ShapeEdit {
+  page: number;
+  id: string;
+  spec: ShapeSpec;
 }
 
 interface Erasing {
@@ -149,6 +166,15 @@ export class InkEngine {
   /** View when the first finger of this touch run landed; a tap puts it back. */
   private touchView: View = IDENTITY;
   private scrub: number | null = null;
+  /** Draw-and-hold delay before a stroke snaps to a shape; 0 turns snapping off. */
+  holdMs = 500;
+  /** Snapped strokes keep their shape, so handles can come back later. */
+  shapesEditable = true;
+  private shapeEdit: ShapeEdit | null = null;
+  /** Stored strokes left out of the layer while a live copy stands in for them (shape handles, selection). */
+  private excluded = new Set<string>();
+  /** Live copies drawn over the layer every frame. */
+  private overlay: DrawItem[] = [];
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -263,6 +289,12 @@ export class InkEngine {
     for (const ev of events) if (ev.target instanceof Y.Map) this.derived.delete(ev.target as YStroke);
     const old = this.pages;
     this.sync();
+    const ed = this.shapeEdit;
+    if (ed) {
+      const s = this.pages[ed.page]?.strokes.find((x) => x.id === ed.id);
+      if (!s) this.editShape(null); // undone or erased
+      else if (s.shape && !this.excluded.has(s.id)) ed.spec = s.shape; // undo of a handle drag
+    }
     // Fast path: strokes appended at the end of one page's array, onto a layer nothing visible covers,
     // and the layout didn't move.
     const ev = events.length === 1 ? events[0] : null;
@@ -324,6 +356,7 @@ export class InkEngine {
       activeLayer: this.page ? this.layerFor(this.page).id : "base",
       blocked: this.blocked,
       scrub: this.scrub,
+      shape: this.shapeEdit,
     };
   }
 
@@ -338,7 +371,7 @@ export class InkEngine {
     return !pg.layers.find((l) => l.id === id)?.locked;
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser" | "maxFps" | "activeLayer" | "fingerMode">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser" | "maxFps" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
     Object.assign(this, patch);
     if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
@@ -423,7 +456,9 @@ export class InkEngine {
       if (!this.visible(pg)) continue;
       for (const l of pg.layers) {
         if (l.hidden) continue;
-        const items = pg.strokes.filter((s) => layerOf(s.layer, pg.layers) === l.id).map((s) => this.item(s, pg));
+        const items = pg.strokes
+          .filter((s) => layerOf(s.layer, pg.layers) === l.id && !this.excluded.has(s.id))
+          .map((s) => this.item(s, pg));
         if (items.length) yield { opacity: l.opacity, items };
       }
     }
@@ -444,7 +479,7 @@ export class InkEngine {
       this.layerDirty = this.viewStale = false;
       clearTimeout(this.settle);
     }
-    this.renderer.present(this.active ? [this.active.shown] : []);
+    this.renderer.present(this.active ? [...this.overlay, this.active.shown] : this.overlay);
     if (this.pendingInput >= 0) {
       this.latency.add(performance.now() - this.pendingInput);
       this.pendingInput = -1;
@@ -505,6 +540,7 @@ export class InkEngine {
       if (this.panning && this.touches.has(this.panning.pointerId)) this.panning = null;
       this.gesture = null;
     }
+    if (this.shapeEdit && e.pointerType !== "touch") this.editShape(null);
     if (e.pointerType === "mouse" && (e.button === 1 || (e.button === 0 && this.space))) {
       this.canvas.setPointerCapture(e.pointerId);
       this.panning = { pointerId: e.pointerId, last: p };
@@ -574,8 +610,14 @@ export class InkEngine {
       page,
       off,
       shown,
+      still: holdDetector(3, this.holdMs),
+      stillTimer: 0,
+      last: [...this.local(e), e.timeStamp],
+      tried: false,
+      shape: null,
     };
     this.sample(this.active, e, true);
+    this.watchHold(this.active);
     this.showActive(this.active, e);
     return true;
   }
@@ -637,8 +679,15 @@ export class InkEngine {
     }
     const a = this.active;
     if (a?.pointerId !== e.pointerId) return;
-    for (const ce of coalesced(e)) this.sample(a, ce, true);
-    this.showActive(a, e);
+    if (a.shape) {
+      this.adjustShape(a, e);
+    } else {
+      for (const ce of coalesced(e)) this.sample(a, ce, true);
+      this.showActive(a, e);
+      a.last = [...this.local(e), e.timeStamp];
+      if (a.still.feed(...a.last)) this.trySnap(a);
+      else this.watchHold(a);
+    }
     if (this.pendingInput < 0) this.pendingInput = e.timeStamp;
     // A desynchronized canvas can present straight from the event handler, skipping a frame of compositor wait.
     if (this.renderer.desynchronized) this.render();
@@ -660,7 +709,9 @@ export class InkEngine {
     if (a?.pointerId !== e.pointerId) return;
     this.active = null;
     // Drop predicted tail; pointerup itself carries pressure 0, so it is not sampled.
+    clearTimeout(a.stillTimer);
     const s = a.stroke;
+    if (a.shape && this.shapesEditable) s.shape = a.shape.spec;
     a.emitter.finish(); // lag tail and taper-out
     s.stamps = a.emitter.stamps;
     s.count = a.emitter.count;
@@ -673,9 +724,114 @@ export class InkEngine {
       this.derived.set(m, s); // already stamped: don't derive again
       target.push([m]);
     }, LOCAL); // onPages appends it to the layer
+    if (a.shape) this.shapeEdit = { page: this.pages.findIndex((p) => p.y === a.page.y), id: s.id, spec: a.shape.spec };
     this.render();
     this.changed();
   };
+
+  // ---- shapes ------------------------------------------------------------
+
+  /** (Re)arm the hold timer: pens may send no events at all while resting. */
+  private watchHold(a: Active) {
+    if (!this.holdMs || a.tried) return;
+    clearTimeout(a.stillTimer);
+    a.stillTimer = window.setTimeout(() => {
+      if (this.active === a && !a.shape && a.still.feed(a.last[0], a.last[1], a.last[2] + this.holdMs)) this.trySnap(a);
+    }, this.holdMs);
+  }
+
+  private trySnap(a: Active) {
+    if (a.tried || !this.holdMs) return;
+    a.tried = true; // one try per stroke: a scribble that fits nothing stays ink
+    const spec = recognize(a.stroke.points);
+    if (!spec) return;
+    const pr: number[] = [];
+    for (let i = 2; i < a.stroke.points.length; i += POINT_STRIDE) pr.push(a.stroke.points[i]);
+    pr.sort((x, y) => x - y);
+    const [gx, gy] = toWorld(this.view, a.last[0], a.last[1]);
+    a.shape = { base: spec, spec, grab: [gx - a.off[0], gy - a.off[1]], pressure: pr[pr.length >> 1] ?? 0.5 };
+    this.regen(a, spec);
+  }
+
+  /** While the pen stays down after a snap: open shapes follow it with their end, closed ones scale and turn about their centre. */
+  private adjustShape(a: Active, e: PointerEvent) {
+    const sh = a.shape!;
+    const [gx, gy] = toWorld(this.view, ...this.local(e));
+    const p: Vec = [gx - a.off[0], gy - a.off[1]];
+    const b = sh.base;
+    let spec: ShapeSpec;
+    if (b.kind === "line") spec = { ...b, b: p };
+    else if (b.kind === "arc") spec = { ...b, b: p };
+    else {
+      const c: Vec = b.kind === "polygon" ? centroid(b.pts) : b.c;
+      const d0 = Math.hypot(sh.grab[0] - c[0], sh.grab[1] - c[1]);
+      const k = d0 > 1 ? Math.hypot(p[0] - c[0], p[1] - c[1]) / d0 : 1;
+      const t = b.kind === "circle" ? 0 : Math.atan2(p[1] - c[1], p[0] - c[0]) - Math.atan2(sh.grab[1] - c[1], sh.grab[0] - c[0]);
+      const cs = Math.cos(t) * k, sn = Math.sin(t) * k;
+      spec = transformShape(b, [cs, sn, 0, -sn, cs, 0, c[0] - cs * c[0] + sn * c[1], c[1] - sn * c[0] - cs * c[1], 1]);
+    }
+    this.regen(a, spec);
+  }
+
+  /** Replace the active stroke's points with the shape's. */
+  private regen(a: Active, spec: ShapeSpec) {
+    a.shape!.spec = spec;
+    const pts = shapePoints(spec, a.shape!.pressure).map(Math.fround);
+    const em = new StampEmitter(a.stroke.def, a.stroke.size, this.curve, a.stroke.id);
+    for (let i = 0; i < pts.length; i += POINT_STRIDE) em.add(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], pts[i + 4], pts[i + 5]);
+    a.emitter = em;
+    a.stroke.points = pts;
+    a.stroke.stamps = a.shown.stamps = em.stamps;
+    a.stroke.count = a.shown.count = em.count;
+    a.stroke.bbox = a.shown.bbox = em.bbox;
+    a.stroke.ribbon = a.shown.ribbon = em.ribbon;
+    this.render();
+  }
+
+  /** Screen positions of the shape's handles, for the overlay. */
+  shapeOrigin(): [number, number] | null {
+    const pg = this.shapeEdit && this.pages[this.shapeEdit.page];
+    return pg ? origin(pg.rect) : null;
+  }
+
+  /** Show a shape being dragged by a handle, without touching the document. */
+  previewShape(spec: ShapeSpec) {
+    const ed = this.shapeEdit;
+    const pg = ed && this.pages[ed.page];
+    const s = pg?.strokes.find((x) => x.id === ed!.id);
+    if (!ed || !pg || !s) return;
+    if (!this.excluded.has(s.id)) {
+      this.excluded.add(s.id);
+      this.layerDirty = true;
+    }
+    ed.spec = spec;
+    const pts = shapePoints(spec, s.points[2] ?? 0.5);
+    this.overlay = [this.item(buildStroke({ ...s, points: pts }), pg)];
+    this.schedule();
+    this.changed();
+  }
+
+  /** Writes the dragged shape as one undo step. */
+  commitShape(spec: ShapeSpec) {
+    const ed = this.shapeEdit;
+    const pg = ed && this.pages[ed.page];
+    const s = pg?.strokes.find((x) => x.id === ed!.id);
+    this.overlay = [];
+    if (ed && s) {
+      this.excluded.delete(s.id);
+      ed.spec = spec;
+      this.doc.rewriteStrokes(ed.page, [{ id: s.id, points: shapePoints(spec, s.points[2] ?? 0.5), shape: this.shapesEditable ? spec : null }]);
+    }
+    this.invalidate();
+  }
+
+  /** Show handles for a stored shape stroke (lasso tap), or hide them (null). */
+  editShape(edit: ShapeEdit | null) {
+    if (this.shapeEdit && this.excluded.delete(this.shapeEdit.id)) this.layerDirty = true;
+    this.shapeEdit = edit;
+    this.overlay = [];
+    this.invalidate();
+  }
 
   private onCancel = (e: PointerEvent) => {
     this.touchUp(e);
@@ -852,6 +1008,15 @@ export class InkEngine {
     else return;
     e.preventDefault();
   };
+}
+
+function centroid(pts: Vec[]): Vec {
+  let x = 0, y = 0;
+  for (const p of pts) {
+    x += p[0];
+    y += p[1];
+  }
+  return [x / pts.length, y / pts.length];
 }
 
 function prevent(e: Event) {

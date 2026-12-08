@@ -133,3 +133,20 @@ describe("holdDetector", () => {
     expect(h.feed(4, 0, 810)).toBe(true);
   });
 });
+
+describe("rough circles", () => {
+  it("a lopsided circle is an ellipse or circle, not an 8-gon", () => {
+    // The browser repro: a lagged hand circle whose end overshoots its start.
+    const pts = path((t) => {
+      const a = 2 * Math.PI * t * 0.93;
+      const r = 95 + 12 * Math.sin(3 * a) * (1 - t);
+      return [r * Math.cos(a), r * Math.sin(a) * 0.95];
+    }, 61, 200, "lag");
+    expect(["circle", "ellipse"]).toContain(recognize(pts)?.kind);
+  });
+
+  it("a hexagon is still a polygon", () => {
+    const hex = Array.from({ length: 6 }, (_, i) => [100 * Math.cos((i * Math.PI) / 3), 100 * Math.sin((i * Math.PI) / 3)] as [number, number]);
+    expect(recognize(path(poly(hex), 180))?.kind).toBe("polygon");
+  });
+});

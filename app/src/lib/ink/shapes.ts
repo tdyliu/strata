@@ -119,14 +119,27 @@ function turn(p: Vec2, q: Vec2, n: Vec2): number {
   return Math.acos(Math.max(-1, Math.min(1, c)));
 }
 
-function rmsToLoop(xy: Vec2[], pts: Vec2[]): number {
-  let e = 0;
+/** RMS distance from the points to a closed polygon, and their mean signed offset (positive = outside). */
+function loopFit(xy: Vec2[], pts: Vec2[]): { rms: number; bulge: number } {
+  let area = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  const out = area > 0 ? -1 : 1; // the interior is on the side the winding turns toward
+  let e = 0, sgn = 0;
   for (const p of xy) {
-    let d = Infinity;
-    for (let i = 0; i < pts.length; i++) d = Math.min(d, segDist(p, pts[i], pts[(i + 1) % pts.length]));
+    let d = Infinity, k = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const di = segDist(p, pts[i], pts[(i + 1) % pts.length]);
+      if (di < d) [d, k] = [di, i];
+    }
+    const a = pts[k], b = pts[(k + 1) % pts.length];
+    const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    sgn += Math.sign(cross) * out * d;
     e += d * d;
   }
-  return Math.sqrt(e / xy.length);
+  return { rms: Math.sqrt(e / xy.length), bulge: sgn / xy.length };
 }
 
 // ---- built-in recognisers ----------------------------------------------------
@@ -169,8 +182,11 @@ registerShape({
     if (!closed) return null;
     const pts = corners(xy, 0.06 * D);
     if (pts.length < 3 || pts.length > 8) return null;
-    const error = rmsToLoop(xy, pts) / D;
-    if (error >= 0.03) return null;
+    const { rms, bulge } = loopFit(xy, pts);
+    const error = rms / D;
+    // A rough circle also fits a 5–8 sided polygon, but its points bow outward along every edge;
+    // a drawn polygon's points scatter to both sides of each edge.
+    if (error >= 0.03 || bulge > 0.5 * rms) return null;
     if (pts.length === 4 && pts.every((q, i) => Math.abs(turn(pts[(i + 3) % 4], q, pts[(i + 1) % 4]) - Math.PI / 2) < (15 * Math.PI) / 180)) {
       const c: Vec2 = [(pts[0][0] + pts[1][0] + pts[2][0] + pts[3][0]) / 4, (pts[0][1] + pts[1][1] + pts[2][1] + pts[3][1]) / 4];
       const s0 = dist(pts[0], pts[1]) + dist(pts[2], pts[3]);
