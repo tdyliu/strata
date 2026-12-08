@@ -143,3 +143,22 @@ describe("spacing across short segments", () => {
     expect(e.count).toBeGreaterThan(6);
   });
 });
+
+describe("smoothing (streamline)", () => {
+  it("flattens a shaky line, and re-emitting the same points with another setting changes it", () => {
+    const pts: number[] = [];
+    for (let i = 0; i <= 60; i++) pts.push(i * 2, i % 2 ? 3 : -3, 0.5, 0, 0, i * 8); // ±3 shake
+    const wobble = (streamline: number) => {
+      const e = emitAll(def({ stabilizer: { streamline, lag: 0 } }), 4, id, "s", pts);
+      let max = 0;
+      for (let i = 0; i < e.count; i++) {
+        const x = e.stamps[i * STAMP_STRIDE];
+        if (x > 50 && x < 90) max = Math.max(max, Math.abs(e.stamps[i * STAMP_STRIDE + 1]));
+      }
+      return max;
+    };
+    expect(wobble(0)).toBeGreaterThan(2.5);
+    expect(wobble(0.8)).toBeLessThan(wobble(0) / 2);
+    expect(wobble(1)).toBeLessThan(wobble(0.8));
+  });
+});
