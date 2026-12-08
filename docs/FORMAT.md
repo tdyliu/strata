@@ -60,6 +60,8 @@ pages: Y.Array<Y.Map>
     color: "#RRGGBB"
     size: number        diameter at full pressure, world units
     pressure: { kind: "exp", k } | { kind: "points", points: [x, y][] }
+    seed?: string       jitter seed, when not the id (pieces cut by the partial eraser keep the original's)
+    skip?: number       stamps of the original before this piece, so its texture lines up
     points: Uint8Array  float32 little-endian, 6 per input sample:
                         x, y (page-local), pressure (raw 0..1), tiltX, tiltY (deg), t (ms from stroke start)
 ```

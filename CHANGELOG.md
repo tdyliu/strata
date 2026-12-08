@@ -9,9 +9,12 @@
 - Notes keep a copy of every brush they use, so ink never changes when you edit a brush, and notes look the same on another device.
 - Brush packs: import and export `.strata-brushes` files.
 - Brush image quality option: Standard (faster, less memory) or High detail.
+- Frame rate option: the highest your display allows (the default), or a lower cap to save battery. Pen ink is never capped.
 - Sliders keep following your pen or finger when it leaves the track, and move more finely the further away you go.
 - Notes from v0.3 open unchanged.
 - Fixed: notes didn't save on Android.
+- Erasing part of a scattered or textured stroke keeps the texture of what remains.
+- A damaged brush library is kept as a backup instead of being lost.
 
 ## v0.3.0 — Phase 3 (2026-12-07)
 - Library home: your `Documents/Strata` folder, with nested folders, colour tags, pins, tags, search across titles and tags, sorting (last edited, created, name), and a page or list view. Each note shows its first page, and notes with more pages show stacked sheet edges.

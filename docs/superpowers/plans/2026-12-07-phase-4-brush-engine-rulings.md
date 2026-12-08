@@ -75,3 +75,12 @@ Decisions made during execution on the owner's behalf, in order, each with its c
 - I8 partial erase stores a copy per sample — e2e "erasing along a stroke stores one edit…" RED (294 structs)→GREEN; cuts shown locally, one transaction at pen-up.
 - I9 cut ignores tilt/scatter — "strokeExtent covers ink widened by tilt and pushed out by scatter" RED→GREEN.
 - I10 forged snapshot under a built-in's key — "useBrush replaces a snapshot whose content doesn't match its key" RED→GREEN.
+
+## Owner follow-up (2026-12-08)
+
+The owner asked for a frame rate option (default: the display's highest rate) and for the problems above to be fixed.
+
+- Every deferred minor above is now fixed, each with a test that failed first, except float32 live/reload parity, which is covered by reasoning: the engine rounds samples with `Math.fround` before both the emitter and the stored points.
+- The read-only-library ruling is replaced: a corrupt file is backed up and replaced; only an unreadable one makes the session read-only.
+- The "image name in a header" path is gone: the name travels in the body, so Android brush image import no longer depends on headers.
+- Still open: the 60 fps buildup budget can only be judged on a physical Android tablet (the emulator can't hold 60 fps on an empty page), and 10k pen strokes measure 99 MB against the 100 MB budget.

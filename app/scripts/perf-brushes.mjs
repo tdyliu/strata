@@ -45,7 +45,10 @@ const newNote = async () => {
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "n", code: "KeyN", modifiers: 2, windowsVirtualKeyCode: 78 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "n", code: "KeyN", modifiers: 2, windowsVirtualKeyCode: 78 });
   await sleep(400);
+  created.push(await evaluate(`window.__strataTabs.active?.id`));
 };
+/** Tabs this script opened: closed and moved to Strata's bin at the end, so the notes folder stays clean. */
+const created = [];
 const use = async (id) => {
   await evaluate(`window.__strataBrushes.active = ${JSON.stringify(id)}`);
   await sleep(60); // the page's $effect pushes the def into the engine
@@ -136,4 +139,14 @@ result.pen10k = await evaluate(`(() => {
 result.pen10k.totalMB = result.pen10k.heapMB + result.pen10k.stampMB; // GPU buffers hold the same stamps
 result.ua = await evaluate(`navigator.userAgent.match(/Chrome\\/[\\d.]+/)?.[0]`);
 console.log(JSON.stringify(result, null, 2));
+// Clean up: close our tabs (autosave finishes first) and move their files to Strata's bin.
+await evaluate(`(async () => {
+  const tabs = window.__strataTabs, ids = ${JSON.stringify(created)};
+  const paths = [];
+  for (const t of [...tabs.list]) {
+    if (!ids.includes(t.id)) continue;
+    if (await tabs.close(t) && t.path) paths.push(t.path);
+  }
+  if (paths.length) await window.__strataLibrary.trash(paths);
+})()`);
 ws.close();
