@@ -11,6 +11,7 @@
 - Brush image quality option: Standard (faster, less memory) or High detail.
 - Sliders keep following your pen or finger when it leaves the track, and move more finely the further away you go.
 - Notes from v0.3 open unchanged.
+- Fixed: notes didn't save on Android.
 
 ## v0.3.0 — Phase 3 (2026-12-07)
 - Library home: your `Documents/Strata` folder, with nested folders, colour tags, pins, tags, search across titles and tags, sorting (last edited, created, name), and a page or list view. Each note shows its first page, and notes with more pages show stacked sheet edges.
