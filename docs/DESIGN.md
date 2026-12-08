@@ -68,6 +68,11 @@ Scale (1.25 ratio, 15 px base): 12 / 15 / 19 / 23 / 29. Weights 400 and 600. Sen
 - The editor is a right-side panel: name, a scratch pad at the top, then collapsible sections (Tip open by default). Reset appears only for brushes with a built-in base.
 - Sliders are precise: dragging off the track slows them down instead of letting go.
 
+## Layers (phase 5)
+
+- The rail's layers button (stacked sheets) shows a `--strata` count badge once a page has more than one layer. Drawing on a locked or hidden layer swaps its glyph for a lock or crossed eye and pulses it for 1.5 s (a steady highlight under reduced motion).
+- The panel is a non-modal `--film` panel beside the rail, like the brush picker: rows top layer first, each with eye, lock, name over a precise 0–100% opacity slider, a grip and delete. The active row has the 2 px inset `--strata` ring. Double-tap or F2 renames inline. Deleting a layer with strokes asks inline ("Delete 12 strokes"), never in a dialog. A page always keeps one layer.
+
 ## Motion
 
 Only in response to the pen: chrome fade on pen-down (120 ms) and pen-up (200 ms). `prefers-reduced-motion` removes the fade (opacity jumps).

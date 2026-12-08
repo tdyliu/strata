@@ -186,6 +186,14 @@ export class NoteDoc {
     });
   }
 
+  /** How many strokes a layer holds. */
+  layerStrokeCount(page: number, id: string): number {
+    const layers = this.layers(page);
+    let n = 0;
+    for (const m of this.strokes(page)) if (layerOf(m.get("layer"), layers) === id) n++;
+    return n;
+  }
+
   /** Deletes a layer and its strokes. A page's last layer is never deleted. */
   deleteLayer(page: number, id: string) {
     const layers = this.layers(page);

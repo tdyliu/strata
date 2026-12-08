@@ -334,3 +334,15 @@ test("pen eraser end cuts by default; the option makes it delete whole strokes",
   await penErase(420); // across the left piece
   expect(await strokes(page)).toBe(1); // the stroke it touched is gone whole
 });
+
+test("layers panel adds and hides a layer", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Layers/ }).click();
+  const panel = page.getByRole("dialog", { name: "Layers" });
+  await panel.getByRole("button", { name: "Add layer" }).click();
+  await expect(page.locator(".badge")).toHaveText("2");
+  await panel.getByRole("button", { name: "Hide Layer 2" }).click();
+  await expect(panel.getByRole("button", { name: "Show Layer 2" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+});

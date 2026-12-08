@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
+  import LayersPanel from "$lib/components/LayersPanel.svelte";
   import BrushEditor from "$lib/components/BrushEditor.svelte";
   import { precise } from "$lib/components/precise";
   import { setImageQuality } from "$lib/brush/quality";
@@ -65,6 +66,7 @@
   let showLibrary = $state(false);
   let showPages = $state(false);
   let showBrushes = $state(false);
+  let showLayers = $state(false);
   /** Library brush open in the editor. */
   let editing = $state<string | null>(null);
   /** The rail: quick slots, plus the active brush when it is not one of them, so it stays one tap from the picker. */
@@ -89,7 +91,7 @@
   });
   // Pen-down on the page closes the picker.
   $effect(() => {
-    if (s?.drawing) showBrushes = false;
+    if (s?.drawing) showBrushes = showLayers = false;
   });
 
   function tapSlot(id: string) {
@@ -97,6 +99,7 @@
       engine?.set({ tool: "pen" });
       if (brushes.active === id) return;
     }
+    showLayers = false;
     if (brushes.active === id) showBrushes = !showBrushes;
     else brushes.active = id;
   }
@@ -289,6 +292,25 @@
         />
       </label>
 
+      <button
+        class="tool layers"
+        class:flash={s.blocked}
+        aria-expanded={showLayers}
+        aria-label="Layers, {s.layers.length}"
+        title={s.blocked ? `That layer is ${s.blocked}` : "Layers"}
+        onclick={() => {
+          showLayers = !showLayers;
+          showBrushes = false;
+        }}
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          {#if s.blocked === "locked"}<rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" />
+          {:else if s.blocked === "hidden"}<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><path d="M4 20 20 4" />
+          {:else}<path d="m12 4 8 4-8 4-8-4 8-4Z M4 12l8 4 8-4 M4 16l8 4 8-4" />{/if}
+        </svg>
+        {#if s.layers.length > 1}<span class="badge" aria-hidden="true">{s.layers.length}</span>{/if}
+      </button>
+
       <PressureControl spec={s.pressure} onchange={setPressure} listen={(fn) => engine && (engine.onPressure = fn)} />
     </nav>
 
@@ -336,6 +358,9 @@
         showBrushes = false;
       }}
     />
+  {/if}
+  {#if showLayers && s}
+    <LayersPanel {engine} {s} onclose={() => (showLayers = false)} />
   {/if}
   {#if editing && s}
     <BrushEditor lib={brushes} id={editing} color={s.color} pressure={s.pressure} onclose={() => (editing = null)} />
@@ -458,6 +483,47 @@
   .tool[aria-pressed="true"] {
     background: #fff;
     box-shadow: inset 0 0 0 2px var(--strata);
+  }
+  .layers {
+    position: relative;
+  }
+  .layers rect {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+  }
+  .layers[aria-expanded="true"] {
+    background: #fff;
+  }
+  .layers.flash {
+    color: var(--strata);
+    animation: blocked 0.5s ease-in-out 3;
+  }
+  @keyframes blocked {
+    50% {
+      background: #fff;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .layers.flash {
+      animation: none;
+      background: #fff;
+    }
+  }
+  .badge {
+    position: absolute;
+    right: 4px;
+    top: 2px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    background: var(--strata);
+    color: #fff;
+    font-size: 11px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
   }
   .tool:disabled {
     color: var(--slate);
