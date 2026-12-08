@@ -8,8 +8,8 @@
   /** Google Docs-style: one glanceable state per note. */
   const status = $derived.by(() => {
     if (tab.error) return { kind: "error", text: "Couldn't save" } as const;
-    if (tab.saving || (tab.dirty && tab.path && tab.autosave)) return { kind: "saving", text: "Saving…" } as const;
-    if (!tab.path) return { kind: "none", text: "Not saved to a file yet" } as const;
+    if (tab.saving || (native && tab.dirty && tab.autosave)) return { kind: "saving", text: "Saving…" } as const;
+    if (!tab.path) return { kind: "none", text: tab.autosave ? "Not saved yet" : "Not saved yet. Autosave is off" } as const;
     if (tab.dirty) return { kind: "dirty", text: "Unsaved changes" } as const;
     return { kind: "saved", text: tab.autosave ? "Saved. Autosave is on" : "Saved" } as const;
   });
@@ -53,7 +53,10 @@
         />
       </label>
       {#if native && (tab.dirty || !tab.path)}
-        <button onclick={() => ((open = false), tabs.save(tab))}>{tab.path ? "Save now" : "Save as…"}</button>
+        <button onclick={() => ((open = false), tabs.save(tab))}>Save now</button>
+      {/if}
+      {#if native}
+        <button onclick={() => ((open = false), tabs.save(tab, true))}>Save a copy as…</button>
       {/if}
     </div>
   {/if}

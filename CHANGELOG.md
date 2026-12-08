@@ -6,7 +6,8 @@
 - Ctrl+N, Ctrl+O, Ctrl+S and Ctrl+Shift+S, plus an Open menu with recent files.
 - Autosave: saved notes write themselves 2 s after an edit. Untitled notes are kept in a recovery folder and come back after a crash.
 - A save-status cloud next to the tabs shows Saved, Saving…, Unsaved changes, Not saved to a file yet, or Couldn't save. Its menu has the autosave switch and Save now.
-- Closing a tab with unsaved work asks: Save and close, Don't save, or Cancel.
+- Notes save to `Documents/Strata` without asking where. New notes autosave there after the first stroke. "Save a copy as" picks another place.
+- Closing a tab or the window with unsaved work asks: Save and close, Don't save, or Cancel. Cancel when closing the window keeps every tab open.
 - Double-click or "Open with" on a `.strata` file opens it, in a new tab if Strata is already running. On Android, Strata takes "Open with" and "Share to".
 - Custom pressure curves: add, drag and remove points on a live graph. A dot shows the pen's current pressure on the curve.
 - "Set from my writing": write normally, firmly and lightly, and the curve fits itself to your hand.

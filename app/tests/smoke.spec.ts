@@ -66,7 +66,7 @@ test("tabs keep separate documents", async ({ page }) => {
   expect(await strokes(page)).toBe(1);
 
   // Unsaved work asks first. Cancel keeps the tab; "Don't save" closes it.
-  await expect(page.getByRole("button", { name: "Not saved to a file yet" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Not saved yet/ })).toBeVisible();
   await page.getByRole("button", { name: "Close Untitled 2" }).click();
   const dialog = page.locator("dialog[open]");
   await expect(dialog).toBeVisible();

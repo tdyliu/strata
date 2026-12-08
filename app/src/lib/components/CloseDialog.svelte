@@ -24,7 +24,7 @@
     {@const t = tabs.confirming.tab}
     <h2 id="close-title">Save changes to “{t.title}”?</h2>
     <p>
-      {#if !t.path}This note hasn't been saved to a file yet.{:else}Your latest changes aren't in the file.{/if}
+      {#if !t.path}This note hasn't been saved yet. Saving puts it in your Strata notes folder.{:else}Your latest changes aren't in the file.{/if}
       If you don't save, they're lost.
     </p>
     <div class="actions">

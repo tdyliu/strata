@@ -6,6 +6,7 @@
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { native, startupPaths } from "$lib/doc/io";
   import { Tabs } from "$lib/doc/tabs.svelte";
   import { BRUSHES, type BrushId } from "$lib/ink/brushes";
@@ -108,12 +109,20 @@
     window.addEventListener("keydown", onDocKey);
     window.addEventListener("strata-intent", takeIntents);
     const unlisten = native ? listen<string[]>("open-paths", (e) => tabs.openPaths(e.payload)) : null;
+    // Closing the window settles each tab like closing it would; Cancel on any keeps the window.
+    const unclose = native
+      ? getCurrentWindow().onCloseRequested(async (e) => {
+          e.preventDefault();
+          if (await tabs.closeAll()) await getCurrentWindow().destroy();
+        })
+      : null;
     const timer = setInterval(() => engine && hud && (lat = engine.latency.stats()), 500);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keydown", onDocKey);
       window.removeEventListener("strata-intent", takeIntents);
       unlisten?.then((f) => f());
+      unclose?.then((f) => f());
       clearInterval(timer);
       engine?.destroy();
     };

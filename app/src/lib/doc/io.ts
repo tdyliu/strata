@@ -61,6 +61,8 @@ export async function writeNote(path: string, d: FileData): Promise<void> {
 export const recoveryDir = () => invoke<string>("recovery_dir");
 export const listRecovery = () => invoke<string[]>("list_recovery");
 export const discardRecovery = (path: string) => invoke<void>("discard_recovery", { path });
+/** A free path in the default notes folder (Documents/Strata on desktop). */
+export const newNotePath = (title: string) => invoke<string>("new_note_path", { title });
 export const startupPaths = () => invoke<string[]>("startup_paths");
 
 /** "C:\\notes\\Trip.strata" or a content:// URI -> "Trip". */

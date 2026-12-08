@@ -77,7 +77,7 @@ export class Tabs {
       if (origin === LOAD) return;
       tab.dirty = true;
       tab.rev++;
-      if (io.native && (tab.autosave || !tab.path)) {
+      if (io.native) {
         clearTimeout(tab.timer);
         tab.timer = window.setTimeout(() => this.autosave(tab), AUTOSAVE_MS);
       }
@@ -137,10 +137,11 @@ export class Tabs {
     }
   }
 
-  /** Writes the tab to its file, asking for a location if it has none (or `as` is set). */
+  /** Writes the tab to its file. A new note goes to the default notes folder; only `as` asks where. */
   async save(tab: Tab, as = false): Promise<boolean> {
     if (!io.native) return false;
     let path = tab.path;
+    if (!path && !as) path = await io.newNotePath(tab.title);
     if (!path || as) {
       path = await saveDialog({ defaultPath: `${tab.title}.strata`, filters: FILTERS });
       if (!path) return false;
@@ -160,10 +161,16 @@ export class Tabs {
 
   private async autosave(tab: Tab) {
     if (!this.list.includes(tab) || !tab.dirty) return;
-    if (tab.path) {
-      if (!tab.autosave) return;
-      await this.write(tab, tab.path, Date.now() - tab.lastSnapshot > SNAPSHOT_EVERY_MS);
-    } else {
+    if (tab.saving) {
+      // One write at a time, or a new note could claim two filenames.
+      tab.timer = window.setTimeout(() => this.autosave(tab), AUTOSAVE_MS);
+      return;
+    }
+    if (tab.autosave) {
+      // A new note gets its file in the notes folder on its first autosave, like a Google Doc.
+      if (!tab.path) await this.save(tab);
+      else await this.write(tab, tab.path, Date.now() - tab.lastSnapshot > SNAPSHOT_EVERY_MS);
+    } else if (!tab.path) {
       tab.recovery ??= `${await io.recoveryDir()}/${tab.id}.strata`;
       await this.write(tab, tab.recovery, false);
       tab.dirty = true; // still not in a file of the user's
@@ -222,27 +229,44 @@ export class Tabs {
    * Return false if the tab stays open.
    */
   async close(tab: Tab): Promise<boolean> {
+    if (this.confirming || !(await this.settle(tab))) return false;
+    await this.finish(tab);
+    return true;
+  }
+
+  /**
+   * Window close. Every tab is settled (saved, or the user chose) before any closes,
+   * so Cancel on any one leaves all of them open.
+   */
+  async closeAll(): Promise<boolean> {
     if (this.confirming) return false;
+    for (const tab of [...this.list]) if (!(await this.settle(tab))) return false;
+    for (const tab of [...this.list]) await this.finish(tab);
+    return true;
+  }
+
+  /** Makes a tab safe to close: true once its work is saved or the user chose to drop it. */
+  private async settle(tab: Tab): Promise<boolean> {
     const empty = !tab.path && tab.doc.pageIds.every((_, i) => tab.doc.strokes(i).length === 0);
-    if (tab.dirty && !empty) {
-      // Autosaving to a file: finish the pending write instead of asking.
-      const flushed = !!tab.path && tab.autosave && io.native && (await this.save(tab));
-      if (!flushed) {
-        const choice = await new Promise<CloseChoice>((resolve) => (this.confirming = { tab, resolve }));
-        this.confirming = null;
-        // Cancel leaves the tab exactly as it was; a pending autosave still runs.
-        if (choice === "cancel" || (choice === "save" && !(await this.save(tab)))) return false;
-      }
-    }
+    if (!tab.dirty || empty) return true;
+    // Autosaving: finish the pending write instead of asking.
+    if (tab.autosave && io.native && (await this.save(tab))) return true;
+    this.activate(tab.id); // show what the question is about
+    const choice = await new Promise<CloseChoice>((resolve) => (this.confirming = { tab, resolve }));
+    this.confirming = null;
+    // Cancel leaves the tab exactly as it was; a pending autosave still runs.
+    return choice === "discard" || (choice === "save" && (await this.save(tab)));
+  }
+
+  private async finish(tab: Tab) {
     if (tab.recovery) await io.discardRecovery(tab.recovery).catch(() => {});
     this.drop(tab);
-    return true;
   }
 
   setAutosave(tab: Tab, on: boolean) {
     tab.autosave = on;
     localStorage.setItem(AUTOSAVE_KEY, on ? "on" : "off");
-    if (on && tab.dirty && tab.path) this.autosave(tab);
+    if (on && tab.dirty) this.autosave(tab);
   }
 
   move(from: number, to: number) {

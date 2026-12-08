@@ -154,6 +154,47 @@ fn discard_recovery(app: AppHandle, path: String) -> Result<(), String> {
     }
 }
 
+/// Where notes go unless the user picks a place: `Documents/Strata`, or app storage on Android.
+fn notes_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    #[cfg(desktop)]
+    let dir = app.path().document_dir().map_err(err)?.join("Strata");
+    #[cfg(mobile)]
+    let dir = app.path().app_data_dir().map_err(err)?.join("Notes");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    Ok(dir)
+}
+
+/// A free path in the notes folder for a note titled `title` ("Trip.strata", "Trip 2.strata", ...).
+#[tauri::command]
+fn new_note_path(app: AppHandle, title: String) -> Result<String, String> {
+    let dir = notes_dir(&app)?;
+    Ok(free_name(&dir, &title).to_string_lossy().into_owned())
+}
+
+fn free_name(dir: &std::path::Path, title: &str) -> std::path::PathBuf {
+    let clean: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let base = match clean.trim().trim_end_matches('.') {
+        "" => "Untitled",
+        b => b,
+    };
+    (1..)
+        .map(|n| match n {
+            1 => dir.join(format!("{base}.{}", strata_format::EXTENSION)),
+            n => dir.join(format!("{base} {n}.{}", strata_format::EXTENSION)),
+        })
+        .find(|p| !p.exists())
+        .unwrap()
+}
+
 /// Files macOS asked to open before the page was listening.
 #[derive(Default)]
 struct Pending(std::sync::Mutex<Vec<String>>);
@@ -198,6 +239,7 @@ pub fn run() {
             recovery_dir,
             list_recovery,
             discard_recovery,
+            new_note_path,
             startup_paths
         ])
         .build(tauri::generate_context!())
@@ -224,6 +266,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_name_sanitizes_and_numbers() {
+        let dir = std::env::temp_dir().join(format!("strata-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = free_name(&dir, "a/b: c?");
+        assert_eq!(first.file_name().unwrap(), "a-b- c-.strata");
+        std::fs::write(&first, b"").unwrap();
+        assert_eq!(
+            free_name(&dir, "a/b: c?").file_name().unwrap(),
+            "a-b- c- 2.strata"
+        );
+        assert_eq!(
+            free_name(&dir, "  ..").file_name().unwrap(),
+            "Untitled.strata"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn frame_roundtrips() {
