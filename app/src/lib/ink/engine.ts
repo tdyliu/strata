@@ -9,7 +9,7 @@ import * as Y from "yjs";
 import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
-import { buildStroke, hitStroke, type Stroke } from "./stroke";
+import { buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
 
@@ -66,6 +66,13 @@ interface Erasing {
   mode: "stroke" | "partial";
   /** World-space radius; null means ERASER_RADIUS screen px. */
   rad: number | null;
+  /**
+   * Partial cuts made so far, shown locally and written as one transaction at pen-up, so a drag
+   * along a stroke doesn't store a copy of it per pointer sample (the doc keeps deleted content).
+   * Keyed by the stored stroke each cut descends from.
+   */
+  cuts: Map<YStroke, { arr: Y.Array<YStroke>; pieces: Stroke[] }>;
+  root: Map<Stroke, YStroke>;
 }
 
 const ERASER_RADIUS = 10; // CSS px
@@ -443,7 +450,7 @@ export class InkEngine {
     const brushErase = hard ? null : (this.brush?.eraser ?? null);
     if (hard || brushErase) {
       this.doc.undo.stopCapturing(); // one gesture, one undo step
-      this.erasing = { pointerId: e.pointerId, last: p, mode: hard ?? brushErase!, rad: brushErase ? this.size / 2 : null };
+      this.erasing = { pointerId: e.pointerId, last: p, mode: hard ?? brushErase!, rad: brushErase ? this.size / 2 : null, cuts: new Map(), root: new Map() };
       this.eraseAlong(p);
     } else if (!this.begin(e)) {
       this.panning = { pointerId: e.pointerId, last: p }; // off the page: drag the stack instead
@@ -555,6 +562,7 @@ export class InkEngine {
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
     if (this.erasing?.pointerId === e.pointerId) {
+      this.commitCuts(this.erasing);
       this.erasing = null;
       this.changed();
       return;
@@ -622,26 +630,50 @@ export class InkEngine {
     }
     er.last = p;
     if (!hits.length) return;
-    // Descending per page, so each index is still valid when its turn comes.
+    if (er.mode === "stroke") {
+      // Descending per page, so each index is still valid when its turn comes.
+      this.doc.ydoc.transact(() => hits.forEach(([arr, i]) => arr.delete(i, 1)), LOCAL);
+      return;
+    }
+    for (const [arr, i, pg] of hits) {
+      const s = pg.strokes[i];
+      const [ox, oy] = origin(pg.rect);
+      // Cut the centreline where it comes within the eraser plus the stroke's reach.
+      const runs = cutStroke(s.points, x0 - ox, y0 - oy, x1 - ox, y1 - oy, rad + strokeExtent(s));
+      if (!runs) continue;
+      const pieces = runs.map((points) =>
+        buildStroke({ id: crypto.randomUUID(), brush: s.brush, def: s.def, color: s.color, size: s.size, pressure: s.pressure, points }),
+      );
+      let root = er.root.get(s);
+      if (!root) {
+        root = arr.toArray().find((m) => this.derived.get(m) === s);
+        if (!root) continue;
+        er.cuts.set(root, { arr, pieces });
+      } else {
+        const cut = er.cuts.get(root)!;
+        cut.pieces.splice(cut.pieces.indexOf(s), 1, ...pieces);
+      }
+      for (const n of pieces) er.root.set(n, root);
+      pg.strokes.splice(i, 1, ...pieces); // shown now; stored at pen-up
+    }
+    this.layerDirty = true;
+    this.schedule();
+  }
+
+  /** Writes a partial-erase gesture's cuts as one transaction (one undo step). */
+  private commitCuts(er: Erasing) {
+    if (!er.cuts.size) return;
     this.doc.ydoc.transact(() => {
-      for (const [arr, i, pg] of hits) {
-        if (er.mode === "stroke") {
-          arr.delete(i, 1);
-          continue;
-        }
-        const s = pg.strokes[i];
-        const [ox, oy] = origin(pg.rect);
-        // Cut the centreline where it comes within the eraser plus the stroke's half width.
-        const runs = cutStroke(s.points, x0 - ox, y0 - oy, x1 - ox, y1 - oy, rad + s.size / 2);
-        if (!runs) continue;
+      for (const [m, { arr, pieces }] of er.cuts) {
+        const i = arr.toArray().indexOf(m);
+        if (i < 0) continue;
         arr.delete(i, 1);
         arr.insert(
           i,
-          runs.map((points) => {
-            const n = buildStroke({ id: crypto.randomUUID(), brush: s.brush, def: s.def, color: s.color, size: s.size, pressure: s.pressure, points });
-            const m = toY(n);
-            this.derived.set(m, n); // already stamped: don't derive again
-            return m;
+          pieces.map((n) => {
+            const y = toY(n);
+            this.derived.set(y, n); // already stamped: don't derive again
+            return y;
           }),
         );
       }

@@ -199,6 +199,28 @@ test("partial eraser cuts a stroke in two; one undo restores it", async ({ page 
   expect((await strokeList(page)).map((s) => s.id)).toEqual([orig.id]);
 });
 
+test("erasing along a stroke stores one edit, not a copy per pointer sample", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  await swipe(page, 300);
+  const [orig] = await strokeList(page);
+  const structs = () =>
+    page.evaluate(() => {
+      const d = (window as unknown as { __strata: { doc: { ydoc: { store: { clients: Map<number, unknown[]> } } } } }).__strata.doc;
+      return [...d.ydoc.store.clients.values()].reduce((n, c) => n + c.length, 0);
+    });
+  const before = await structs();
+  await page.getByRole("group", { name: "Brushes" }).getByRole("button", { name: "Eraser", exact: true }).click();
+  await page.mouse.move(420, 300);
+  await page.mouse.down();
+  await page.mouse.move(580, 300, { steps: 40 });
+  await page.mouse.up();
+  expect(await strokeList(page)).toHaveLength(2);
+  expect((await structs()) - before).toBeLessThan(40);
+  await page.evaluate(() => (window as unknown as { __strata: E }).__strata.undo());
+  expect((await strokeList(page)).map((s) => s.id)).toEqual([orig.id]);
+});
+
 test("editor change re-renders scratch pad", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.stack ?? e.message));

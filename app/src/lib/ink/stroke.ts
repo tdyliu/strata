@@ -32,6 +32,13 @@ export function buildStroke(f: StrokeFields): Stroke {
   return { ...f, stamps: e.stamps, count: e.count, bbox: e.bbox, ribbon: e.ribbon };
 }
 
+/** How far the stroke's ink reaches from its centreline: the widest stamp, plus scatter. */
+export function strokeExtent(s: Stroke): number {
+  let r = 0;
+  for (let i = 0; i < s.count; i++) r = Math.max(r, s.stamps[i * STAMP_STRIDE + 2]);
+  return r * (1 + 2 * s.def.scatter);
+}
+
 /** True if a disc of radius `rad` at (x, y) touches the stroke (its stamps, or capsules between nodes). */
 export function hitStroke(s: Stroke, x: number, y: number, rad: number): boolean {
   const b = s.bbox;
