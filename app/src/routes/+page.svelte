@@ -4,6 +4,8 @@
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
   import LayersPanel from "$lib/components/LayersPanel.svelte";
+  import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
+  import { dispatch, keysOf, registerCommand, type Command } from "$lib/commands";
   import BrushEditor from "$lib/components/BrushEditor.svelte";
   import { precise } from "$lib/components/precise";
   import { setImageQuality } from "$lib/brush/quality";
@@ -67,6 +69,7 @@
   let showPages = $state(false);
   let showBrushes = $state(false);
   let showLayers = $state(false);
+  let showShortcuts = $state(false);
   /** Library brush open in the editor. */
   let editing = $state<string | null>(null);
   /** The rail: quick slots, plus the active brush when it is not one of them, so it stays one tap from the picker. */
@@ -87,7 +90,7 @@
   // Drawing options from the library's options menu.
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
-    engine?.set({ penEraser: library.prefs.penEraser, maxFps: library.prefs.fps, fingerMode: library.prefs.finger, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
+    engine?.set({ penButton: library.prefs.penButton, maxFps: library.prefs.fps, fingerMode: library.prefs.finger, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
   });
   // Pen-down on the page closes the picker.
   $effect(() => {
@@ -135,17 +138,66 @@
     if (!tabs.list.length) home();
   }
 
-  function onDocKey(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey)) return;
-    const k = e.key.toLowerCase();
-    const t = tabs.active;
-    if (k === "n") (tabs.newNote(), (showLibrary = false));
-    else if (k === "o" && native) tabs.openWithDialog();
-    else if (k === "s" && t) tabs.save(t, e.shiftKey);
-    else if (k === "w" && t) tabs.close(t);
-    else if (e.key === "Tab") tabs.cycle(e.shiftKey ? -1 : 1);
-    else return;
-    e.preventDefault();
+  /** A tooltip's key hint, e.g. " (Ctrl+Z)". */
+  const hint = (id: string) => (keysOf(id)[0] ? ` (${keysOf(id)[0]})` : "");
+  /** The brush to return to when E toggles the eraser off. */
+  let beforeEraser: string | null = null;
+  function toggleEraser() {
+    const def = brushes.def;
+    if (def?.eraser && beforeEraser) return void (brushes.active = beforeEraser);
+    const eraser = slots.find((b) => b.def.eraser) ?? brushes.sets.flatMap((x) => x.brushes).find((b) => b.def.eraser);
+    if (!eraser) return;
+    beforeEraser = brushes.active;
+    engine?.set({ tool: "pen" });
+    brushes.active = eraser.id;
+  }
+
+  /** The app's keyboard commands; chords are remappable in Library options. */
+  function registerCommands(): () => void {
+    const canvas = () => !!engine && !showLibrary;
+    const sel = () => canvas() && !!engine!.state.selection;
+    const t = () => tabs.active;
+    const list: Command[] = [
+      { id: "undo", label: "Undo", keys: ["Ctrl+Z"], when: canvas, run: () => engine!.undo() },
+      { id: "redo", label: "Redo", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], when: canvas, run: () => engine!.redo() },
+      { id: "reset-view", label: "Reset view", keys: ["Ctrl+0"], when: canvas, run: () => engine!.resetView() },
+      ...[1, 2, 3, 4, 5, 6].map((n) => ({
+        id: `slot-${n}`,
+        label: `Quick slot ${n}`,
+        keys: [String(n)],
+        when: () => canvas() && !!brushes.quick[n - 1],
+        run: () => {
+          engine!.set({ tool: "pen" });
+          brushes.active = brushes.quick[n - 1];
+        },
+      })),
+      { id: "eraser", label: "Eraser", keys: ["E"], when: canvas, run: toggleEraser },
+      { id: "lasso", label: "Lasso", keys: ["L"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "lasso" ? "pen" : "lasso" }) },
+      { id: "size-down", label: "Smaller brush", keys: ["["], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size - 1) }) },
+      { id: "size-up", label: "Bigger brush", keys: ["]"], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size + 1) }) },
+      { id: "layers", label: "Layers", keys: ["Ctrl+Shift+L"], when: canvas, run: () => ((showLayers = !showLayers), (showBrushes = false)) },
+      { id: "delete-selection", label: "Delete selection", keys: ["Delete", "Backspace"], when: sel, run: () => engine!.selectionAction({ kind: "delete" }) },
+      { id: "duplicate-selection", label: "Duplicate selection", keys: ["Ctrl+D"], when: sel, run: () => engine!.selectionAction({ kind: "duplicate" }) },
+      {
+        id: "deselect",
+        label: "Deselect",
+        keys: ["Escape"],
+        when: () => canvas() && !!(engine!.state.selection || engine!.state.shape),
+        run: () => (engine!.state.shape ? engine!.editShape(null) : engine!.select(null)),
+      },
+      { id: "next-page", label: "Next page", keys: ["PageDown"], when: canvas, run: () => engine!.goToPage(engine!.state.page + 1) },
+      { id: "prev-page", label: "Previous page", keys: ["PageUp"], when: canvas, run: () => engine!.goToPage(engine!.state.page - 1) },
+      { id: "new-note", label: "New note", keys: ["Ctrl+N"], run: () => (tabs.newNote(), (showLibrary = false)) },
+      ...(native ? [{ id: "open", label: "Open", keys: ["Ctrl+O"], run: () => tabs.openWithDialog() }] : []),
+      { id: "save", label: "Save", keys: ["Ctrl+S"], when: () => !!t(), run: () => tabs.save(t()!, false) },
+      { id: "save-as", label: "Save as", keys: ["Ctrl+Shift+S"], when: () => !!t(), run: () => tabs.save(t()!, true) },
+      { id: "close-tab", label: "Close tab", keys: ["Ctrl+W"], when: () => !!t(), run: () => tabs.close(t()!) },
+      { id: "next-tab", label: "Next tab", keys: ["Ctrl+Tab"], run: () => tabs.cycle(1) },
+      { id: "prev-tab", label: "Previous tab", keys: ["Ctrl+Shift+Tab"], run: () => tabs.cycle(-1) },
+      { id: "hud", label: "Performance overlay", keys: ["F3"], run: () => (hud = !hud) },
+    ];
+    const offs = list.map(registerCommand);
+    return () => offs.forEach((off) => off());
   }
 
   onMount(() => {
@@ -170,30 +222,9 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "F3") {
-        e.preventDefault();
-        hud = !hud;
-      } else if (engine && !showLibrary && (e.key === "PageDown" || e.key === "PageUp")) {
-        e.preventDefault();
-        engine.goToPage(engine.state.page + (e.key === "PageDown" ? 1 : -1));
-      } else if (e.key === "Escape" && engine?.state.shape) {
-        engine.editShape(null);
-      } else if (e.key === "Escape" && engine?.state.selection) {
-        engine.select(null);
-      } else if ((e.key === "Delete" || e.key === "Backspace") && engine?.state.selection && !(e.target instanceof HTMLInputElement)) {
-        engine.selectionAction({ kind: "delete" });
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && engine?.state.selection) {
-        e.preventDefault();
-        engine.selectionAction({ kind: "duplicate" });
-      } else if (!e.ctrlKey && !e.metaKey && !(e.target instanceof HTMLInputElement) && e.key.toLowerCase() === "l" && engine) {
-        engine.set({ tool: engine.tool === "lasso" ? "pen" : "lasso" });
-      } else if (!e.ctrlKey && !e.metaKey && engine && (e.key === "[" || e.key === "]")) {
-        engine.set({ size: clampSize(engine.size + (e.key === "]" ? 1 : -1)) });
-      }
-    };
+    const unregister = registerCommands();
+    const onKey = (e: KeyboardEvent) => void dispatch(e);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("keydown", onDocKey);
     window.addEventListener("strata-intent", takeIntents);
     const unlisten = native ? listen<string[]>("open-paths", (e) => tabs.openPaths(e.payload)) : null;
     // Closing the window settles each tab like closing it would; Cancel on any keeps the window.
@@ -206,7 +237,7 @@
     const timer = setInterval(() => engine && hud && (lat = engine.latency.stats()), 500);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("keydown", onDocKey);
+      unregister();
       window.removeEventListener("strata-intent", takeIntents);
       unlisten?.then((f) => f());
       unclose?.then((f) => f());
@@ -222,6 +253,9 @@
 <canvas bind:this={canvas} class="ink" data-testid="canvas"></canvas>
 
 <CloseDialog {tabs} />
+{#if showShortcuts}
+  <ShortcutsPanel onclose={() => (showShortcuts = false)} />
+{/if}
 
 {#if showLibrary}
   <Library
@@ -230,6 +264,7 @@
     onopen={openNotes}
     onnew={(folder) => ((showLibrary = false), tabs.newNote(folder))}
     onback={tabs.list.length ? () => (showLibrary = false) : undefined}
+    onshortcuts={() => (showShortcuts = true)}
   />
 {/if}
 
@@ -258,7 +293,7 @@
           class="tool"
           aria-pressed={s.tool === "lasso"}
           aria-label="Lasso"
-          title="Lasso: select, move, scale, rotate (L)"
+          title="Lasso: select, move, scale, rotate{hint('lasso')}"
           onclick={() => engine?.set({ tool: s?.tool === "lasso" ? "pen" : "lasso" })}
         >
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5c-5 0-8 2.2-8 5s3 5 8 5 8-2.2 8-5-3-5-8-5Z" stroke-dasharray="3 2.5" /><path d="M8 14.5c-1 1.5-1 3 .5 4.5" /></svg>
@@ -315,10 +350,10 @@
     </nav>
 
     <div class="history" role="group" aria-label="History">
-      <button class="tool" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!s.canUndo} onclick={() => engine?.undo()}>
+      <button class="tool" aria-label="Undo" title="Undo{hint('undo')}" disabled={!s.canUndo} onclick={() => engine?.undo()}>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
       </button>
-      <button class="tool" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!s.canRedo} onclick={() => engine?.redo()}>
+      <button class="tool" aria-label="Redo" title="Redo{hint('redo')}" disabled={!s.canRedo} onclick={() => engine?.redo()}>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m15 14 5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3" /></svg>
       </button>
     </div>
@@ -330,7 +365,7 @@
         </output>
       {/if}
       {#if !s.fitted}
-        <button class="view" title="Reset view (Ctrl+0)" onclick={() => engine?.resetView()}>
+        <button class="view" title="Reset view{hint('reset-view')}" onclick={() => engine?.resetView()}>
           <span>{zoom}%</span>{#if degrees !== 0}<span>{degrees}°</span>{/if}
           <span class="sr">Reset view</span>
         </button>

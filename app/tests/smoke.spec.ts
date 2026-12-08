@@ -330,7 +330,7 @@ test("pen eraser end cuts by default; the option makes it delete whole strokes",
   await penErase(500);
   expect(await strokes(page)).toBe(2);
 
-  await page.evaluate(() => (window as unknown as { __strataLibrary: { setPref(k: string, v: string): void } }).__strataLibrary.setPref("penEraser", "stroke"));
+  await page.evaluate(() => (window as unknown as { __strataLibrary: { setPref(k: string, v: string): void } }).__strataLibrary.setPref("penButton", "erase-whole"));
   await penErase(420); // across the left piece
   expect(await strokes(page)).toBe(1); // the stroke it touched is gone whole
 });

@@ -146,8 +146,8 @@ export class InkEngine {
   tool: Tool = "pen";
   /** Brush to draw with; null uses the legacy brush named by `tool`. Ignored while `tool` is "eraser". */
   brush: BrushDef | null = null;
-  /** What the pen's eraser end and side button do: cut along the path, or delete whole strokes. */
-  penEraser: "partial" | "stroke" = "partial";
+  /** What the pen's side button does. The eraser end erases whole strokes only with "erase-whole". */
+  penButton: "erase-cut" | "erase-whole" | "lasso" | "none" = "erase-cut";
   color = "#22282A";
   size = 4;
   /** Treat as immutable: replace via set({ pressure }) so the compiled curve stays in step. */
@@ -401,7 +401,7 @@ export class InkEngine {
     return !pg.layers.find((l) => l.id === id)?.locked;
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser" | "maxFps" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penButton" | "maxFps" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
     Object.assign(this, patch);
     if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
@@ -587,15 +587,18 @@ export class InkEngine {
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
     this.canvas.setPointerCapture(e.pointerId);
     // Eraser tool, the pen's eraser end (button 5 / buttons 32), or the barrel button held.
-    // The pen's own erasers follow the penEraser option at a fixed screen size; an eraser brush
+    // The pen's own erasers follow the penButton option at a fixed screen size; an eraser brush
     // brings its own mode and size.
-    const pen = e.button === 5 || (e.buttons & 32) !== 0 || (e.pointerType === "pen" && (e.buttons & 2) !== 0);
+    const end = e.button === 5 || (e.buttons & 32) !== 0;
+    const barrel = !end && e.pointerType === "pen" && (e.buttons & 2) !== 0;
+    if (barrel && this.penButton === "lasso" && this.tool !== "lasso") this.tool = "lasso";
+    const pen = end || (barrel && (this.penButton === "erase-cut" || this.penButton === "erase-whole"));
     if (this.tool === "lasso" && !pen) {
       this.lassoDown(e, p);
       this.changed();
       return;
     }
-    const hard = this.tool === "eraser" ? "stroke" : pen ? this.penEraser : null;
+    const hard = this.tool === "eraser" ? "stroke" : pen ? (this.penButton === "erase-whole" ? "stroke" : "partial") : null;
     const brushErase = hard ? null : (this.brush?.eraser ?? null);
     if (hard || brushErase) {
       this.doc.undo.stopCapturing(); // one gesture, one undo step
@@ -1251,14 +1254,6 @@ export class InkEngine {
       this.space = e.type === "keydown";
       return;
     }
-    if (e.type !== "keydown" || !(e.ctrlKey || e.metaKey)) return;
-    const k = e.key.toLowerCase();
-    if (k === "z" && e.shiftKey) this.redo();
-    else if (k === "z") this.undo();
-    else if (k === "y") this.redo();
-    else if (k === "0") this.resetView();
-    else return;
-    e.preventDefault();
   };
 }
 

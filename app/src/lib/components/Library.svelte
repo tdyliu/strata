@@ -12,6 +12,7 @@
     onopen,
     onnew,
     onback,
+    onshortcuts,
   }: {
     store: LibraryStore;
     tabs: Tabs;
@@ -20,6 +21,7 @@
     onnew: (folder: string) => void;
     /** Back to the open notes; absent when none are open. */
     onback?: () => void;
+    onshortcuts?: () => void;
   } = $props();
 
   type Menu = { x: number; y: number; note?: LibNote; folder?: LibFolder };
@@ -231,9 +233,10 @@
             {/each}
           </fieldset>
           <fieldset>
-            <legend>Pen side button and eraser end</legend>
-            <label><input type="radio" name="pen-eraser" checked={store.prefs.penEraser === "partial"} onchange={() => store.setPref("penEraser", "partial")} />Cut where they pass</label>
-            <label><input type="radio" name="pen-eraser" checked={store.prefs.penEraser === "stroke"} onchange={() => store.setPref("penEraser", "stroke")} />Delete whole strokes</label>
+            <legend>Pen side button</legend>
+            {#each [["erase-cut", "Erase, cutting where it passes"], ["erase-whole", "Erase whole strokes"], ["lasso", "Lasso"], ["none", "Nothing"]] as const as [v, label] (v)}
+              <label><input type="radio" name="pen-button" checked={store.prefs.penButton === v} onchange={() => store.setPref("penButton", v)} />{label}</label>
+            {/each}
           </fieldset>
           <fieldset>
             <legend>Fingers on the canvas</legend>
@@ -260,6 +263,9 @@
               <label><input type="radio" name="fps" checked={store.prefs.fps === r} onchange={() => store.setPref("fps", r)} />{r} fps (saves battery)</label>
             {/each}
           </fieldset>
+          {#if onshortcuts}
+            <button class="shortcuts" onclick={() => ((showMore = false), onshortcuts())}>Keyboard shortcuts</button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -870,6 +876,16 @@
   }
   .menu button[role="menuitem"]:hover {
     background: var(--film);
+  }
+  .menu .shortcuts {
+    min-height: 44px;
+    margin: 0 6px 4px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--rule);
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
   }
   .menu .danger {
     color: #a93a2a;

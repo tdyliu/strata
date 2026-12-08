@@ -1,4 +1,5 @@
 import { arrange, type Sort } from "./arrange";
+import { migratePrefs } from "./prefs";
 import { lib, native, type LibFolder, type LibNote, type Library, type Trashed } from "./io";
 
 export type Place = "folder" | "recent" | "bin";
@@ -13,8 +14,8 @@ interface Prefs {
   start: StartView;
   /** Brush image detail: standard suits modest devices, high keeps large tips and grains. */
   imageQuality: "standard" | "high";
-  /** What the pen's side button and eraser end do. */
-  penEraser: "partial" | "stroke";
+  /** What the pen's side button does; the eraser end follows the erase choice. */
+  penButton: "erase-cut" | "erase-whole" | "lasso" | "none";
   /** Frame rate cap for panning and zooming; 0 = the display's own rate. */
   fps: number;
   /** Fingers: draw until a pen is seen (auto), always draw, or only navigate. */
@@ -26,9 +27,9 @@ interface Prefs {
 }
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penEraser: "partial", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true };
   try {
-    return { ...d, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
+    return { ...d, ...migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}")) };
   } catch {
     return d;
   }
