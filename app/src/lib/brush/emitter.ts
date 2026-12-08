@@ -114,7 +114,16 @@ export class StampEmitter {
     if (Math.hypot(x - this.bx, y - this.by) > 1e-6) {
       this.segment(x, y, { p, tilt: Math.min(1, Math.hypot(tx, ty) / 70), vel: 0 }, Math.atan2(ty, tx));
     }
-    const out = this.def.taper.out;
+    // Tapers never take more than half the stroke each, so a tap or a short mark stays visible.
+    // Taper-in was applied live at full length; rescale it to the shortened length.
+    const half = this.len / 2;
+    const tin = this.def.taper.in, inEff = Math.min(tin, half);
+    if (inEff < tin) {
+      for (let i = 0; i < this.count && this.dist[i] < tin; i++) {
+        this.stamps[i * STAMP_STRIDE + 2] *= taperFactor(this.dist[i], inEff) / taperFactor(this.dist[i], tin);
+      }
+    }
+    const out = Math.min(this.def.taper.out, half);
     if (out > 0) {
       for (let i = this.count - 1; i >= 0; i--) {
         const d = this.len - this.dist[i];
@@ -160,6 +169,9 @@ export class StampEmitter {
     // Ribbon nodes only need to be close enough for the capsule's linear radius to look right.
     const step = () =>
       (this.ribbon ? Math.max(4 * Math.min(r0, r1), MIN_STEP) : Math.max(this.def.spacing * 2 * r0, MIN_STEP)) * this.stepMul;
+    // A huge segment (hostile or corrupt points) coarsens the step up front instead of
+    // pushing millions of stamps only to decimate them.
+    while (d / step() > MAX_STAMPS_PER_STROKE / 2) this.stepMul *= 2;
     let last = -this.carry; // where the previous stamp sits, relative to this segment's start
     for (let pos = last + step(); pos <= d; pos = last + step()) {
       const t = pos / d;

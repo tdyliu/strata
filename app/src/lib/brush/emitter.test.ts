@@ -16,6 +16,28 @@ function line(x0: number, y0: number, x1: number, y1: number, n: number): number
 const used = (e: StampEmitter) => Array.from(e.stamps.slice(0, e.count * STAMP_STRIDE));
 
 describe("StampEmitter v2", () => {
+  it("a tap with taper is as visible as without", () => {
+    const tap = [5, 5, 0.5, 0, 0, 0];
+    const plain = emitAll(def(), 10, id, "s", tap).stamps[2];
+    const tapered = emitAll(def({ taper: { in: 3, out: 6 } }), 10, id, "s", tap).stamps[2];
+    expect(tapered).toBeGreaterThanOrEqual(0.5 * plain);
+  });
+
+  it("a mark shorter than its tapers still reaches half width", () => {
+    const pts = line(0, 0, 4, 0, 4);
+    const max = (e: StampEmitter) => Math.max(...Array.from({ length: e.count }, (_, i) => e.stamps[i * STAMP_STRIDE + 2]));
+    const plain = max(emitAll(def({ tip: { hardness: 0.5 } }), 10, id, "s", pts));
+    const tapered = max(emitAll(def({ tip: { hardness: 0.5 }, taper: { in: 3, out: 6 } }), 10, id, "s", pts));
+    expect(tapered).toBeGreaterThanOrEqual(0.5 * plain);
+  });
+
+  it("a segment spanning float32 range stays bounded and fast", () => {
+    const t0 = performance.now();
+    const e = emitAll(def({ tip: { hardness: 0.5 } }), 0.1, id, "s", [-3.4e38, 0, 0.5, 0, 0, 0, 3.4e38, 0, 0.5, 0, 0, 8]);
+    expect(e.count).toBeLessThanOrEqual(MAX_STAMPS_PER_STROKE);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+
   it("is deterministic per seed, including jitter and scatter", () => {
     const d = def({ scatter: 1, jitter: { size: 0.5, opacity: 0.5, hue: 0.5, angle: 0.5 } });
     const pts = line(0, 0, 80, 30, 20);
