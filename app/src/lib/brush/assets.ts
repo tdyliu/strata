@@ -18,9 +18,42 @@ export function assetBytes(sha: string): Uint8Array | undefined {
   return mem.get(sha);
 }
 
-/** Registers an image a note carries. */
-export function putAsset(sha: string, png: Uint8Array): void {
-  mem.set(sha, png);
+/** Same limit as brush packs. */
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+/** Larger images decode to hundreds of MB before they could be scaled down. */
+export const MAX_IMAGE_SIDE = 4096;
+
+/** Width and height from a PNG's IHDR, without decoding; null if it isn't a PNG. */
+export function pngSize(png: Uint8Array): [number, number] | null {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52];
+  if (png.length < 24 || sig.some((b, i) => png[i] !== b)) return null;
+  const v = new DataView(png.buffer, png.byteOffset, 24);
+  return [v.getUint32(16), v.getUint32(20)];
+}
+
+/** A PNG small enough to decode safely. */
+export function imageFits(png: Uint8Array): boolean {
+  const s = pngSize(png);
+  return !!s && png.length <= MAX_IMAGE_BYTES && s.every((n) => n > 0 && n <= MAX_IMAGE_SIDE);
+}
+
+const fromLibrary = (sha: string): Promise<Uint8Array | null> =>
+  native ? invoke<ArrayBuffer>("brushlib_get_asset", { sha }).then((b) => new Uint8Array(b)) : Promise.resolve(null);
+
+/**
+ * Registers an image a note carries. It is kept only if its bytes hash to `sha` and it fits;
+ * otherwise the device library's copy (if any) is used. A known image is never replaced.
+ */
+export function putAsset(sha: string, png: Uint8Array): Promise<void> {
+  const known = pending.get(sha);
+  if (mem.has(sha) || known) return (known ?? Promise.resolve()).then(() => {});
+  const p = (imageFits(png) ? sha256(png) : Promise.resolve(""))
+    .then((h) => (h === sha ? png : fromLibrary(sha)))
+    .then((b) => (b && mem.set(sha, b), b))
+    .catch(() => null)
+    .finally(() => pending.delete(sha));
+  pending.set(sha, p);
+  return p.then(() => {});
 }
 
 /** The image from memory, else from the device brush library; null if neither has it. */
@@ -29,7 +62,7 @@ export function loadAsset(sha: string): Promise<Uint8Array | null> {
   if (m) return Promise.resolve(m);
   let p = pending.get(sha);
   if (!p) {
-    p = (native ? invoke<ArrayBuffer>("brushlib_get_asset", { sha }).then((b) => new Uint8Array(b)) : Promise.resolve(null))
+    p = fromLibrary(sha)
       .then((b) => (b && mem.set(sha, b), b))
       .catch(() => null)
       .finally(() => pending.delete(sha));

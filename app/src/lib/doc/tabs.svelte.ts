@@ -87,7 +87,7 @@ export class Tabs {
     // Brush images the note carries, for the renderer.
     for (const [name, png] of raw.files) {
       const sha = /^assets\/([0-9a-f]{64})\.png$/.exec(name)?.[1];
-      if (sha) putAsset(sha, png);
+      if (sha) void putAsset(sha, png); // verified against its name before the renderer sees it
     }
     this.list.push(raw);
     const tab = this.list.at(-1)!; // the reactive proxy

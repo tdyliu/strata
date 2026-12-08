@@ -1,6 +1,6 @@
 import type { BrushDef } from "../brush/def";
 import { STAMP_STRIDE } from "../brush/emitter";
-import { assetBytes, loadAsset, putAsset } from "../brush/assets";
+import { assetBytes, imageFits, loadAsset } from "../brush/assets";
 import { imageMax } from "../brush/quality";
 import { IDENTITY, screenBounds, viewMatrix, type View } from "./camera";
 import type { Rect } from "../doc/paper";
@@ -440,11 +440,6 @@ export class Renderer {
     gl.flush();
   }
 
-  /** Registers a tip or grain PNG; strokes using it draw procedurally until it has loaded. */
-  setAsset(sha: string, png: Uint8Array) {
-    putAsset(sha, png);
-  }
-
   private texture(sha: string | null): WebGLTexture | null {
     if (!sha) return null;
     const t = this.textures.get(sha);
@@ -459,6 +454,10 @@ export class Renderer {
         if (b) this.onAsset?.();
         else this.textures.set(sha, "missing");
       });
+      return null;
+    }
+    if (!imageFits(png)) {
+      this.textures.set(sha, "missing"); // never decode a PNG bomb
       return null;
     }
     this.textures.set(sha, "loading");
