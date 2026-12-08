@@ -82,6 +82,14 @@ describe("dispatch", () => {
     expect(dispatch(key("l", {}, { tagName: "INPUT", type: "range", isContentEditable: false }))).toBe(true);
     expect(n).toBe(1);
   });
+
+  it("stays out of open modal dialogs", () => {
+    let n = 0;
+    registerCommand({ id: "lasso", label: "Lasso", keys: ["L"], run: () => n++ });
+    const inDialog = { tagName: "BUTTON", isContentEditable: false, closest: (sel: string) => (sel === "dialog[open]" ? {} : null) };
+    expect(dispatch(key("l", {}, inDialog))).toBe(false);
+    expect(n).toBe(0);
+  });
 });
 
 describe("pen button pref", () => {

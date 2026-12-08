@@ -52,9 +52,11 @@ export function chordOf(e: KeyboardEvent): string {
 }
 
 const TEXT_TYPES = new Set(["text", "search", "email", "url", "tel", "password", "number", "date", "time"]);
+/** Typing in a field, or anywhere inside an open modal dialog: commands stay out. */
 function typing(t: EventTarget | null): boolean {
-  const el = t as { tagName?: string; type?: string; isContentEditable?: boolean } | null;
+  const el = t as { tagName?: string; type?: string; isContentEditable?: boolean; closest?: (s: string) => unknown } | null;
   if (!el?.tagName) return false;
+  if (el.closest?.("dialog[open]")) return true;
   if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
   return el.tagName === "INPUT" && TEXT_TYPES.has(el.type ?? "text");
 }
