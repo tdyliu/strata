@@ -1,6 +1,7 @@
 import type { BrushDef } from "../brush/def";
 import { LEGACY } from "../brush/defaults";
 import { StampEmitter } from "../brush/emitter";
+import { cutStroke } from "../brush/erase";
 import { IDENTITY, pan, pinch, rotateAt, screenBounds, toWorld, zoomAt, type Vec, type View } from "./camera";
 import { OneEuro } from "./filter";
 import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
@@ -8,7 +9,7 @@ import * as Y from "yjs";
 import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
-import { hitStroke, type Stroke } from "./stroke";
+import { buildStroke, hitStroke, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
 
@@ -61,6 +62,10 @@ interface Active {
 interface Erasing {
   pointerId: number;
   last: Vec;
+  /** "partial" cuts strokes along the eraser's path; "stroke" deletes whole strokes. */
+  mode: "stroke" | "partial";
+  /** World-space radius; null means ERASER_RADIUS screen px. */
+  rad: number | null;
 }
 
 const ERASER_RADIUS = 10; // CSS px
@@ -423,11 +428,13 @@ export class InkEngine {
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
     this.canvas.setPointerCapture(e.pointerId);
     // Eraser tool, the pen's eraser end (button 5 / buttons 32), or the barrel button held.
-    const erase =
+    // Those keep the whole-stroke eraser; an eraser brush brings its own mode and size.
+    const hard =
       this.tool === "eraser" || e.button === 5 || (e.buttons & 32) !== 0 || (e.pointerType === "pen" && (e.buttons & 2) !== 0);
-    if (erase) {
+    const brushErase = hard ? null : (this.brush?.eraser ?? null);
+    if (hard || brushErase) {
       this.doc.undo.stopCapturing(); // one gesture, one undo step
-      this.erasing = { pointerId: e.pointerId, last: p };
+      this.erasing = { pointerId: e.pointerId, last: p, mode: brushErase ?? "stroke", rad: brushErase ? this.size / 2 : null };
       this.eraseAlong(p);
     } else if (!this.begin(e)) {
       this.panning = { pointerId: e.pointerId, last: p }; // off the page: drag the stack instead
@@ -586,11 +593,11 @@ export class InkEngine {
   /** Erase every stroke the eraser disc sweeps between the last point and p. */
   private eraseAlong(p: Vec) {
     const er = this.erasing!;
-    const rad = ERASER_RADIUS / this.view.scale;
+    const rad = er.rad ?? ERASER_RADIUS / this.view.scale;
     const [x0, y0] = toWorld(this.view, ...er.last);
     const [x1, y1] = toWorld(this.view, ...p);
     const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / rad));
-    const hits: [Y.Array<YStroke>, number][] = [];
+    const hits: [Y.Array<YStroke>, number, PageView][] = [];
     for (const pg of this.pages) {
       if (!this.visible(pg)) continue;
       const [ox, oy] = origin(pg.rect);
@@ -598,15 +605,38 @@ export class InkEngine {
         const s = pg.strokes[i];
         for (let k = 0; k <= steps; k++) {
           if (hitStroke(s, x0 - ox + ((x1 - x0) * k) / steps, y0 - oy + ((y1 - y0) * k) / steps, rad)) {
-            hits.push([pg.y.get("strokes") as Y.Array<YStroke>, i]);
+            hits.push([pg.y.get("strokes") as Y.Array<YStroke>, i, pg]);
             break;
           }
         }
       }
     }
     er.last = p;
+    if (!hits.length) return;
     // Descending per page, so each index is still valid when its turn comes.
-    if (hits.length) this.doc.ydoc.transact(() => hits.forEach(([arr, i]) => arr.delete(i, 1)), LOCAL);
+    this.doc.ydoc.transact(() => {
+      for (const [arr, i, pg] of hits) {
+        if (er.mode === "stroke") {
+          arr.delete(i, 1);
+          continue;
+        }
+        const s = pg.strokes[i];
+        const [ox, oy] = origin(pg.rect);
+        // Cut the centreline where it comes within the eraser plus the stroke's half width.
+        const runs = cutStroke(s.points, x0 - ox, y0 - oy, x1 - ox, y1 - oy, rad + s.size / 2);
+        if (!runs) continue;
+        arr.delete(i, 1);
+        arr.insert(
+          i,
+          runs.map((points) => {
+            const n = buildStroke({ id: crypto.randomUUID(), brush: s.brush, def: s.def, color: s.color, size: s.size, pressure: s.pressure, points });
+            const m = toY(n);
+            this.derived.set(m, n); // already stamped: don't derive again
+            return m;
+          }),
+        );
+      }
+    }, LOCAL);
   }
 
   private onWheel = (e: WheelEvent) => {
