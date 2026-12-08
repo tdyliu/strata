@@ -45,6 +45,8 @@ export class BrushLibrary {
   /** Built-in ids already offered, so a removed built-in is not re-added and new ones in later versions are. */
   private seen: string[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** The library file exists but couldn't be read or parsed: this session never writes over it. */
+  readOnly = false;
   private pending: Promise<void> = Promise.resolve();
 
   constructor(private io: LibIO = native ? nativeIO : webIO) {}
@@ -53,8 +55,10 @@ export class BrushLibrary {
     let raw: unknown = null;
     try {
       raw = JSON.parse((await this.io.load()) ?? "null");
-    } catch {
-      raw = null; // unreadable: start over from the built-ins
+    } catch (e) {
+      // Locked, unreadable or corrupt: use the built-ins for now, but keep the user's file intact.
+      console.error("brush library unreadable; not saving this session", e);
+      this.readOnly = true;
     }
     const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const sets = parseSets(o.sets);
@@ -180,6 +184,7 @@ export class BrushLibrary {
   }
 
   private write() {
+    if (this.readOnly) return;
     const json = JSON.stringify({ v: 1, sets: $state.snapshot(this.sets), active: this.active, quick: this.quick, seen: this.seen });
     this.pending = this.pending.then(() => this.io.save(json)).catch((e) => console.error("brush library save failed", e));
   }
