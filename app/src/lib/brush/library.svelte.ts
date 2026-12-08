@@ -57,16 +57,7 @@ export class BrushLibrary {
       raw = null; // unreadable: start over from the built-ins
     }
     const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-    const sets: LibSet[] = [];
-    for (const s of Array.isArray(o.sets) ? o.sets : []) {
-      if (!s || typeof s.id !== "string" || !Array.isArray(s.brushes)) continue;
-      const brushes: LibBrush[] = [];
-      for (const b of s.brushes) {
-        const def = b && typeof b.id === "string" ? normalize(b.def) : null;
-        if (def) brushes.push({ id: b.id, base: typeof b.base === "string" ? b.base : null, def });
-      }
-      sets.push({ id: s.id, name: typeof s.name === "string" ? s.name : "Brushes", brushes });
-    }
+    const sets = parseSets(o.sets);
     this.seen = Array.isArray(o.seen) ? o.seen.filter((x): x is string => typeof x === "string") : [];
     const fresh = this.seen.length === 0;
     for (const bs of brushSets()) {
@@ -134,6 +125,25 @@ export class BrushLibrary {
     this.save();
   }
 
+  /** Adds the sets of a brush pack's `pack.json` under new ids; returns how many brushes were added. */
+  importSets(json: string): number {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(json);
+    } catch {
+      return 0;
+    }
+    let n = 0;
+    for (const s of parseSets((raw as { sets?: unknown } | null)?.sets)) {
+      if (!s.brushes.length) continue;
+      const brushes = s.brushes.map((b) => ({ id: crypto.randomUUID(), base: null, def: b.def }));
+      this.sets.push({ id: crypto.randomUUID(), name: s.name, brushes });
+      n += brushes.length;
+    }
+    if (n) this.save();
+    return n;
+  }
+
   addSet(name: string): string {
     const id = crypto.randomUUID();
     this.sets.push({ id, name, brushes: [] });
@@ -181,6 +191,21 @@ export class BrushLibrary {
     }
     throw new Error(`no brush ${id}`);
   }
+}
+
+/** Sets from untrusted JSON: entries without an id are dropped, and each def goes through `normalize`. */
+function parseSets(v: unknown): LibSet[] {
+  const sets: LibSet[] = [];
+  for (const s of Array.isArray(v) ? v : []) {
+    if (!s || typeof s.id !== "string" || !Array.isArray(s.brushes)) continue;
+    const brushes: LibBrush[] = [];
+    for (const b of s.brushes) {
+      const def = b && typeof b.id === "string" ? normalize(b.def) : null;
+      if (def) brushes.push({ id: b.id, base: typeof b.base === "string" ? b.base : null, def });
+    }
+    sets.push({ id: s.id, name: typeof s.name === "string" ? s.name.slice(0, 100) : "Brushes", brushes });
+  }
+  return sets;
 }
 
 export const library = new BrushLibrary();

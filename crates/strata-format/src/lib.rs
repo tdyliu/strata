@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+mod pack;
+pub use pack::{is_sha, read_pack, sha256_hex, write_pack, PACK_EXTENSION};
+
 /// File extension, without the dot.
 pub const EXTENSION: &str = "strata";
 /// MIME type registered for open-with / share intents. Also the first, stored zip entry.
@@ -69,6 +72,8 @@ pub enum Error {
         "made by a newer Strata (format {0}, this app reads up to {FORMAT_VERSION}); update Strata to open it"
     )]
     TooNew(u32),
+    #[error("too large: {0}")]
+    TooLarge(&'static str),
     #[error("entry name not allowed: {0}")]
     BadEntry(String),
     #[error("damaged file: {0}")]

@@ -28,7 +28,7 @@ pub fn save(dir: &Path, json: &str) -> Result<(), String> {
 
 /// Asset names are the content's sha-256 in lowercase hex; anything else could escape the folder.
 fn asset_path(dir: &Path, sha: &str) -> Result<PathBuf, String> {
-    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if !strata_format::is_sha(sha) {
         return Err("bad asset name".into());
     }
     Ok(dir.join("assets").join(sha))
@@ -39,6 +39,9 @@ pub fn put_asset(dir: &Path, sha: &str, bytes: &[u8]) -> Result<(), String> {
         return Err("brush image is larger than 4 MB".into());
     }
     let p = asset_path(dir, sha)?;
+    if strata_format::sha256_hex(bytes) != sha {
+        return Err("brush image does not match its name".into());
+    }
     std::fs::create_dir_all(p.parent().unwrap()).map_err(err)?;
     std::fs::write(p, bytes).map_err(err)
 }
@@ -68,8 +71,9 @@ mod tests {
     #[test]
     fn assets_check_name_and_size() {
         let d = tmp("assets");
-        let sha = "a".repeat(64);
+        let sha = strata_format::sha256_hex(b"png");
         put_asset(&d, &sha, b"png").unwrap();
+        assert!(put_asset(&d, &sha, b"other").is_err());
         assert_eq!(get_asset(&d, &sha).unwrap(), b"png");
         assert!(put_asset(&d, "../evil", b"x").is_err());
         assert!(put_asset(&d, &"A".repeat(64), b"x").is_err());

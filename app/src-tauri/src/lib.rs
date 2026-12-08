@@ -103,10 +103,15 @@ async fn save_document(app: AppHandle, request: Request<'_>) -> Result<(), Strin
     let bytes = strata_format::write(Cursor::new(Vec::new()), &doc)
         .map_err(err)?
         .into_inner();
-    match FilePath::from_str(&path).unwrap() {
+    write_file(&app, &path, &bytes)
+}
+
+/// Writes a picked file: plain paths atomically (temp file, then rename), URIs through the fs plugin.
+fn write_file(app: &AppHandle, path: &str, bytes: &[u8]) -> Result<(), String> {
+    match FilePath::from_str(path).unwrap() {
         FilePath::Path(p) => {
             let tmp = p.with_extension("strata-tmp");
-            std::fs::write(&tmp, &bytes).map_err(err)?;
+            std::fs::write(&tmp, bytes).map_err(err)?;
             std::fs::rename(&tmp, &p).map_err(|e| {
                 let _ = std::fs::remove_file(&tmp);
                 err(e)
@@ -116,7 +121,7 @@ async fn save_document(app: AppHandle, request: Request<'_>) -> Result<(), Strin
             let mut opts = OpenOptions::new();
             opts.write(true).truncate(true).create(true);
             let mut f = app.fs().open(uri, opts).map_err(err)?;
-            std::io::Write::write_all(&mut f, &bytes).map_err(err)
+            std::io::Write::write_all(&mut f, bytes).map_err(err)
         }
     }
 }
@@ -231,6 +236,29 @@ fn brushlib_put_asset(app: AppHandle, request: Request<'_>) -> Result<(), String
 #[tauri::command]
 fn brushlib_get_asset(app: AppHandle, sha: String) -> Result<Response, String> {
     Ok(Response::new(brushlib::get_asset(&brushlib_dir(&app)?, &sha)?))
+}
+
+/// Reads a brush pack, stores its images in the brush library, and returns its `pack.json`.
+#[tauri::command]
+async fn brushpack_import(app: AppHandle, path: String) -> Result<String, String> {
+    let bytes = app.fs().read(FilePath::from_str(&path).unwrap()).map_err(err)?;
+    let (json, assets) = strata_format::read_pack(&bytes).map_err(err)?;
+    let dir = brushlib_dir(&app)?;
+    for (sha, png) in &assets {
+        brushlib::put_asset(&dir, sha, png)?;
+    }
+    Ok(json)
+}
+
+/// Writes a brush pack from `pack.json` and the named library images.
+#[tauri::command]
+async fn brushpack_export(app: AppHandle, path: String, json: String, assets: Vec<String>) -> Result<(), String> {
+    let dir = brushlib_dir(&app)?;
+    let assets = assets
+        .into_iter()
+        .map(|sha| Ok((sha.clone(), brushlib::get_asset(&dir, &sha)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    write_file(&app, &path, &strata_format::write_pack(&json, &assets).map_err(err)?)
 }
 
 // ---- library (see library.rs) ----
@@ -354,6 +382,8 @@ pub fn run() {
             brushlib_save,
             brushlib_put_asset,
             brushlib_get_asset,
+            brushpack_import,
+            brushpack_export,
             library_scan,
             library_entry,
             library_mkdir,
