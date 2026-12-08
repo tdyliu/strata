@@ -6,7 +6,8 @@
   import LayersPanel from "$lib/components/LayersPanel.svelte";
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
   import { ColorStore, INKS } from "$lib/color.svelte";
-  import { RAIL_MAX, RAIL_MIN, RAIL_SCALE } from "$lib/doc/library.svelte";
+  import { RAIL_MAX, RAIL_MIN, RAIL_SCALE, endPreview, holdZoom, liveSizes, previewSize } from "$lib/doc/library.svelte";
+  import Settings from "$lib/components/Settings.svelte";
   import ColorPicker from "$lib/components/ColorPicker.svelte";
   import ToolWheel from "$lib/components/ToolWheel.svelte";
   import { hoverPress } from "$lib/components/wheel";
@@ -67,6 +68,7 @@
   let showBrushes = $state(false);
   let showLayers = $state(false);
   let showShortcuts = $state(false);
+  let showSettings = $state(false);
   let showColors = $state(false);
   /** The floating tool wheel's centre, in window pixels. */
   let wheel = $state<{ x: number; y: number; keyboard?: boolean } | null>(null);
@@ -78,10 +80,8 @@
   const colors = new ColorStore();
   const rail = $derived(library.prefs.rail);
   /** Interface size for every control (not the ink), and the toolbar's own size on top. */
-  const uiScale = $derived(library.prefs.uiScale ?? 1);
-  /** While the resize tab is dragged, the live size (saved on release). */
-  let railLive = $state<number | null>(null);
-  const railScale = $derived(railLive ?? library.prefs.rail.scale ?? RAIL_SCALE);
+  const uiScale = $derived(liveSizes.ui ?? library.prefs.uiScale ?? 1);
+  const railScale = $derived(liveSizes.rail ?? library.prefs.rail.scale ?? RAIL_SCALE);
   const clampRail = (v: number) => Math.round(Math.min(RAIL_MAX, Math.max(RAIL_MIN, v)) * 100) / 100;
 
   /** Drag the tab on the rail's outer edge: away from the window edge grows it, towards shrinks it. */
@@ -91,13 +91,17 @@
     const start = railScale;
     const across = (rail.edge === "left" || rail.edge === "right" ? 62 : 68) * uiScale; // rail thickness, px
     const sign = rail.edge === "right" || rail.edge === "bottom" ? -1 : 1;
-    const move = (ev: PointerEvent) => {
+    const sizeAt = (ev: PointerEvent) => {
       const d = rail.edge === "left" || rail.edge === "right" ? ev.clientX - e.clientX : ev.clientY - e.clientY;
-      railLive = clampRail(start + (sign * d) / across); // the edge follows the pointer
+      return clampRail(start + (sign * d) / across); // the edge follows the pointer
     };
-    const up = () => {
-      if (railLive !== null) setRail({ scale: railLive });
-      railLive = null;
+    const move = (ev: PointerEvent) => {
+      previewSize("rail", sizeAt(ev));
+    };
+    const up = (ev: PointerEvent) => {
+      const v = sizeAt(ev);
+      if (v !== start) setRail({ scale: v });
+      endPreview("rail");
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
@@ -185,6 +189,7 @@
   }
 
   function home() {
+    showSettings = false;
     showPages = false;
     showLibrary = true;
     library.refresh();
@@ -252,6 +257,7 @@
       { id: "lasso", label: "Lasso", keys: ["L"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "lasso" ? "pen" : "lasso" }) },
       { id: "size-down", label: "Smaller brush", keys: ["["], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size - 1) }) },
       { id: "size-up", label: "Bigger brush", keys: ["]"], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size + 1) }) },
+      { id: "settings", label: "Settings", keys: ["Ctrl+,"], run: () => (showSettings = !showSettings) },
       { id: "layers", label: "Layers", keys: ["Ctrl+Shift+L"], when: canvas, run: () => ((showLayers = !showLayers), (showBrushes = false)) },
       { id: "delete-selection", label: "Delete selection", keys: ["Delete", "Backspace"], when: sel, run: () => engine!.selectionAction({ kind: "delete" }) },
       { id: "duplicate-selection", label: "Duplicate selection", keys: ["Ctrl+D"], when: sel, run: () => engine!.selectionAction({ kind: "duplicate" }) },
@@ -526,6 +532,15 @@
     {/if}
 
     <div class="history" role="group" aria-label="History">
+      <button
+        class="tool"
+      aria-label="Settings"
+        title="Settings{hint('settings')}"
+        aria-expanded={showSettings}
+        onclick={() => (showSettings = !showSettings)}
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
+      </button>
       <button class="tool" aria-label="Undo" title="Undo{hint('undo')}" disabled={!s.canUndo} onclick={() => engine?.undo()}>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
       </button>
@@ -603,6 +618,26 @@
   {/if}
   {#if showColors && s}
     <ColorPicker color={s.color} {colors} onpick={(hex) => engine?.set({ color: hex })} onclose={() => (showColors = false)} />
+  {/if}
+  {#if showSettings}
+    <!-- Settings open over the note, opposite the toolbar, so changes show on the page as they're made. -->
+    <div
+      class="settings-sheet"
+      class:left={rail.edge === "right"}
+      style:zoom={holdZoom(library.prefs.uiScale ?? 1)}
+      role="dialog"
+      tabindex="-1"
+      aria-label="Settings"
+      onkeydown={(e) => e.key === "Escape" && (e.stopPropagation(), (showSettings = false))}
+    >
+      <header>
+        <h2>Settings</h2>
+        <button class="tool" aria-label="Close settings" onclick={() => (showSettings = false)}>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </header>
+      <Settings store={library} hold={false} onshortcuts={() => ((showSettings = false), (showShortcuts = true))} />
+    </div>
   {/if}
   {#if showLayers && s}
     <LayersPanel {engine} {s} onclose={() => (showLayers = false)} />
@@ -720,6 +755,39 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  .settings-sheet {
+    position: fixed;
+    top: calc(max(12px, env(safe-area-inset-top)) + 60px);
+    right: max(12px, env(safe-area-inset-right));
+    width: min(340px, calc(var(--vw) - 24px));
+    max-height: calc(var(--vh) - 84px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 8px 8px;
+    border-radius: 16px;
+    background: var(--paper);
+    box-shadow: 0 8px 32px rgb(0 0 0 / 0.16), 0 0 0 1px var(--rule);
+    z-index: 30;
+  }
+  .settings-sheet.left {
+    right: auto;
+    left: max(12px, env(safe-area-inset-left));
+  }
+  .settings-sheet header {
+    position: sticky;
+    top: -4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 0 4px 6px;
+    background: var(--paper);
+    z-index: 1;
+  }
+  .settings-sheet h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
   }
   .history {
     position: fixed;

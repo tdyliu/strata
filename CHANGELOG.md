@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Settings open over a note (the sliders button by undo, or Ctrl+,) so changes show on the page as you make them. Interface size is now a 80–150% slider; it and the toolbar size preview live while dragged and save on release.
+
 ## v0.5.0 — Phase 5 (2026-12-08)
 - Layers on every page: add, hide, lock, rename, set opacity, drag to reorder, and delete. Drawing on a locked or hidden layer shows a lock or eye on the layers button instead of drawing.
 - Lasso: circle ink to select it, then move, scale (Shift for non-uniform), rotate (Shift snaps to 15°), recolour, change brush, duplicate, move to another layer, or delete. Undo puts it back exactly.

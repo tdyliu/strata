@@ -383,6 +383,25 @@ test("the toolbar resizes from its edge tab and the interface scales", async ({ 
   expect((await page.locator(".rail").boundingBox())!.width).toBeGreaterThan(w1 * 1.2);
 });
 
+test("settings open over the note and sizes apply live", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await expect(sheet).toBeVisible();
+  const w0 = (await page.locator(".rail").boundingBox())!.width;
+  const slider = sheet.getByRole("slider", { name: "Interface size" });
+  const at = (await slider.boundingBox())!;
+  await slider.focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+  await expect(sheet.locator("output").first()).toHaveText("120%");
+  // The page behind grows while the sheet stays open over it.
+  expect((await page.locator(".rail").boundingBox())!.width).toBeGreaterThan(w0 * 1.1);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  expect(await page.evaluate(() => (window as any).__strataLibrary.prefs.uiScale)).toBeCloseTo(1.2);
+  expect(at.width).toBeGreaterThan(100);
+});
+
 test("right-click opens the tool wheel", async ({ page }) => {
   await page.goto("/");
   const canvas = page.getByTestId("canvas");

@@ -43,6 +43,35 @@ interface Prefs {
 export const RAIL_SCALE = 0.85;
 /** Toolbar sizes the resize handle snaps between. */
 export const RAIL_MIN = 0.7, RAIL_MAX = 1.3;
+/** Interface sizes the settings slider allows. */
+export const UI_MIN = 0.8, UI_MAX = 1.5;
+/** Sizes being dragged in settings or on the toolbar: previewed live, saved on release. */
+export const liveSizes = $state<{ ui: number | null; rail: number | null }>({ ui: null, rail: null });
+const pending: { ui?: number; rail?: number } = {};
+let frame = 0;
+/**
+ * Preview a size while it's dragged. Each change re-lays out every control, so pointer and
+ * slider events (often several per frame) are merged into at most one change per frame.
+ */
+export function previewSize(which: "ui" | "rail", v: number) {
+  pending[which] = v;
+  frame ||= requestAnimationFrame(() => {
+    frame = 0;
+    if (pending.ui !== undefined) liveSizes.ui = pending.ui;
+    if (pending.rail !== undefined) liveSizes.rail = pending.rail;
+    delete pending.ui;
+    delete pending.rail;
+  });
+}
+/** End a preview (after saving, or to cancel it). */
+export function endPreview(which: "ui" | "rail") {
+  delete pending[which];
+  liveSizes[which] = null;
+}
+/** The zoom that keeps a panel at its saved size while the interface size is previewed. */
+export function holdZoom(saved: number): number {
+  return liveSizes.ui === null ? 1 : saved / liveSizes.ui;
+}
 
 export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 

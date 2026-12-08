@@ -1,0 +1,176 @@
+<script lang="ts">
+  import { ANDROID, RAIL_MAX, RAIL_MIN, RAIL_SCALE, UI_MAX, UI_MIN, endPreview, holdZoom, liveSizes, previewSize, type LibraryStore } from "$lib/doc/library.svelte";
+  import { measureRefresh } from "$lib/ink/fps";
+
+  // App-wide settings, shown in the library menu and in the sheet over a note.
+  let {
+    store,
+    onshortcuts,
+    hold = true,
+  }: {
+    store: LibraryStore;
+    onshortcuts?: () => void;
+    /** Keep this panel at its saved size while the interface size is previewed (off when the container does it). */
+    hold?: boolean;
+  } = $props();
+
+  let displayHz = $state(0);
+  measureRefresh().then((hz) => (displayHz = hz));
+  const caps = $derived([120, 90, 60, 30].filter((r) => !displayHz || r < displayHz));
+
+  const ui = $derived(liveSizes.ui ?? store.prefs.uiScale ?? 1);
+  const rail = $derived(liveSizes.rail ?? store.prefs.rail.scale ?? RAIL_SCALE);
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  /** Sliders preview live while dragged (nothing saved); release saves once. */
+  function commit(which: "ui" | "rail", v: number) {
+    if (which === "ui") store.setPref("uiScale", v);
+    else store.setPref("rail", { ...store.prefs.rail, scale: v });
+    endPreview(which);
+  }
+  // While the interface size is dragged this panel keeps its saved size, so the slider stays
+  // under the finger instead of sliding away from it as everything else grows.
+</script>
+
+<div class="settings" style:zoom={hold ? holdZoom(store.prefs.uiScale ?? 1) : 1}>
+    <h3 class="section">Display</h3>
+    <fieldset>
+      <legend>Interface size</legend>
+      <label class="range">
+        <input
+          type="range"
+          aria-label="Interface size"
+          min={UI_MIN}
+          max={UI_MAX}
+          step="0.05"
+          value={ui}
+          oninput={(e) => previewSize("ui", +e.currentTarget.value)}
+          onchange={(e) => commit("ui", +e.currentTarget.value)}
+        />
+        <output>{pct(ui)}</output>
+      </label>
+    </fieldset>
+    <fieldset>
+      <legend>Toolbar size</legend>
+      <label class="range">
+        <input
+          type="range"
+          aria-label="Toolbar size"
+          min={RAIL_MIN}
+          max={RAIL_MAX}
+          step="0.05"
+          value={rail}
+          oninput={(e) => previewSize("rail", +e.currentTarget.value)}
+          onchange={(e) => commit("rail", +e.currentTarget.value)}
+        />
+        <output>{pct(rail)}</output>
+      </label>
+      <p class="aside">Or drag the tab on the toolbar's edge.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Brush images</legend>
+      <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "standard"} onchange={() => store.setPref("imageQuality", "standard")} />Standard (faster, less memory)</label>
+      <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "high"} onchange={() => store.setPref("imageQuality", "high")} />High detail</label>
+    </fieldset>
+    <fieldset>
+      <legend>Frame rate when panning and zooming</legend>
+      <label><input type="radio" name="fps" checked={!store.prefs.fps} onchange={() => store.setPref("fps", 0)} />Highest your display allows{displayHz ? ` (${displayHz} Hz)` : ""}</label>
+      {#each caps as r (r)}
+        <label><input type="radio" name="fps" checked={store.prefs.fps === r} onchange={() => store.setPref("fps", r)} />{r} fps (saves battery)</label>
+      {/each}
+    </fieldset>
+    <h3 class="section">Input</h3>
+    <fieldset>
+      <legend>Pen side button</legend>
+      {#each [["erase-cut", "Erase, cutting where it passes"], ["erase-whole", "Erase whole strokes"], ["lasso", "Lasso"], ["none", "Nothing"]] as const as [v, label] (v)}
+        <label><input type="radio" name="pen-button" checked={store.prefs.penButton === v} onchange={() => store.setPref("penButton", v)} />{label}</label>
+      {/each}
+    </fieldset>
+    <fieldset>
+      <legend>Fingers on the canvas</legend>
+      <label><input type="radio" name="finger" checked={store.prefs.finger === "auto"} onchange={() => store.setPref("finger", "auto")} />Draw until a pen is used, then navigate</label>
+      <label><input type="radio" name="finger" checked={store.prefs.finger === "draw"} onchange={() => store.setPref("finger", "draw")} />Always draw</label>
+      <label><input type="radio" name="finger" checked={store.prefs.finger === "navigate"} onchange={() => store.setPref("finger", "navigate")} />Only navigate</label>
+    </fieldset>
+    <fieldset>
+      <legend>Shapes (draw, then hold still)</legend>
+      {#each [[350, "Snap quickly"], [500, "Snap after half a second"], [800, "Snap after a long hold"], [0, "Never snap"]] as [ms, label] (ms)}
+        <label><input type="radio" name="shape-hold" checked={store.prefs.shapeHold === ms} onchange={() => store.setPref("shapeHold", +ms)} />{label}</label>
+      {/each}
+      <label><input type="checkbox" checked={store.prefs.shapesEditable} onchange={(e) => store.setPref("shapesEditable", e.currentTarget.checked)} />Shapes stay editable (select one to get its handles back)</label>
+    </fieldset>
+    <fieldset>
+      <legend>Tool wheel opens with</legend>
+      <label><input type="checkbox" checked={store.prefs.wheelHold} onchange={(e) => store.setPref("wheelHold", e.currentTarget.checked)} />Press and hold a finger</label>
+      <label><input type="checkbox" checked={store.prefs.wheelRightClick} onchange={(e) => store.setPref("wheelRightClick", e.currentTarget.checked)} />Right-click</label>
+      {#if ANDROID || store.prefs.hoverButtonSeen}
+        <label><input type="checkbox" checked={store.prefs.wheelPenHover} onchange={(e) => store.setPref("wheelPenHover", e.currentTarget.checked)} />Pen side button, pressed while hovering</label>
+      {/if}
+      <label><input type="checkbox" checked={store.prefs.wheelPinned} onchange={(e) => store.setPref("wheelPinned", e.currentTarget.checked)} />Keep a small wheel in the corner</label>
+      <p class="aside">The Tab key opens it too (change it under Keyboard shortcuts).</p>
+    </fieldset>
+    {#if onshortcuts}
+      <button class="shortcuts" onclick={onshortcuts}>Keyboard shortcuts</button>
+    {/if}
+</div>
+
+<style>
+  .settings {
+    display: grid;
+    gap: 6px;
+  }
+  .section {
+    margin: 8px 6px 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--rule);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .aside {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--slate);
+  }
+  .shortcuts {
+    min-height: 44px;
+    margin: 4px 6px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--rule);
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  fieldset {
+    margin: 0;
+    padding: 4px 6px;
+    border: 0;
+    display: grid;
+  }
+  legend {
+    font-size: 12px;
+    color: var(--slate);
+    padding: 0 0 2px;
+  }
+  fieldset label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+  }
+  fieldset input {
+    accent-color: var(--strata);
+    width: 18px;
+    height: 18px;
+    margin: 0;
+  }
+  .range input {
+    flex: 1;
+    width: auto;
+    height: 28px;
+  }
+  .range output {
+    min-width: 4ch;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+</style>
