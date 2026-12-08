@@ -43,3 +43,15 @@ _Kept current each phase. Last updated: phase 0._
 - `history.ts`: ops are ordered insert and remove steps with indices, so undoing an erase restores z-order exactly.
 - Stroke points (`x, y, pressure, tiltX, tiltY, t`) are the source of truth. Stamps are derived and not persisted (phase 2).
 - `scripts/measure-latency.mjs`: drives pen strokes through CDP into a running web view and prints the latency meter's stats.
+
+### Measured latency (phase 1, 2026-12-07)
+
+`scripts/measure-latency.mjs` runs 8 strokes of 240 Hz pen events through CDP and measures from the event's timestamp to the GPU submit. That covers the web view's share of latency. It excludes digitizer and driver time before the event, and scanout after the submit.
+
+| Target | Canvas | Median | p95 | Worst | Note |
+|---|---|---|---|---|---|
+| Windows 11, WebView2 158, Galaxy Book 5 Pro 360 (Arc 140V), empty page | desynchronized | 0.8 ms | 1.5 ms | 3.6 ms | |
+| Same, 1,016 strokes on the page | desynchronized | 0.8 ms | 1.5 ms | 8.0 ms | committed strokes are cached in the layer |
+| Android 16 emulator, WebView 133 | desynchronized | 41 ms | 141 ms | 547 ms | GPU-forwarded emulator; not representative |
+
+The WebView adds about 1 ms. End-to-end pen latency on the Galaxy Book is therefore the digitizer plus Windows Ink (outside our control) plus 1 ms plus up to one 120 Hz scanout (8.3 ms), with prediction hiding part of it. Android tablet numbers need a physical S Pen device. A full layer rebuild at 1,016 dense strokes (1.5 M stamps) takes about 69 ms, which is why view moves resample the cached layer instead.

@@ -215,6 +215,7 @@ export class Renderer {
     gl.viewport(0, 0, this.w, this.h);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
+    gl.bindVertexArray(null); // full-screen passes take no attributes
     gl.useProgram(this.blit.p);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.layer.tex);
@@ -265,6 +266,7 @@ export class Renderer {
     if (it.brush.blend === "multiply") gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
     else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const c = this.composite;
+    gl.bindVertexArray(null);
     gl.useProgram(c.p);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.scratch.tex);
