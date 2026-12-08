@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { brushHash, normalize, type BrushDef } from "../brush/def";
+import { MAX_STAMPS_PER_STROKE, brushHash, normalize, type BrushDef } from "../brush/def";
 import { LEGACY } from "../brush/defaults";
 import { isPressureSpec, type PressureSpec } from "../ink/pressure";
 import { buildStroke, type Stroke } from "../ink/stroke";
@@ -168,6 +168,8 @@ export function toY(s: Stroke): YStroke {
   m.set("size", s.size);
   m.set("pressure", s.pressure);
   m.set("points", new Uint8Array(Float32Array.from(s.points).buffer));
+  if (s.seed !== undefined) m.set("seed", s.seed);
+  if (s.skip) m.set("skip", s.skip);
   return m;
 }
 
@@ -183,6 +185,8 @@ export function fromY(m: YStroke): Stroke {
     brush,
     def: m.doc ? brushOf(m.doc, brush) : Object.hasOwn(LEGACY, brush) ? LEGACY[brush as keyof typeof LEGACY] : LEGACY.pen,
     color: String(m.get("color") ?? "#22282A"),
+    seed: typeof m.get("seed") === "string" ? (m.get("seed") as string) : undefined,
+    skip: m.has("skip") ? Math.max(0, Math.min(MAX_STAMPS_PER_STROKE, Number(m.get("skip")) || 0)) : undefined,
     size: Number(m.get("size")) || 4,
     pressure: isPressureSpec(p) ? p : { kind: "exp", k: 0 },
     points,

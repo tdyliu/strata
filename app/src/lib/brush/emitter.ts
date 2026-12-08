@@ -6,6 +6,10 @@ import { Rng } from "./rng";
 /** Per stamp: x, y, r (world), a (0..1), angle (rad), hue (turns offset). */
 export const STAMP_STRIDE = 6;
 const MIN_STEP = 0.05;
+/** Random values each stamp draws (size, opacity, hue, angle, scatter). */
+const RNG_PER_STAMP = 5;
+/** Interpolates an angle the short way round. */
+const lerpAngle = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /**
@@ -71,6 +75,8 @@ export class StampEmitter {
     readonly diameter: number,
     pressure: (p: number) => number,
     seed: string,
+    /** Stamps of the original stroke before this one: a cut piece keeps its texture. */
+    skip = 0,
   ) {
     this.ribbon = isRibbon(def);
     const d = def.dynamics;
@@ -80,6 +86,7 @@ export class StampEmitter {
     this.alpha = (s) => def.flow * op(s) * fl(s);
     this.hue = compileDyn(d.hue, pressure);
     this.rng = new Rng(seed);
+    this.rng.skip(skip * RNG_PER_STAMP);
   }
 
   add(x: number, y: number, p: number, tiltX: number, tiltY: number, t: number): void {
@@ -175,7 +182,7 @@ export class StampEmitter {
     let last = -this.carry; // where the previous stamp sits, relative to this segment's start
     for (let pos = last + step(); pos <= d; pos = last + step()) {
       const t = pos / d;
-      this.lang = lerp(t0, t1, t);
+      this.lang = lerpAngle(t0, t1, t);
       this.push(x0 + dx * t, y0 + dy * t, lerp(r0, r1, t), lerp(a0, a1, t), this.angleAt(dx, dy), lerp(h0, h1, t), this.len + pos, dx / d, dy / d);
       last = pos;
     }
@@ -241,8 +248,9 @@ export function emitAll(
   pressure: (p: number) => number,
   seed: string,
   points: ArrayLike<number>,
+  skip = 0,
 ): StampEmitter {
-  const e = new StampEmitter(def, diameter, pressure, seed);
+  const e = new StampEmitter(def, diameter, pressure, seed, skip);
   for (let i = 0; i + POINT_STRIDE <= points.length; i += POINT_STRIDE) {
     e.add(points[i], points[i + 1], points[i + 2], points[i + 3], points[i + 4], points[i + 5]);
   }

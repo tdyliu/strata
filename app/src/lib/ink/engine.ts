@@ -1,7 +1,7 @@
 import type { BrushDef } from "../brush/def";
 import { LEGACY } from "../brush/defaults";
 import { StampEmitter } from "../brush/emitter";
-import { cutStroke } from "../brush/erase";
+import { arcTo, cutStroke } from "../brush/erase";
 import { IDENTITY, pan, pinch, rotateAt, screenBounds, toWorld, zoomAt, type Vec, type View } from "./camera";
 import { OneEuro } from "./filter";
 import { frameDue } from "./fps";
@@ -10,7 +10,7 @@ import * as Y from "yjs";
 import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
-import { buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
+import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
 
@@ -522,8 +522,11 @@ export class InkEngine {
     const wy = gy - a.off[1];
     const p = e.pointerType === "pen" ? e.pressure : 0.5;
     if (commit && e.pointerType === "pen") this.onPressure?.(p);
-    a.emitter.add(wx, wy, p, e.tiltX, e.tiltY, e.timeStamp - a.t0);
-    if (commit) a.stroke.points.push(wx, wy, p, e.tiltX, e.tiltY, e.timeStamp - a.t0);
+    // Rounded to float32 as stored, so the live stroke and a reload stamp identically.
+    const f = Math.fround;
+    const pt = [f(wx), f(wy), f(p), f(e.tiltX), f(e.tiltY), f(e.timeStamp - a.t0)] as const;
+    a.emitter.add(...pt);
+    if (commit) a.stroke.points.push(...pt);
   }
 
   /** Extend a throwaway copy of the stroke with predicted events, for display only. */
@@ -655,8 +658,14 @@ export class InkEngine {
       // Cut the centreline where it comes within the eraser plus the stroke's reach.
       const runs = cutStroke(s.points, x0 - ox, y0 - oy, x1 - ox, y1 - oy, rad + strokeExtent(s));
       if (!runs) continue;
+      // Pieces keep the original's jitter seed, skipped to where they start, so texture doesn't reshuffle.
+      const spacing = arcTo(s.points, s.points[s.points.length - POINT_STRIDE], s.points[s.points.length - POINT_STRIDE + 1]) / Math.max(1, s.count - 1);
       const pieces = runs.map((points) =>
-        buildStroke({ id: crypto.randomUUID(), brush: s.brush, def: s.def, color: s.color, size: s.size, pressure: s.pressure, points }),
+        buildStroke({
+          id: crypto.randomUUID(), brush: s.brush, def: s.def, color: s.color, size: s.size, pressure: s.pressure, points,
+          seed: s.seed ?? s.id,
+          skip: (s.skip ?? 0) + (spacing > 0 ? Math.round(arcTo(s.points, points[0], points[1]) / spacing) : 0),
+        }),
       );
       let root = er.root.get(s);
       if (!root) {

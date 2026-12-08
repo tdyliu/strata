@@ -49,11 +49,15 @@ const pick = <T>(v: unknown, opts: readonly T[], d: T): T => (opts.includes(v as
 const sha = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : null);
 const LINEAR: PressureSpec = { kind: "exp", k: 0 };
 
+/** A copy with only the spec's own fields, so junk never reaches a snapshot or its hash. */
+const cleanCurve = (c: PressureSpec): PressureSpec =>
+  c.kind === "exp" ? { kind: "exp", k: c.k } : { kind: "points", points: c.points.map(([x, y]) => [x, y] as [number, number]) };
+
 function dyn(raw: unknown): Dyn {
   const r = obj(raw);
   return {
     input: pick(r.input, ["none", "pressure", "tilt", "velocity"] as const, "none"),
-    curve: isPressureSpec(r.curve) ? (structuredClone(r.curve) as PressureSpec) : LINEAR,
+    curve: isPressureSpec(r.curve) ? cleanCurve(r.curve) : LINEAR,
     min: num(r.min, 0, 1, 0),
   };
 }

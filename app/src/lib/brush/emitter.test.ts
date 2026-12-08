@@ -16,6 +16,26 @@ function line(x0: number, y0: number, x1: number, y1: number, n: number): number
 const used = (e: StampEmitter) => Array.from(e.stamps.slice(0, e.count * STAMP_STRIDE));
 
 describe("StampEmitter v2", () => {
+  it("a piece cut from a stroke keeps its texture: same seed, rng skipped to the piece's first stamp", () => {
+    const d = def({ tip: { hardness: 0.5 }, scatter: 1, jitter: { size: 0.5, opacity: 0.5, angle: 0.5 } });
+    const whole = emitAll(d, 10, id, "s", line(0, 0, 100, 0, 10));
+    const k = 5;
+    const x = whole.stamps[k * STAMP_STRIDE];
+    const piece = emitAll(d, 10, id, "s", line(x, 0, 100, 0, 7), k);
+    // From the piece's second stamp: a stroke's first stamp has no direction to scatter across.
+    for (let i = STAMP_STRIDE; i < 8 * STAMP_STRIDE; i++) expect(piece.stamps[i]).toBeCloseTo(whole.stamps[k * STAMP_STRIDE + i], 3);
+  });
+
+  it("tilt-following stamps turn the short way across the ±180° wrap", () => {
+    const d = def({ tip: { hardness: 0.5, roundness: 0.3 }, angle: { mode: "tilt" } });
+    const pts = [0, 0, 0.6, -40, 4, 0, 60, 0, 0.6, -40, -4, 8];
+    const e = emitAll(d, 10, id, "s", pts);
+    for (let i = 0; i < e.count; i++) {
+      const a = e.stamps[i * STAMP_STRIDE + 4];
+      expect(Math.abs(Math.atan2(Math.sin(a), Math.cos(a)))).toBeGreaterThan(2.9);
+    }
+  });
+
   it("a tap with taper is as visible as without", () => {
     const tap = [5, 5, 0.5, 0, 0, 0];
     const plain = emitAll(def(), 10, id, "s", tap).stamps[2];

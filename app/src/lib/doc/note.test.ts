@@ -204,6 +204,15 @@ describe("pages", () => {
     expect(brushOf(d.ydoc, key)).toEqual(def);
   });
 
+  it("a stroke's seed and skip survive toY/fromY", () => {
+    const d = NoteDoc.create();
+    const s = { ...stroke("piece"), seed: "orig", skip: 7 };
+    add(d, buildStroke(s));
+    const back = fromY(d.strokes().get(0));
+    expect([back.seed, back.skip]).toEqual(["orig", 7]);
+    expect(Array.from(back.stamps.slice(0, 60))).toEqual(Array.from(buildStroke({ ...s, points: back.points }).stamps.slice(0, 60)));
+  });
+
   it("restyle changes several strokes in one undo step", () => {
     const d = NoteDoc.create();
     add(d, stroke("a"));

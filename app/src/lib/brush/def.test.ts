@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { brushHash, normalize } from "./def";
 
+describe("normalize drops junk", () => {
+  it("rebuilds dynamics curves without unknown keys", () => {
+    const d = normalize({ v: 1, dynamics: { size: { input: "pressure", curve: { kind: "exp", k: 1, junk: "x".repeat(1000) } } } })!;
+    expect(d.dynamics.size.curve).toEqual({ kind: "exp", k: 1 });
+    const p = normalize({ v: 1, dynamics: { size: { input: "pressure", curve: { kind: "points", points: [[0.5, 0.5]], extra: 1 } } } })!;
+    expect(Object.keys(p.dynamics.size.curve)).toEqual(["kind", "points"]);
+  });
+});
+
 describe("normalize", () => {
   it("fills defaults from a bare v1 object", () => {
     const d = normalize({ v: 1 })!;

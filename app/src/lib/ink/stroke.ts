@@ -17,6 +17,9 @@ export interface Stroke {
   /** Pressure response the stroke was drawn with; points keep raw pressure. */
   pressure: PressureSpec;
   points: number[];
+  /** Jitter seed and stamps to skip, kept by pieces a partial erase cuts, so they keep the original's texture. */
+  seed?: string;
+  skip?: number;
   /** Derived render data: STAMP_STRIDE floats × count. Capsule nodes when `ribbon`. Not persisted. */
   stamps: Float32Array;
   count: number;
@@ -24,11 +27,11 @@ export interface Stroke {
   ribbon: boolean;
 }
 
-export type StrokeFields = Pick<Stroke, "id" | "brush" | "def" | "color" | "size" | "pressure" | "points">;
+export type StrokeFields = Pick<Stroke, "id" | "brush" | "def" | "color" | "size" | "pressure" | "points" | "seed" | "skip">;
 
 /** Derives a stroke's stamps from its points. The stroke id seeds jitter, so this is repeatable. */
 export function buildStroke(f: StrokeFields): Stroke {
-  const e = emitAll(f.def, f.size, compile(f.pressure), f.id, f.points);
+  const e = emitAll(f.def, f.size, compile(f.pressure), f.seed ?? f.id, f.points, f.skip ?? 0);
   return { ...f, stamps: e.stamps, count: e.count, bbox: e.bbox, ribbon: e.ribbon };
 }
 

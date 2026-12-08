@@ -13,6 +13,10 @@ export class Rng {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
+  /** Moves ahead n values in O(1): mulberry32's state only adds a constant per value. */
+  skip(n: number): void {
+    this.a = (this.a + Math.imul(n | 0, 0x6d2b79f5)) | 0;
+  }
   clone(): Rng {
     return Object.assign(Object.create(Rng.prototype), this);
   }

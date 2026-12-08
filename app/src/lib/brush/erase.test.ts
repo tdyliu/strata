@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cutStroke } from "./erase";
+import { arcTo, cutStroke } from "./erase";
 
 /** Straight line 0..100 along y=0, one point per 10 units: x, y, p, tiltX, tiltY, t. */
 const line = Array.from({ length: 11 }, (_, i) => [i * 10, 0, 0.5, 0, 0, i * 10]).flat();
@@ -34,5 +34,14 @@ describe("cutStroke", () => {
     expect(runs).toHaveLength(2);
     expect(Math.abs(runs[0][runs[0].length - 6] - 18)).toBeLessThan(0.5);
     expect(Math.abs(runs[1][0] - 22)).toBeLessThan(0.5);
+  });
+});
+
+describe("arcTo", () => {
+  it("measures along the stroke to a point on it", () => {
+    const pts = [0, 0, 0.5, 0, 0, 0, 10, 0, 0.5, 0, 0, 1, 10, 10, 0.5, 0, 0, 2];
+    expect(arcTo(pts, 0, 0)).toBe(0);
+    expect(arcTo(pts, 4, 0)).toBeCloseTo(4);
+    expect(arcTo(pts, 10, 6)).toBeCloseTo(16);
   });
 });

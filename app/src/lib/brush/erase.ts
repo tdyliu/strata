@@ -94,3 +94,17 @@ export function cutStroke(points: ArrayLike<number>, ax: number, ay: number, bx:
   if (cur) runs.push(cur);
   return runs.filter((r) => r.length >= 2 * S);
 }
+
+/** Arc length from a polyline's start to (x, y), a point on it (such as a cut piece's first point). */
+export function arcTo(points: ArrayLike<number>, x: number, y: number): number {
+  let len = 0, best = Infinity, at = 0;
+  for (let i = 0; i + 2 * POINT_STRIDE <= points.length; i += POINT_STRIDE) {
+    const ax = points[i], ay = points[i + 1], bx = points[i + POINT_STRIDE], by = points[i + POINT_STRIDE + 1];
+    const dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
+    const t = l > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (l * l))) : 0;
+    const d = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+    if (d < best) (best = d), (at = len + l * t);
+    len += l;
+  }
+  return at;
+}
