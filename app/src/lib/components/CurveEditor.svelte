@@ -6,7 +6,16 @@
     points,
     live = null,
     onchange,
-  }: { points: Pt[]; live?: number | null; onchange: (points: Pt[]) => void } = $props();
+    title = "Pressure curve",
+    axis = "pen pressure",
+  }: {
+    points: Pt[];
+    live?: number | null;
+    onchange: (points: Pt[]) => void;
+    /** What the curve maps, and what its input is (a brush dynamic can be driven by tilt or speed). */
+    title?: string;
+    axis?: string;
+  } = $props();
 
   const SIZE = 232;
   const PAD = 14;
@@ -78,7 +87,7 @@
     bind:this={svg}
     viewBox="0 0 {SIZE} {SIZE}"
     role="group"
-    aria-label="Pressure curve. Tap empty space to add a point; drag points to reshape."
+    aria-label="{title}. Tap empty space to add a point; drag points to reshape."
     onpointerdown={down}
     onpointermove={move}
     onpointerup={up}
@@ -107,7 +116,7 @@
           r="7"
           tabindex="0"
           role="button"
-          aria-label="Point at {pct(x)}% pen pressure, {pct(y)}% response. Arrow keys move it; Delete removes it."
+          aria-label="Point at {pct(x)}% {axis}, {pct(y)}% response. Arrow keys move it; Delete removes it."
           onfocus={() => (selected = i)}
           onkeydown={(e) => key(e, i)}
           ondblclick={() => remove(i)}

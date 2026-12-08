@@ -4,6 +4,7 @@
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import type { Sort } from "$lib/doc/arrange";
   import AskDialog, { type Ask } from "./AskDialog.svelte";
+  import { measureRefresh } from "$lib/ink/fps";
 
   let {
     store,
@@ -34,6 +35,10 @@
     ["created", "Created"],
     ["name", "Name"],
   ];
+  let displayHz = $state(0);
+  measureRefresh().then((hz) => (displayHz = hz));
+  const caps = $derived([120, 90, 60, 30].filter((r) => !displayHz || r < displayHz));
+
   const STARTS: [StartView, string][] = [
     ["resume", "Reopen the notes I had open"],
     ["home", "Show this library"],
@@ -223,6 +228,23 @@
             <legend>When Strata opens</legend>
             {#each STARTS as [id, label] (id)}
               <label><input type="radio" name="start" checked={store.prefs.start === id} onchange={() => store.setPref("start", id)} />{label}</label>
+            {/each}
+          </fieldset>
+          <fieldset>
+            <legend>Pen side button and eraser end</legend>
+            <label><input type="radio" name="pen-eraser" checked={store.prefs.penEraser === "partial"} onchange={() => store.setPref("penEraser", "partial")} />Cut where they pass</label>
+            <label><input type="radio" name="pen-eraser" checked={store.prefs.penEraser === "stroke"} onchange={() => store.setPref("penEraser", "stroke")} />Delete whole strokes</label>
+          </fieldset>
+          <fieldset>
+            <legend>Brush images</legend>
+            <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "standard"} onchange={() => store.setPref("imageQuality", "standard")} />Standard (faster, less memory)</label>
+            <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "high"} onchange={() => store.setPref("imageQuality", "high")} />High detail</label>
+          </fieldset>
+          <fieldset>
+            <legend>Frame rate when panning and zooming</legend>
+            <label><input type="radio" name="fps" checked={!store.prefs.fps} onchange={() => store.setPref("fps", 0)} />Highest your display allows{displayHz ? ` (${displayHz} Hz)` : ""}</label>
+            {#each caps as r (r)}
+              <label><input type="radio" name="fps" checked={store.prefs.fps === r} onchange={() => store.setPref("fps", r)} />{r} fps (saves battery)</label>
             {/each}
           </fieldset>
         </div>

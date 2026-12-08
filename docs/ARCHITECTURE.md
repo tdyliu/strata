@@ -25,6 +25,7 @@ _Kept current each phase. Last updated: phase 3._
 | Frontend shell | `app/src/routes/+page.svelte` | phase 2: canvas, tool rail, tab strip, undo/redo, view chip, latency HUD (F3 or `?hud`) |
 | Documents | `app/src/lib/doc/` | phase 2: Yjs `NoteDoc`, `Tabs` store (open, save, autosave, recovery, recents), IPC framing |
 | Ink engine | `app/src/lib/ink/` | phase 1: see "Ink engine" below |
+| Brushes | `app/src/lib/brush/`, `app/src-tauri/src/brushlib.rs`, `components/BrushPicker.svelte`, `BrushEditor.svelte` | phase 4: see "Brush engine" below |
 | Format | `crates/strata-format` | phase 2: zip container read/write, version check and migrations. Spec: `FORMAT.md` |
 | Sync | `crates/strata-sync` | provider enum only |
 | Collab relay | `server/` | not started (phase 9) |
@@ -83,3 +84,15 @@ The WebView adds about 1 ms. End-to-end pen latency on the Galaxy Book is theref
 - `engine.ts` keeps a `PageView` per page (stored map, derived strokes, rectangle, template), rebuilt from the doc on any change; derived strokes are cached per Y.Map, so this is cheap. Pen-down picks the page under the pen and records points relative to it. Only visible pages are drawn and hit-tested.
 - `renderer.ts`: each layer rebuild draws the visible pages' backgrounds with one shader (paper colour plus template ruling, computed per pixel so it is sharp at any zoom), then the strokes, each offset by its page origin and clipped to its page.
 - `thumbs.ts`: a Canvas 2D page drawer for thumbnails (saved to `thumbs/`, shown in the library and page manager) and template previews.
+
+## Brush engine (phase 4)
+
+`points -> StampEmitter(def) -> stamps or capsule nodes -> Renderer (RGBA coverage) -> layer`
+
+- `brush/def.ts`: `BrushDef`, `normalize` (fills and clamps any input) and `brushHash` (synchronous, so a stroke can name its brush during pointer handling).
+- `brush/emitter.ts`: stabilizer (streamline, lag), spacing, dynamics, seeded jitter and scatter, taper. `isRibbon` picks capsule mode for hard, round, unjittered brushes. `brush/dynamics.ts` maps pressure, tilt or velocity through a monotone curve; `brush/rng.ts` is mulberry32 seeded from the stroke id.
+- `ink/renderer.ts`: tip and grain textures by sha-256 name, from the asset registry (`brush/assets.ts`: memory, then the device library). Coverage goes into an RGBA scratch target with `MAX` (or OVER for buildup), then composites in the stroke colour. Textures are scaled down to the quality option's limit on upload.
+- `brush/erase.ts`: `cutStroke` clips a stroke's points against the eraser's capsule path. Partial erase replaces each hit stroke with its surviving runs in one transaction (one undo step).
+- `doc/note.ts`: `useBrush` stores a snapshot under its hash at stroke commit; `brushOf` resolves a key (legacy id, snapshot, or legacy pen). `noteAssets` lists the images a saved note must carry.
+- `brush/library.svelte.ts` + `brushlib.rs`: the device library (sets, active brush, six quick slots), saved 500 ms after a change. `brush/pack.ts` + `strata_format::pack`: `.strata-brushes` import and export, with entry, size and hash checks in Rust.
+- UI: the rail shows the quick slots; tapping the active one opens `BrushPicker`. `BrushEditor` edits a brush with a live `ScratchPad` (its own small `InkEngine`). Sliders use the `precise` action.

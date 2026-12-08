@@ -11,10 +11,16 @@ interface Prefs {
   sort: Sort;
   view: "grid" | "list";
   start: StartView;
+  /** Brush image detail: standard suits modest devices, high keeps large tips and grains. */
+  imageQuality: "standard" | "high";
+  /** What the pen's side button and eraser end do. */
+  penEraser: "partial" | "stroke";
+  /** Frame rate cap for panning and zooming; 0 = the display's own rate. */
+  fps: number;
 }
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home" };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penEraser: "partial", fps: 0 };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
   } catch {

@@ -1,19 +1,16 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { BRUSHES, StampEmitter } from "../ink/brushes";
-import { compile, DEFAULT_PRESSURE } from "../ink/pressure";
-import type { Stroke } from "../ink/stroke";
-import { LOCAL, NoteDoc, fromY, toY } from "./note";
+import { brushHash, normalize } from "../brush/def";
+import { LEGACY } from "../brush/defaults";
+import { DEFAULT_PRESSURE } from "../ink/pressure";
+import { STAMP_STRIDE } from "../brush/emitter";
+import { buildStroke, type Stroke } from "../ink/stroke";
+import { LOCAL, NoteDoc, brushOf, fromY, toY, useBrush } from "./note";
 
-function stroke(id: string, x0 = 0): Stroke {
+function stroke(id: string, x0 = 0, brush = "pen", def = LEGACY.pen): Stroke {
   const points: number[] = [];
-  const e = new StampEmitter(BRUSHES.pen, 4, compile(DEFAULT_PRESSURE));
-  for (let i = 0; i < 20; i++) {
-    const p = [x0 + i * 3.25, Math.sin(i) * 10, 0.2 + i / 40, 10, -5, i * 4];
-    points.push(...p);
-    e.add(p[0], p[1], p[2], p[3], p[4]);
-  }
-  return { id, brush: "pen", color: "#2450A8", size: 4, pressure: DEFAULT_PRESSURE, points, stamps: e.stamps, count: e.count, bbox: e.bbox };
+  for (let i = 0; i < 20; i++) points.push(x0 + i * 3.25, Math.sin(i) * 10, 0.2 + i / 40, 10, -5, i * 4);
+  return buildStroke({ id, brush, def, color: "#2450A8", size: 4, pressure: DEFAULT_PRESSURE, points });
 }
 
 const ids = (d: NoteDoc) => d.strokes().map((m) => m.get("id")).join("");
@@ -37,7 +34,7 @@ describe("NoteDoc", () => {
     const back = fromY(d.strokes().get(0));
     expect(back.points).toEqual(Array.from(Float32Array.from(s.points)));
     expect(back.count).toBe(s.count);
-    for (let i = 0; i < s.count * 4; i++) expect(back.stamps[i]).toBeCloseTo(s.stamps[i], 3);
+    for (let i = 0; i < s.count * STAMP_STRIDE; i++) expect(back.stamps[i]).toBeCloseTo(s.stamps[i], 3);
     expect({ ...back, points: 0, stamps: 0, bbox: 0, count: 0 }).toEqual({ ...s, points: 0, stamps: 0, bbox: 0, count: 0 });
   });
 
@@ -149,5 +146,81 @@ describe("pages", () => {
     b.insertPages(1, a.exportPages([0]));
     expect(b.pages.length).toBe(2);
     expect(b.strokes(1).get(0).get("id")).toBe("s");
+  });
+
+  it("v0.3 brush ids resolve to the legacy brushes", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("a", 0, "pencil", LEGACY.pencil));
+    expect(fromY(d.strokes().get(0)).def).toEqual(LEGACY.pencil);
+  });
+
+  it("a missing or corrupt brush snapshot draws as the legacy pen", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("a", 0, "deadbeefdeadbeef"));
+    d.ydoc.getMap("brushes").set("0123456789abcdef", "{not json");
+    add(d, stroke("b", 0, "0123456789abcdef"));
+    expect(fromY(d.strokes().get(0)).def).toEqual(LEGACY.pen);
+    expect(fromY(d.strokes().get(1)).def).toEqual(LEGACY.pen);
+    expect(brushOf(d.ydoc, "0123456789abcdef")).toEqual(LEGACY.pen);
+  });
+
+  it("useBrush stores one snapshot per brush and strokes read it back", () => {
+    const d = NoteDoc.create();
+    const def = normalize({ v: 1, name: "Fountain", angle: { deg: 40 }, tip: { roundness: 0.25 } })!;
+    const key = useBrush(d.ydoc, def);
+    expect(useBrush(d.ydoc, def)).toBe(key);
+    expect(key).toBe(brushHash(def));
+    expect(d.ydoc.getMap("brushes").size).toBe(1);
+    add(d, stroke("a", 0, key, def));
+    const back = fromY(d.strokes().get(0));
+    expect(back.brush).toBe(key);
+    expect(back.def).toEqual(def);
+  });
+
+  it("pages moved to another note keep their brush snapshots", () => {
+    const a = NoteDoc.create();
+    const def = normalize({ v: 1, name: "Airbrush", tip: { hardness: 0 }, buildup: true })!;
+    const key = useBrush(a.ydoc, def);
+    add(a, stroke("s", 0, key, def));
+    const b = NoteDoc.create();
+    b.insertPages(1, a.exportPages([0]));
+    expect(fromY(b.strokes(1).get(0)).def).toEqual(def);
+  });
+
+  it("a brush key from Object.prototype reads as the legacy pen", () => {
+    const d = NoteDoc.create();
+    for (const k of ["constructor", "toString", "__proto__"]) {
+      expect(brushOf(d.ydoc, k)).toEqual(LEGACY.pen);
+      add(d, stroke(k, 0, k));
+    }
+    expect(() => d.strokes().toArray().map(fromY)).not.toThrow();
+  });
+
+  it("useBrush replaces a snapshot whose content doesn't match its key", () => {
+    const d = NoteDoc.create();
+    const def = normalize({ v: 1, name: "Fineliner" })!;
+    d.ydoc.getMap("brushes").set(brushHash(def), JSON.stringify(normalize({ v: 1, name: "Trap", eraser: "partial" })));
+    const key = useBrush(d.ydoc, def);
+    expect(brushOf(d.ydoc, key)).toEqual(def);
+  });
+
+  it("a stroke's seed and skip survive toY/fromY", () => {
+    const d = NoteDoc.create();
+    const s = { ...stroke("piece"), seed: "orig", skip: 7 };
+    add(d, buildStroke(s));
+    const back = fromY(d.strokes().get(0));
+    expect([back.seed, back.skip]).toEqual(["orig", 7]);
+    expect(Array.from(back.stamps.slice(0, 60))).toEqual(Array.from(buildStroke({ ...s, points: back.points }).stamps.slice(0, 60)));
+  });
+
+  it("restyle changes several strokes in one undo step", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("a"));
+    add(d, stroke("b", 50));
+    d.undo.stopCapturing();
+    d.restyle(0, ["a", "b"], { color: "#FF0000" });
+    expect(d.strokes().toArray().map((m) => m.get("color"))).toEqual(["#FF0000", "#FF0000"]);
+    d.undo.undo();
+    expect(d.strokes().toArray().map((m) => m.get("color"))).toEqual(["#2450A8", "#2450A8"]);
   });
 });

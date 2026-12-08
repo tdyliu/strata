@@ -8,6 +8,7 @@ use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
+mod brushlib;
 mod library;
 
 /// Emitted with `Vec<String>` when the OS asks a running app to open files.
@@ -90,22 +91,50 @@ async fn open_document(app: AppHandle, path: String) -> Result<Response, String>
     )?))
 }
 
+fn pack_size_ok(len: u64) -> bool {
+    len <= strata_format::MAX_PACK_FILE
+}
+
+/// Moves an unreadable brush library aside so the app can start a fresh one.
+#[tauri::command]
+fn brushlib_backup(app: AppHandle) -> Result<(), String> {
+    brushlib::backup(&brushlib_dir(&app)?).map(|_| ())
+}
+
+/// A command's byte payload. Desktop sends it raw; Android has no raw IPC channel,
+/// so Tauri sends a `Uint8Array` there as a JSON array of numbers.
+fn body_bytes(body: &InvokeBody) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    match body {
+        InvokeBody::Raw(b) => Ok(b.into()),
+        InvokeBody::Json(serde_json::Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_u64().filter(|&n| n <= 255).map(|n| n as u8))
+            .collect::<Option<Vec<u8>>>()
+            .map(Into::into)
+            .ok_or_else(|| "expected bytes".into()),
+        _ => Err("expected bytes".into()),
+    }
+}
+
 /// Writes a `.strata` file. Plain paths are replaced atomically (temp file, then rename),
 /// so a crash mid-save never leaves a half-written note.
 #[tauri::command]
 async fn save_document(app: AppHandle, request: Request<'_>) -> Result<(), String> {
-    let InvokeBody::Raw(body) = request.body() else {
-        return Err("expected raw document bytes".into());
-    };
-    let (path, doc) = unframe(body)?;
+    let body = body_bytes(request.body())?;
+    let (path, doc) = unframe(&body)?;
     let path = path.ok_or("no path")?;
     let bytes = strata_format::write(Cursor::new(Vec::new()), &doc)
         .map_err(err)?
         .into_inner();
-    match FilePath::from_str(&path).unwrap() {
+    write_file(&app, &path, &bytes)
+}
+
+/// Writes a picked file: plain paths atomically (temp file, then rename), URIs through the fs plugin.
+fn write_file(app: &AppHandle, path: &str, bytes: &[u8]) -> Result<(), String> {
+    match FilePath::from_str(path).unwrap() {
         FilePath::Path(p) => {
             let tmp = p.with_extension("strata-tmp");
-            std::fs::write(&tmp, &bytes).map_err(err)?;
+            std::fs::write(&tmp, bytes).map_err(err)?;
             std::fs::rename(&tmp, &p).map_err(|e| {
                 let _ = std::fs::remove_file(&tmp);
                 err(e)
@@ -115,7 +144,7 @@ async fn save_document(app: AppHandle, request: Request<'_>) -> Result<(), Strin
             let mut opts = OpenOptions::new();
             opts.write(true).truncate(true).create(true);
             let mut f = app.fs().open(uri, opts).map_err(err)?;
-            std::io::Write::write_all(&mut f, &bytes).map_err(err)
+            std::io::Write::write_all(&mut f, bytes).map_err(err)
         }
     }
 }
@@ -199,6 +228,67 @@ fn free_name(dir: &std::path::Path, title: &str) -> std::path::PathBuf {
         })
         .find(|p| !p.exists())
         .unwrap()
+}
+
+// ---- brush library (see brushlib.rs) ----
+
+fn brushlib_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().app_config_dir().map_err(err)?.join("brushes"))
+}
+
+#[tauri::command]
+fn brushlib_load(app: AppHandle) -> Result<Option<String>, String> {
+    brushlib::load(&brushlib_dir(&app)?)
+}
+
+#[tauri::command]
+fn brushlib_save(app: AppHandle, json: String) -> Result<(), String> {
+    brushlib::save(&brushlib_dir(&app)?, &json)
+}
+
+/// Raw image bytes; the name (sha-256 hex) comes in the `sha` header.
+#[tauri::command]
+fn brushlib_put_asset(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let body = body_bytes(request.body())?;
+    let (sha, png) = brushlib::split_asset(&body)?;
+    brushlib::put_asset(&brushlib_dir(&app)?, sha, png)
+}
+
+#[tauri::command]
+fn brushlib_get_asset(app: AppHandle, sha: String) -> Result<Response, String> {
+    Ok(Response::new(brushlib::get_asset(&brushlib_dir(&app)?, &sha)?))
+}
+
+/// Reads a brush pack, stores its images in the brush library, and returns its `pack.json`.
+#[tauri::command]
+async fn brushpack_import(app: AppHandle, path: String) -> Result<String, String> {
+    // A plain path is measured first, so a huge file is refused before it is read into memory.
+    if let Ok(m) = std::fs::metadata(&path) {
+        if !pack_size_ok(m.len()) {
+            return Err("brush pack is larger than 64 MB".into());
+        }
+    }
+    let bytes = app.fs().read(FilePath::from_str(&path).unwrap()).map_err(err)?;
+    if !pack_size_ok(bytes.len() as u64) {
+        return Err("brush pack is larger than 64 MB".into());
+    }
+    let (json, assets) = strata_format::read_pack(&bytes).map_err(err)?;
+    let dir = brushlib_dir(&app)?;
+    for (sha, png) in &assets {
+        brushlib::put_asset(&dir, sha, png)?;
+    }
+    Ok(json)
+}
+
+/// Writes a brush pack from `pack.json` and the named library images.
+#[tauri::command]
+async fn brushpack_export(app: AppHandle, path: String, json: String, assets: Vec<String>) -> Result<(), String> {
+    let dir = brushlib_dir(&app)?;
+    let assets = assets
+        .into_iter()
+        .map(|sha| Ok((sha.clone(), brushlib::get_asset(&dir, &sha)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    write_file(&app, &path, &strata_format::write_pack(&json, &assets).map_err(err)?)
 }
 
 // ---- library (see library.rs) ----
@@ -318,6 +408,13 @@ pub fn run() {
             discard_recovery,
             new_note_path,
             startup_paths,
+            brushlib_load,
+            brushlib_save,
+            brushlib_put_asset,
+            brushlib_backup,
+            brushlib_get_asset,
+            brushpack_import,
+            brushpack_export,
             library_scan,
             library_entry,
             library_mkdir,
@@ -354,6 +451,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_size_is_checked_before_reading() {
+        assert!(pack_size_ok(strata_format::MAX_PACK_FILE));
+        assert!(!pack_size_ok(strata_format::MAX_PACK_FILE + 1));
+    }
+
+    #[test]
+    fn body_bytes_accepts_raw_and_android_json_arrays() {
+        assert_eq!(&*body_bytes(&InvokeBody::Raw(vec![1, 2, 255])).unwrap(), &[1, 2, 255]);
+        // Android has no raw IPC channel: Tauri sends a Uint8Array as a JSON number array.
+        let json = InvokeBody::Json(serde_json::json!([1, 2, 255]));
+        assert_eq!(&*body_bytes(&json).unwrap(), &[1, 2, 255]);
+        assert!(body_bytes(&InvokeBody::Json(serde_json::json!([1, 256]))).is_err());
+        assert!(body_bytes(&InvokeBody::Json(serde_json::json!({"a": 1}))).is_err());
+    }
 
     #[test]
     fn free_name_sanitizes_and_numbers() {

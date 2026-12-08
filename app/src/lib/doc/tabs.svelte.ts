@@ -1,7 +1,8 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type { View } from "../ink/camera";
 import type * as Y from "yjs";
-import { LOAD, NoteDoc } from "./note";
+import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
+import { loadAsset, putAsset } from "../brush/assets";
 import * as io from "./io";
 import { pageThumb } from "./thumbs";
 
@@ -83,6 +84,11 @@ export class Tabs {
 
   private add(doc: NoteDoc, init: Partial<Tab>): Tab {
     const raw: Tab = { ...this.blank(), doc, ...init };
+    // Brush images the note carries, for the renderer.
+    for (const [name, png] of raw.files) {
+      const sha = /^assets\/([0-9a-f]{64})\.png$/.exec(name)?.[1];
+      if (sha) void putAsset(sha, png); // verified against its name before the renderer sees it
+    }
     this.list.push(raw);
     const tab = this.list.at(-1)!; // the reactive proxy
     doc.ydoc.on("update", (_u: Uint8Array, origin: unknown) => {
@@ -175,7 +181,7 @@ export class Tabs {
    * Appends pages (from `NoteDoc.exportPages`) to the note at `path`: through its tab if open
    * (autosave writes it), otherwise by loading, appending and writing the file directly.
    */
-  async appendPages(path: string, pages: Y.Map<unknown>[]): Promise<boolean> {
+  async appendPages(path: string, pages: PageExport): Promise<boolean> {
     const open = this.list.find((t) => t.path === path);
     if (open) {
       open.doc.insertPages(open.doc.pages.length, pages);
@@ -264,6 +270,12 @@ export class Tabs {
       // Thumbnails for the library and page manager; unchanged pages come from the cache.
       const thumbnails: Record<string, string> = {};
       for (const k of files.keys()) if (k.startsWith("thumbs/")) files.delete(k);
+      // Every brush image the note's snapshots use goes in the file, so it opens the same anywhere.
+      for (const sha of noteAssets(tab.doc.ydoc)) {
+        const name = `assets/${sha}.png`;
+        const png = files.has(name) ? null : await loadAsset(sha);
+        if (png) files.set(name, png);
+      }
       const setup = tab.doc.setup;
       for (const page of tab.doc.pages.toArray()) {
         const name = `thumbs/${page.get("id")}.png`;
@@ -272,7 +284,7 @@ export class Tabs {
       }
       await io.writeNote(path, {
         manifest: {
-          formatVersion: 1,
+          formatVersion: 2, // keep in step with strata_format::FORMAT_VERSION
           appVersion: APP_VERSION,
           title: tab.title,
           pages: tab.doc.pageIds,

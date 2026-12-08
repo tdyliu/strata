@@ -7,12 +7,16 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+mod pack;
+pub use pack::{is_sha, read_pack, sha256_hex, write_pack, MAX_PACK_FILE, PACK_EXTENSION};
+
 /// File extension, without the dot.
 pub const EXTENSION: &str = "strata";
 /// MIME type registered for open-with / share intents. Also the first, stored zip entry.
 pub const MIME: &str = "application/vnd.strata.notes+zip";
 /// Current on-disk schema version. Bump on breaking changes and add a step to `migrate`.
-pub const FORMAT_VERSION: u32 = 1;
+/// 2 (phase 4): strokes name brushes by snapshot hash in the doc's `brushes` map. The container is unchanged.
+pub const FORMAT_VERSION: u32 = 2;
 
 const MIMETYPE: &str = "mimetype";
 const MANIFEST: &str = "manifest.json";
@@ -68,6 +72,8 @@ pub enum Error {
         "made by a newer Strata (format {0}, this app reads up to {FORMAT_VERSION}); update Strata to open it"
     )]
     TooNew(u32),
+    #[error("too large: {0}")]
+    TooLarge(&'static str),
     #[error("entry name not allowed: {0}")]
     BadEntry(String),
     #[error("damaged file: {0}")]
@@ -99,7 +105,7 @@ fn migrate(mut m: serde_json::Value) -> Result<Manifest> {
     if v > FORMAT_VERSION {
         return Err(Error::TooNew(v));
     }
-    // Version 1 is the first. Future steps go here: `if v < 2 { ...; v = 2 }`.
+    // 1 -> 2: nothing to do here. v1 strokes keep brush ids "pen" / "pencil" / "marker", which the app reads as its legacy brushes.
     m["formatVersion"] = FORMAT_VERSION.into();
     Ok(serde_json::from_value(m)?)
 }
@@ -241,7 +247,7 @@ mod tests {
             ..Manifest::new("0.1.0")
         };
         let json = serde_json::to_string(&m).unwrap();
-        assert!(json.contains("\"formatVersion\":1"));
+        assert!(json.contains(&format!("\"formatVersion\":{FORMAT_VERSION}")));
         assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), m);
     }
 
@@ -275,6 +281,13 @@ mod tests {
         let d = read(Cursor::new(b)).unwrap();
         assert_eq!(d.manifest.pages, ["a"]);
         assert!(d.manifest.title.is_empty() && d.manifest.thumbnails.is_empty());
+    }
+
+    #[test]
+    fn v1_files_open_as_v2() {
+        let m = br#"{"formatVersion":1,"appVersion":"0.3.0","pages":["a"]}"#;
+        let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m), (DOC, b"x")]);
+        assert_eq!(read(Cursor::new(b)).unwrap().manifest.format_version, 2);
     }
 
     #[test]

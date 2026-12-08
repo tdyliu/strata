@@ -9,6 +9,7 @@
   } from "$lib/ink/pressure";
   import { untrack } from "svelte";
   import Calibrate from "./Calibrate.svelte";
+  import { precise } from "./precise";
   import CurveEditor from "./CurveEditor.svelte";
   import { curvePath, plotFrame } from "./plot";
 
@@ -107,6 +108,7 @@
         </svg>
         <input
           type="range"
+          use:precise
           min={PRESSURE_K_RANGE[0]}
           max={PRESSURE_K_RANGE[1]}
           step="0.25"
