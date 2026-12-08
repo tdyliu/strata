@@ -13,6 +13,7 @@
     x,
     y,
     pinned = false,
+    keyboard = false,
     corner = "bottom-right",
     sizeRange,
     oneraser,
@@ -27,6 +28,8 @@
     x: number;
     y: number;
     pinned?: boolean;
+    /** Opened from the keyboard: show the focus ring at once. */
+    keyboard?: boolean;
     corner?: "bottom-right" | "bottom-left" | "top-right";
     sizeRange: { min: number; max: number };
     oneraser: () => void;
@@ -43,6 +46,7 @@
 
   let root: HTMLDivElement;
   let hot = $state<number | null>(null);
+  let armed = false;
 
   const left = $derived(Math.min(Math.max(8, x - C), innerWidth - D - 8));
   const top = $derived(Math.min(Math.max(8, y - C), innerHeight - D - 8));
@@ -123,7 +127,7 @@
   // Opened from the keyboard or not, focus lands on the active tool so arrows and Tab work at once.
   $effect(() => {
     if (pinned) return;
-    (root.querySelector<HTMLElement>(".seg[aria-pressed='true']") ?? root.querySelector<HTMLElement>(".seg:not(:disabled)"))?.focus({ preventScroll: true });
+    (root.querySelector<HTMLElement>(".seg[aria-pressed='true']") ?? root.querySelector<HTMLElement>(".seg:not(:disabled)"))?.focus({ preventScroll: true, focusVisible: keyboard } as FocusOptions);
   });
 
   $effect(() => {
@@ -208,7 +212,15 @@
 
   <!-- The active brush at the heart; tapping it closes the wheel. -->
   {#if brushes.def}
-    <button class="centre" aria-label="Close the tool wheel" title={brushes.def.name} onclick={onclose}>
+    <!-- Only a press that starts here closes: the lift of the finger that opened the wheel also clicks here. -->
+    <button
+      class="centre"
+      aria-label="Close the tool wheel"
+      title={brushes.def.name}
+      onpointerdown={() => (armed = true)}
+      onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (armed = true)}
+      onclick={() => armed && onclose()}
+    >
       <BrushSample def={brushes.def} color={s.color} size={s.size} pressure={s.pressure} width={56} />
     </button>
   {/if}

@@ -68,11 +68,11 @@
   let showShortcuts = $state(false);
   let showColors = $state(false);
   /** The floating tool wheel's centre, in window pixels. */
-  let wheel = $state<{ x: number; y: number } | null>(null);
+  let wheel = $state<{ x: number; y: number; keyboard?: boolean } | null>(null);
   let lastPointer: { x: number; y: number } | null = null;
-  const openWheel = (x: number, y: number) => {
+  const openWheel = (x: number, y: number, keyboard = false) => {
     showBrushes = showLayers = showColors = false;
-    wheel = { x, y };
+    wheel = { x, y, keyboard };
   };
   const colors = new ColorStore();
   const rail = $derived(library.prefs.rail);
@@ -242,7 +242,7 @@
         keys: ["Tab"],
         // Only from the page itself, so Tab still moves focus through the controls.
         when: () => canvas() && (document.activeElement === document.body || document.activeElement?.tagName === "CANVAS"),
-        run: () => (wheel ? (wheel = null) : openWheel(lastPointer?.x ?? innerWidth / 2, lastPointer?.y ?? innerHeight / 2)),
+        run: () => (wheel ? (wheel = null) : openWheel(lastPointer?.x ?? innerWidth / 2, lastPointer?.y ?? innerHeight / 2, true)),
       },
     ];
     const offs = list.map(registerCommand);
@@ -527,6 +527,7 @@
         x={w.x}
         y={w.y}
         pinned={w.pinned}
+        keyboard={!w.pinned && !!wheel?.keyboard}
         corner={pinCorner}
         {sizeRange}
         oneraser={toggleEraser}
