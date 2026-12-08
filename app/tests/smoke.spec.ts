@@ -330,7 +330,49 @@ test("pen eraser end cuts by default; the option makes it delete whole strokes",
   await penErase(500);
   expect(await strokes(page)).toBe(2);
 
-  await page.evaluate(() => (window as unknown as { __strataLibrary: { setPref(k: string, v: string): void } }).__strataLibrary.setPref("penEraser", "stroke"));
+  await page.evaluate(() => (window as unknown as { __strataLibrary: { setPref(k: string, v: string): void } }).__strataLibrary.setPref("penButton", "erase-whole"));
   await penErase(420); // across the left piece
   expect(await strokes(page)).toBe(1); // the stroke it touched is gone whole
+});
+
+test("layers panel adds and hides a layer", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Layers/ }).click();
+  const panel = page.getByRole("dialog", { name: "Layers" });
+  await panel.getByRole("button", { name: "Add layer" }).click();
+  await expect(page.locator(".badge")).toHaveText("2");
+  await panel.getByRole("button", { name: "Hide Layer 2" }).click();
+  await expect(panel.getByRole("button", { name: "Show Layer 2" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+});
+
+test("the rail docks to the right and stays there", async ({ page }) => {
+  await page.goto("/");
+  const grip = page.getByRole("button", { name: "Collapse the toolbar" });
+  await grip.scrollIntoViewIfNeeded();
+  const box = (await grip.boundingBox())!;
+  const vw = page.viewportSize()!.width;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(vw / 2, box.y, { steps: 4 });
+  await page.mouse.move(vw - 5, box.y, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator(".rail")).toHaveAttribute("data-edge", "right");
+  await page.reload();
+  await expect(page.locator(".rail")).toHaveAttribute("data-edge", "right");
+  const rail = (await page.locator(".rail").boundingBox())!;
+  expect(rail.x + rail.width).toBeGreaterThan(vw - 30);
+});
+
+test("right-click opens the tool wheel", async ({ page }) => {
+  await page.goto("/");
+  const canvas = page.getByTestId("canvas");
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
+  const wheel = page.getByRole("dialog", { name: "Tool wheel" });
+  await expect(wheel).toBeVisible();
+  await wheel.getByRole("button", { name: "Lasso" }).click();
+  await expect(wheel).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __strata: { tool: string } }).__strata.tool)).toBe("lasso");
 });

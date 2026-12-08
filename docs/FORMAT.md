@@ -1,6 +1,6 @@
 # `.strata` file format
 
-_Format version 1. Implemented in `crates/strata-format` (container) and `app/src/lib/doc/note.ts` (document model)._
+_Format version 3. Implemented in `crates/strata-format` (container) and `app/src/lib/doc/note.ts` (document model)._
 
 ## Container
 
@@ -21,7 +21,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 
 ```json
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "appVersion": "0.2.0",
   "title": "Field notes",
   "pages": ["7f0c…", "…"],
@@ -37,6 +37,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 - Readers refuse a `formatVersion` newer than they know, with a message to update Strata.
 - Older manifests are migrated step by step in `strata_format::migrate` before parsing. Version 1 is the first.
 - Version 2 (v0.4) adds the `brushes` map and brush images. Version 1 needs no conversion: its brush ids `pen`, `pencil` and `marker` read as the legacy brushes.
+- Version 3 (v0.5) adds page layers and the stroke keys `layer`, `opacity` and `shape`. Version 2 needs no conversion: a page without `layers` has one implicit layer (`"base"`), and strokes without `layer` belong to it.
 - Saving always writes the current version.
 
 ## Document model (`doc.yjs`)
@@ -54,7 +55,9 @@ brushes: Y.Map<string>    brush key -> brush definition JSON (see "Brushes")
 pages: Y.Array<Y.Map>
   id: string (UUID)
   template: string          "blank" | "lined" | "grid" | "dots" | "cornell" | "music" | a plugin's id; absent = blank
-  strokes: Y.Array<Y.Map>
+  layers?: Y.Array<Y.Map>   bottom to top; absent = one implicit layer { id: "base", name: "Layer 1" }
+    id: string, name: string, hidden: boolean, locked: boolean, opacity: number (0..1)
+  strokes: Y.Array<Y.Map>   drawn layer by layer (bottom first), then in array order
     id: string (UUID)
     brush: string       a key in `brushes` (16 hex chars); v1 notes: "pen" | "pencil" | "marker"
     color: "#RRGGBB"
@@ -62,6 +65,9 @@ pages: Y.Array<Y.Map>
     pressure: { kind: "exp", k } | { kind: "points", points: [x, y][] }
     seed?: string       jitter seed, when not the id (pieces cut by the partial eraser keep the original's)
     skip?: number       stamps of the original before this piece, so its texture lines up
+    layer?: string      layer id; absent or unknown = the page's bottom layer
+    opacity?: number    0..1, multiplied with the brush's; absent = 1
+    shape?: string      JSON of a snapped shape's parameters (see `ink/shapes.ts`), while shapes stay editable
     points: Uint8Array  float32 little-endian, 6 per input sample:
                         x, y (page-local), pressure (raw 0..1), tiltX, tiltY (deg), t (ms from stroke start)
 ```

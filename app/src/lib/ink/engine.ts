@@ -9,19 +9,42 @@ import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
 import * as Y from "yjs";
 import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
+import { TouchTracker, type GestureEvent } from "./gestures";
+import { holdDetector, recognize, shapePoints, transformShape, type ShapeSpec } from "./shapes";
+import {
+  IDENT, apply, applyPoints, compose, handleAt, invert, lassoPick, rotateAbout, scaleAbout, selectionBox, translate, uniformScale,
+  type Affine, type Box, type Handle,
+} from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
+import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } from "../doc/layers";
 
 type Curve = (p: number) => number;
 /** Until the brush library (phase 4, task 10), tools are the three v0.3 brushes. */
-export type Tool = keyof typeof LEGACY | "eraser";
+export type Tool = keyof typeof LEGACY | "eraser" | "lasso";
+
+/** Selected strokes on one page, their page-local bounds, and the transform being dragged. */
+export interface Selection {
+  page: number;
+  ids: string[];
+  box: Box;
+  xf: Affine;
+}
+
+export type SelectionAction =
+  | { kind: "color"; color: string }
+  | { kind: "brush"; def: BrushDef }
+  | { kind: "duplicate" }
+  | { kind: "delete" }
+  | { kind: "layer"; layer: string };
 
 export interface EngineState {
   tool: Tool;
   color: string;
   size: number;
+  opacity: number;
   pressure: PressureSpec;
   canUndo: boolean;
   canRedo: boolean;
@@ -33,6 +56,18 @@ export interface EngineState {
   page: number;
   pages: number;
   setup: Setup;
+  /** The current page's layers, bottom to top, and the one new strokes go on. */
+  layers: Layer[];
+  activeLayer: string;
+  /** Set for a moment after a pen-down on a locked or hidden layer drew nothing. */
+  blocked: "locked" | "hidden" | null;
+  /** Net undo (negative) or redo steps of a two-finger scrub in progress. */
+  scrub: number | null;
+  /** A snapped shape with its handles showing. */
+  shape: ShapeEdit | null;
+  /** The lasso being drawn (screen px), and the current selection. */
+  lasso: [number, number][] | null;
+  selection: Selection | null;
   /** At the reset zoom (page width fitted, or 100% on an infinite canvas) and upright. */
   fitted: boolean;
 }
@@ -41,7 +76,9 @@ export interface EngineState {
 export interface PageView {
   id: string;
   y: Y.Map<unknown>;
+  /** Visible strokes in draw order (layer by layer). */
   strokes: Stroke[];
+  layers: Layer[];
   rect: Rect;
   template: Template;
 }
@@ -58,6 +95,20 @@ interface Active {
   off: [number, number];
   /** What to show this frame: the emitter, or a clone extended with predicted points. */
   shown: DrawItem;
+  /** Draw-and-hold: fires once the pen rests. */
+  still: { feed(x: number, y: number, t: number): boolean };
+  stillTimer: number;
+  last: [number, number, number];
+  tried: boolean;
+  /** Once snapped: the shape as recognised, where the pen was then (page-local), and the even pressure. */
+  shape: { base: ShapeSpec; spec: ShapeSpec; grab: Vec; pressure: number } | null;
+}
+
+/** A shape whose handles are showing. */
+export interface ShapeEdit {
+  page: number;
+  id: string;
+  spec: ShapeSpec;
 }
 
 interface Erasing {
@@ -96,10 +147,12 @@ export class InkEngine {
   tool: Tool = "pen";
   /** Brush to draw with; null uses the legacy brush named by `tool`. Ignored while `tool` is "eraser". */
   brush: BrushDef | null = null;
-  /** What the pen's eraser end and side button do: cut along the path, or delete whole strokes. */
-  penEraser: "partial" | "stroke" = "partial";
+  /** What the pen's side button does. The eraser end erases whole strokes only with "erase-whole". */
+  penButton: "erase-cut" | "erase-whole" | "lasso" | "none" = "erase-cut";
   color = "#22282A";
   size = 4;
+  /** New strokes' opacity, 0.05–1; multiplies the brush's own. */
+  opacity = 1;
   /** Treat as immutable: replace via set({ pressure }) so the compiled curve stays in step. */
   pressure: PressureSpec = DEFAULT_PRESSURE;
   /** Called with raw pen pressure on every pen sample (e.g. a live marker on the curve editor). */
@@ -125,6 +178,33 @@ export class InkEngine {
   private viewStale = false;
   private settle = 0;
   private ro: ResizeObserver;
+  /** Layer new strokes go on; null (or missing on a page) means that page's top layer. */
+  activeLayer: string | null = null;
+  private blocked: "locked" | "hidden" | null = null;
+  private blockTimer = 0;
+  /** Fingers: draw until a pen is seen (auto), always draw, or only navigate. */
+  fingerMode: "auto" | "draw" | "navigate" = "auto";
+  /** A still one-finger hold on the canvas (screen px): the tool wheel. */
+  onHold: ((x: number, y: number) => void) | null = null;
+  private tracker = new TouchTracker((g) => this.onGesture(g));
+  private tickTimer = 0;
+  /** View when the first finger of this touch run landed; a tap puts it back. */
+  private touchView: View = IDENTITY;
+  private scrub: number | null = null;
+  /** Draw-and-hold delay before a stroke snaps to a shape; 0 turns snapping off. */
+  holdMs = 500;
+  /** Snapped strokes keep their shape, so handles can come back later. */
+  shapesEditable = true;
+  private shapeEdit: ShapeEdit | null = null;
+  /** Stored strokes left out of the layer while a live copy stands in for them (shape handles, selection). */
+  private excluded = new Set<string>();
+  /** Live copies drawn over the layer every frame. */
+  private overlay: DrawItem[] = [];
+  private lassoing: { pointerId: number; page: PageView; pts: number[]; screen: [number, number][] } | null = null;
+  private sel: Selection | null = null;
+  /** The selection's cached picture needs redrawing. */
+  private selDirty = false;
+  private selDrag: { pointerId: number; handle: Handle; start: Vec; xf0: Affine } | null = null;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -193,7 +273,8 @@ export class InkEngine {
   private sync() {
     this.setup = this.doc.setup;
     const ys = this.doc.pages.toArray();
-    const strokes = ys.map((p) => (p.get("strokes") as Y.Array<YStroke>).map(this.derive));
+    const layers = ys.map(readLayers);
+    const strokes = ys.map((p, i) => drawOrder((p.get("strokes") as Y.Array<YStroke>).map(this.derive), layers[i]));
     let bottom = 0;
     if (this.setup.paper === "endless") for (const s of strokes[0] ?? []) bottom = Math.max(bottom, s.bbox[3]);
     const rects = layout(this.setup, ys.length, bottom);
@@ -202,6 +283,7 @@ export class InkEngine {
       id: String(ys[i].get("id")),
       y: ys[i],
       strokes: strokes[i],
+      layers: layers[i],
       rect,
       template: template(ys[i].get("template") as string | undefined),
     }));
@@ -237,23 +319,29 @@ export class InkEngine {
     for (const ev of events) if (ev.target instanceof Y.Map) this.derived.delete(ev.target as YStroke);
     const old = this.pages;
     this.sync();
-    // Fast path: strokes appended to one page, and the layout didn't move.
+    this.refreshSelection();
+    const ed = this.shapeEdit;
+    if (ed) {
+      const s = this.pages[ed.page]?.strokes.find((x) => x.id === ed.id);
+      if (!s) this.editShape(null); // undone or erased
+      else if (s.shape && !this.excluded.has(s.id)) ed.spec = s.shape; // undo of a handle drag
+    }
+    // Fast path: strokes appended at the end of one page's array, onto a layer nothing visible covers,
+    // and the layout didn't move.
     const ev = events.length === 1 ? events[0] : null;
-    const i = ev && ev.target instanceof Y.Array ? this.pages.findIndex((p) => p.y === ev.target.parent) : -1;
+    const i = ev && ev.target instanceof Y.Array ? this.pages.findIndex((p) => p.y.get("strokes") === ev.target) : -1;
     const same =
       old.length === this.pages.length &&
       old.every((p, k) => p.y === this.pages[k].y && p.rect.y === this.pages[k].rect.y && p.rect.h === this.pages[k].rect.h);
     if (i >= 0 && same && !this.layerDirty && !this.viewStale) {
-      const before = old[i].strokes.length;
-      let kept = 0;
-      let removed = 0;
-      for (const d of ev!.changes.delta) {
-        kept += d.retain ?? 0;
-        removed += d.delete ?? 0;
-      }
-      if (removed === 0 && kept === before && !!ev!.changes.delta.at(-1)?.insert) {
-        const pg = this.pages[i];
-        for (const s of pg.strokes.slice(before)) this.renderer.append(this.item(s, pg));
+      const delta = ev!.changes.delta;
+      const ins = delta.at(-1)?.insert;
+      const len = (ev!.target as Y.Array<YStroke>).length;
+      const pure = Array.isArray(ins) && delta.every((d) => !d.delete) && (delta.length === 1 || (delta.length === 2 && delta[0].retain === len - ins.length));
+      const pg = this.pages[i];
+      const added = pure ? (ins as YStroke[]).map(this.derive) : [];
+      if (added.length && added.every((s) => canAppend(pg.layers, layerOf(s.layer, pg.layers), pg.strokes))) {
+        for (const s of added) this.renderer.append(this.item(s, pg));
         this.schedule();
         this.changed();
         return;
@@ -271,6 +359,8 @@ export class InkEngine {
     this.ro.disconnect();
     cancelAnimationFrame(this.frame);
     clearTimeout(this.settle);
+    clearInterval(this.tickTimer);
+    clearTimeout(this.blockTimer);
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("keyup", this.onKey);
     this.renderer.release();
@@ -282,6 +372,7 @@ export class InkEngine {
       tool: this.tool,
       color: this.color,
       size: this.size,
+      opacity: this.opacity,
       pressure: this.pressure,
       canUndo: this.doc.undo.canUndo(),
       canRedo: this.doc.undo.canRedo(),
@@ -293,11 +384,30 @@ export class InkEngine {
       fitted: Math.abs(this.view.scale - (unbounded(this.setup) ? 1 : this.fitView().scale)) < 0.005 && this.view.angle === 0,
       pages: this.pages.length,
       setup: this.setup,
+      layers: this.page?.layers ?? [],
+      activeLayer: this.page ? this.layerFor(this.page).id : "base",
+      blocked: this.blocked,
+      scrub: this.scrub,
+      shape: this.shapeEdit,
+      lasso: this.lassoing ? this.lassoing.screen : null,
+      selection: this.sel,
     };
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser" | "maxFps">>) {
+  /** The layer new strokes go on, on a given page. */
+  layerFor(pg: PageView): Layer {
+    return pg.layers.find((l) => l.id === this.activeLayer) ?? pg.layers[pg.layers.length - 1];
+  }
+
+  /** Whether a stroke on this page can be erased or selected (its layer isn't locked). */
+  private editable(pg: PageView, s: Stroke): boolean {
+    const id = layerOf(s.layer, pg.layers);
+    return !pg.layers.find((l) => l.id === id)?.locked;
+  }
+
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "opacity" | "pressure" | "penButton" | "maxFps" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
     Object.assign(this, patch);
+    if (patch.opacity !== undefined) this.opacity = Math.min(1, Math.max(0.05, patch.opacity));
     if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
   }
@@ -375,8 +485,18 @@ export class InkEngine {
     return x1 >= 0 && y1 >= 0 && x0 <= (this.rect.width || innerWidth) && y0 <= (this.rect.height || innerHeight);
   }
 
-  private *items(): Generator<DrawItem> {
-    for (const pg of this.pages) if (this.visible(pg)) for (const s of pg.strokes) yield this.item(s, pg);
+  /** One group per visible layer of each visible page, so translucent layers composite as a whole. */
+  private *groups(): Generator<{ opacity: number; items: Iterable<DrawItem> }> {
+    for (const pg of this.pages) {
+      if (!this.visible(pg)) continue;
+      for (const l of pg.layers) {
+        if (l.hidden) continue;
+        const items = pg.strokes
+          .filter((s) => layerOf(s.layer, pg.layers) === l.id && !this.excluded.has(s.id))
+          .map((s) => this.item(s, pg));
+        if (items.length) yield { opacity: l.opacity, items };
+      }
+    }
   }
 
   private pageDraws(): PageDraw[] {
@@ -390,11 +510,18 @@ export class InkEngine {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     if (this.layerDirty || (this.viewStale && (this.active || this.erasing))) {
-      this.renderer.rebuild(this.pageDraws(), this.items());
+      this.renderer.rebuild(this.pageDraws(), this.groups());
       this.layerDirty = this.viewStale = false;
+      this.selDirty = true;
       clearTimeout(this.settle);
     }
-    this.renderer.present(this.active ? [this.active.shown] : []);
+    if (this.sel && this.selDirty) {
+      const pg = this.pages[this.sel.page];
+      const ids = new Set(this.sel.ids);
+      this.renderer.drawSelection(pg ? pg.strokes.filter((x) => ids.has(x.id)).map((x) => this.item(x, pg)) : []);
+      this.selDirty = false;
+    }
+    this.renderer.present(this.active ? [...this.overlay, this.active.shown] : this.overlay, this.selWorldXf());
     if (this.pendingInput >= 0) {
       this.latency.add(performance.now() - this.pendingInput);
       this.pendingInput = -1;
@@ -429,6 +556,10 @@ export class InkEngine {
     e.preventDefault();
     const p = this.local(e);
     if (e.pointerType === "touch") {
+      if (this.touches.size === 0) this.touchView = this.view;
+      this.tracker.down(e.pointerId, p[0], p[1], e.timeStamp, e.width, e.height);
+      if (!this.tickTimer) this.tickTimer = window.setInterval(() => this.tracker.tick(performance.now()), 50);
+      if (this.tracker.isPalm(e.pointerId)) return; // a palm: ignored for its whole life
       this.touches.set(e.pointerId, p);
       if (this.touches.size === 2 && !this.erasing && this.active?.pointerType !== "pen") {
         this.active = null; // a finger stroke becomes a pinch: drop it
@@ -439,17 +570,20 @@ export class InkEngine {
         return;
       }
       if (this.touches.size > 1 || this.active || this.erasing || this.gesture) return;
-      if (this.penSeen) {
+      if (this.fingerMode === "navigate" || (this.fingerMode === "auto" && this.penSeen)) {
         this.panning = { pointerId: e.pointerId, last: p }; // one finger pans once a pen is in play
         return;
       }
     } else if (e.pointerType === "pen") {
       this.penSeen = true;
+      this.tracker.penDown();
       // A palm landed first: whatever it started (stroke, pan, pinch) yields to the pen.
       if (this.active?.pointerType === "touch") this.active = null;
       if (this.panning && this.touches.has(this.panning.pointerId)) this.panning = null;
       this.gesture = null;
     }
+    if (this.shapeEdit && e.pointerType !== "touch") this.editShape(null);
+    if (this.sel && this.tool !== "lasso" && e.pointerType !== "touch") this.select(null);
     if (e.pointerType === "mouse" && (e.button === 1 || (e.button === 0 && this.space))) {
       this.canvas.setPointerCapture(e.pointerId);
       this.panning = { pointerId: e.pointerId, last: p };
@@ -458,10 +592,18 @@ export class InkEngine {
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
     this.canvas.setPointerCapture(e.pointerId);
     // Eraser tool, the pen's eraser end (button 5 / buttons 32), or the barrel button held.
-    // The pen's own erasers follow the penEraser option at a fixed screen size; an eraser brush
+    // The pen's own erasers follow the penButton option at a fixed screen size; an eraser brush
     // brings its own mode and size.
-    const pen = e.button === 5 || (e.buttons & 32) !== 0 || (e.pointerType === "pen" && (e.buttons & 2) !== 0);
-    const hard = this.tool === "eraser" ? "stroke" : pen ? this.penEraser : null;
+    const end = e.button === 5 || (e.buttons & 32) !== 0;
+    const barrel = !end && e.pointerType === "pen" && (e.buttons & 2) !== 0;
+    if (barrel && this.penButton === "lasso" && this.tool !== "lasso") this.tool = "lasso";
+    const pen = end || (barrel && (this.penButton === "erase-cut" || this.penButton === "erase-whole"));
+    if (this.tool === "lasso" && !pen) {
+      this.lassoDown(e, p);
+      this.changed();
+      return;
+    }
+    const hard = this.tool === "eraser" ? "stroke" : pen ? (this.penButton === "erase-whole" ? "stroke" : "partial") : null;
     const brushErase = hard ? null : (this.brush?.eraser ?? null);
     if (hard || brushErase) {
       this.doc.undo.stopCapturing(); // one gesture, one undo step
@@ -478,6 +620,17 @@ export class InkEngine {
     const i = pageAt(this.pages.map((p) => p.rect), ...toWorld(this.view, ...this.local(e)));
     if (i < 0) return false;
     const page = this.pages[i];
+    const layer = this.layerFor(page);
+    const why = beginAllowed(layer);
+    if (why) {
+      this.blocked = why;
+      clearTimeout(this.blockTimer);
+      this.blockTimer = window.setTimeout(() => {
+        this.blocked = null;
+        this.changed();
+      }, 1500);
+      return true; // the pen-down is spent: no stroke, no pan
+    }
     const off = origin(page.rect);
     const def = this.brush ?? LEGACY[this.tool as keyof typeof LEGACY];
     const id = crypto.randomUUID();
@@ -491,11 +644,13 @@ export class InkEngine {
       size: this.size,
       pressure: this.pressure,
       points: [],
+      layer: layer.id,
+      opacity: this.opacity < 1 ? this.opacity : undefined,
       stamps: emitter.stamps,
       count: 0,
       bbox: emitter.bbox,
     };
-    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, def, ribbon: emitter.ribbon, off, clip: page.rect };
+    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, def, ribbon: emitter.ribbon, off, clip: page.rect, opacity: stroke.opacity };
     this.active = {
       pointerId: e.pointerId,
       pointerType: e.pointerType,
@@ -507,8 +662,14 @@ export class InkEngine {
       page,
       off,
       shown,
+      still: holdDetector(3, this.holdMs),
+      stillTimer: 0,
+      last: [...this.local(e), e.timeStamp],
+      tried: false,
+      shape: null,
     };
     this.sample(this.active, e, true);
+    this.watchHold(this.active);
     this.showActive(this.active, e);
     return true;
   }
@@ -546,7 +707,10 @@ export class InkEngine {
 
   private onMove = (e: PointerEvent) => {
     if (e.pointerType === "touch" && this.touches.has(e.pointerId)) {
-      this.touches.set(e.pointerId, this.local(e));
+      const lp = this.local(e);
+      this.touches.set(e.pointerId, lp);
+      this.tracker.move(e.pointerId, lp[0], lp[1], e.timeStamp);
+      if (this.scrub !== null) return; // a scrub owns the fingers: no pinch
       if (this.gesture) {
         const [ia, ib] = this.gesture.ids;
         const sa = this.touches.get(ia);
@@ -565,10 +729,33 @@ export class InkEngine {
       for (const ce of coalesced(e)) this.eraseAlong(this.local(ce));
       return;
     }
+    if (this.lassoing?.pointerId === e.pointerId) {
+      const l = this.lassoing;
+      const [ox, oy] = origin(l.page.rect);
+      for (const ce of coalesced(e)) {
+        const q = this.local(ce);
+        const [wx, wy] = toWorld(this.view, ...q);
+        l.pts.push(wx - ox, wy - oy);
+        l.screen.push(q);
+      }
+      this.changed();
+      return;
+    }
+    if (this.selDrag?.pointerId === e.pointerId) {
+      this.dragSelection(this.local(e), e.shiftKey);
+      return;
+    }
     const a = this.active;
     if (a?.pointerId !== e.pointerId) return;
-    for (const ce of coalesced(e)) this.sample(a, ce, true);
-    this.showActive(a, e);
+    if (a.shape) {
+      this.adjustShape(a, e);
+    } else {
+      for (const ce of coalesced(e)) this.sample(a, ce, true);
+      this.showActive(a, e);
+      a.last = [...this.local(e), e.timeStamp];
+      if (a.still.feed(...a.last)) this.trySnap(a);
+      else this.watchHold(a);
+    }
     if (this.pendingInput < 0) this.pendingInput = e.timeStamp;
     // A desynchronized canvas can present straight from the event handler, skipping a frame of compositor wait.
     if (this.renderer.desynchronized) this.render();
@@ -576,6 +763,7 @@ export class InkEngine {
   };
 
   private onUp = (e: PointerEvent) => {
+    this.touchUp(e);
     this.touches.delete(e.pointerId);
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
@@ -585,11 +773,22 @@ export class InkEngine {
       this.changed();
       return;
     }
+    if (this.lassoing?.pointerId === e.pointerId) {
+      this.finishLasso();
+      return;
+    }
+    if (this.selDrag?.pointerId === e.pointerId) {
+      this.selDrag = null;
+      this.commitSelection();
+      return;
+    }
     const a = this.active;
     if (a?.pointerId !== e.pointerId) return;
     this.active = null;
     // Drop predicted tail; pointerup itself carries pressure 0, so it is not sampled.
+    clearTimeout(a.stillTimer);
     const s = a.stroke;
+    if (a.shape && this.shapesEditable) s.shape = a.shape.spec;
     a.emitter.finish(); // lag tail and taper-out
     s.stamps = a.emitter.stamps;
     s.count = a.emitter.count;
@@ -602,21 +801,355 @@ export class InkEngine {
       this.derived.set(m, s); // already stamped: don't derive again
       target.push([m]);
     }, LOCAL); // onPages appends it to the layer
+    if (a.shape) this.shapeEdit = { page: this.pages.findIndex((p) => p.y === a.page.y), id: s.id, spec: a.shape.spec };
     this.render();
     this.changed();
   };
 
+  // ---- lasso and selection ---------------------------------------------------
+
+  private lassoDown(e: PointerEvent, p: Vec) {
+    const sel = this.sel;
+    if (sel) {
+      const pg = this.pages[sel.page];
+      const h = pg ? handleAt(sel.box, sel.xf, this.view, p[0], p[1], origin(pg.rect)) : null;
+      if (h) {
+        this.selDrag = { pointerId: e.pointerId, handle: h, start: toWorld(this.view, ...p), xf0: sel.xf };
+        return;
+      }
+      this.select(null);
+    }
+    const [wx, wy] = toWorld(this.view, ...p);
+    const i = pageAt(this.pages.map((q) => q.rect), wx, wy);
+    if (i < 0) {
+      this.panning = { pointerId: e.pointerId, last: p };
+      return;
+    }
+    const pg = this.pages[i];
+    const [ox, oy] = origin(pg.rect);
+    this.lassoing = { pointerId: e.pointerId, page: pg, pts: [wx - ox, wy - oy], screen: [p] };
+  }
+
+  private finishLasso() {
+    const l = this.lassoing!;
+    this.lassoing = null;
+    const i = this.pages.findIndex((q) => q.y === l.page.y);
+    const pg = this.pages[i];
+    if (!pg) return this.changed();
+    let len = 0;
+    for (let k = 1; k < l.screen.length; k++) len += Math.hypot(l.screen[k][0] - l.screen[k - 1][0], l.screen[k][1] - l.screen[k - 1][1]);
+    if (len < 8) {
+      // A tap: bring back a shape's handles.
+      const [x, y] = l.pts;
+      const hit = [...pg.strokes].reverse().find((x2) => x2.shape && this.editable(pg, x2) && hitStroke(x2, x, y, 6 / this.view.scale));
+      if (hit && this.shapesEditable) this.editShape({ page: i, id: hit.id, spec: hit.shape! });
+      return this.changed();
+    }
+    const ids = lassoPick(l.pts, pg.strokes.filter((x2) => this.editable(pg, x2)));
+    this.select(ids.length ? { page: i, ids } : null);
+  }
+
+  /** Selects strokes on a page (or clears the selection). Selected strokes leave the layer and draw from their own picture. */
+  select(next: { page: number; ids: string[] } | null) {
+    if (this.sel) for (const id of this.sel.ids) this.excluded.delete(id);
+    this.sel = null;
+    const pg = next && this.pages[next.page];
+    const want = new Set(next?.ids ?? []);
+    const strokes = pg ? pg.strokes.filter((x) => want.has(x.id)) : [];
+    if (strokes.length) {
+      this.sel = { page: next!.page, ids: strokes.map((x) => x.id), box: selectionBox(strokes), xf: IDENT };
+      for (const id of this.sel.ids) this.excluded.add(id);
+      this.selDirty = true;
+    }
+    this.invalidate();
+  }
+
+  /** After any document change: drop selected strokes that are gone, and refit the box. */
+  private refreshSelection() {
+    const sel = this.sel;
+    if (!sel || this.selDrag) return;
+    const pg = this.pages[sel.page];
+    const want = new Set(sel.ids);
+    const have = pg ? pg.strokes.filter((x) => want.has(x.id)) : [];
+    if (!have.length) {
+      for (const id of sel.ids) this.excluded.delete(id);
+      this.sel = null;
+      return;
+    }
+    sel.ids = have.map((x) => x.id);
+    sel.box = selectionBox(have);
+    this.selDirty = true;
+  }
+
+  /** The selection's drag transform in world space, for the renderer; null when nothing is selected. */
+  private selWorldXf(): Affine | null {
+    const sel = this.sel;
+    const pg = sel && this.pages[sel.page];
+    if (!sel || !pg) return null;
+    const [ox, oy] = origin(pg.rect);
+    return compose(translate(ox, oy), compose(sel.xf, translate(-ox, -oy)));
+  }
+
+  private dragSelection(q: Vec, shift: boolean) {
+    const d = this.selDrag!;
+    const sel = this.sel!;
+    const pg = this.pages[sel.page];
+    if (!pg) return;
+    const [ox, oy] = origin(pg.rect);
+    const [wx, wy] = toWorld(this.view, ...q);
+    const p: Vec = [wx - ox, wy - oy];
+    const s0: Vec = [d.start[0] - ox, d.start[1] - oy];
+    const b = sel.box;
+    if (d.handle === "move") {
+      sel.xf = compose(translate(p[0] - s0[0], p[1] - s0[1]), d.xf0);
+    } else if (d.handle === "rotate") {
+      const c = apply(d.xf0, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+      let a = Math.atan2(p[1] - c[1], p[0] - c[0]) - Math.atan2(s0[1] - c[1], s0[0] - c[0]);
+      if (shift) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
+      sel.xf = compose(rotateAbout(c[0], c[1], a), d.xf0);
+    } else {
+      // Scale about the opposite corner, in the box's own (possibly rotated) frame.
+      const opp: Vec = { nw: [b.x1, b.y1], ne: [b.x0, b.y1], se: [b.x0, b.y0], sw: [b.x1, b.y0] }[d.handle] as Vec;
+      const inv = invert(d.xf0);
+      const pl = apply(inv, p[0], p[1]);
+      const sl = apply(inv, s0[0], s0[1]);
+      let sx: number, sy: number;
+      if (shift) {
+        sx = (pl[0] - opp[0]) / (sl[0] - opp[0] || 1e-6);
+        sy = (pl[1] - opp[1]) / (sl[1] - opp[1] || 1e-6);
+      } else sx = sy = Math.hypot(pl[0] - opp[0], pl[1] - opp[1]) / (Math.hypot(sl[0] - opp[0], sl[1] - opp[1]) || 1e-6);
+      sel.xf = compose(d.xf0, scaleAbout(opp[0], opp[1], Math.max(0.02, sx), Math.max(0.02, sy)));
+    }
+    this.schedule();
+    this.changed();
+  }
+
+  /** Writes the dragged transform into the strokes (one undo step); onto another page if the box centre moved there. */
+  private commitSelection() {
+    const sel = this.sel;
+    if (!sel || sel.xf.every((v, i) => Math.abs(v - IDENT[i]) < 1e-6)) return this.changed();
+    const pg = this.pages[sel.page];
+    const xf = sel.xf;
+    const k = uniformScale(xf);
+    const uniform = Math.abs(Math.hypot(xf[0], xf[1]) - Math.hypot(xf[3], xf[4])) < 1e-4;
+    const want = new Set(sel.ids);
+    const edits = pg.strokes
+      .filter((x) => want.has(x.id))
+      .map((x) => ({ id: x.id, points: applyPoints(xf, x.points), size: x.size * k, shape: x.shape ? (uniform ? transformShape(x.shape, xf) : null) : undefined }));
+    const off = origin(pg.rect);
+    const b = sel.box;
+    const [cx, cy] = apply(xf, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+    const to = pageAt(this.pages.map((q) => q.rect), cx + off[0], cy + off[1]);
+    const ids = sel.ids;
+    const from = sel.page;
+    this.select(null);
+    this.doc.group(() => {
+      this.doc.rewriteStrokes(from, edits);
+      if (to >= 0 && to !== from) {
+        const o2 = origin(this.pages[to].rect);
+        this.doc.rehome(from, to, ids, off[0] - o2[0], off[1] - o2[1]);
+      }
+    });
+    this.select({ page: to >= 0 ? to : from, ids });
+  }
+
+  /** Acts on the selection from its action bar. */
+  selectionAction(a: SelectionAction) {
+    const sel = this.sel;
+    if (!sel) return;
+    const { page, ids } = sel;
+    switch (a.kind) {
+      case "color":
+        this.doc.restyle(page, ids, { color: a.color });
+        break;
+      case "brush":
+        this.doc.group(() => this.doc.restyle(page, ids, { brush: useBrush(this.doc.ydoc, a.def) }));
+        break;
+      case "duplicate":
+        this.select({ page, ids: this.doc.duplicateStrokes(page, ids, 16, 16) });
+        break;
+      case "delete":
+        this.select(null);
+        this.doc.deleteStrokes(page, ids);
+        break;
+      case "layer":
+        this.doc.moveToLayer(page, ids, a.layer);
+        this.select({ page, ids });
+        break;
+    }
+  }
+
+  /** Page origin in world units, for overlays. */
+  pageOrigin(i: number): [number, number] | null {
+    const pg = this.pages[i];
+    return pg ? origin(pg.rect) : null;
+  }
+
+  // ---- shapes ------------------------------------------------------------
+
+  /** (Re)arm the hold timer: pens may send no events at all while resting. */
+  private watchHold(a: Active) {
+    if (!this.holdMs || a.tried) return;
+    clearTimeout(a.stillTimer);
+    a.stillTimer = window.setTimeout(() => {
+      if (this.active === a && !a.shape && a.still.feed(a.last[0], a.last[1], a.last[2] + this.holdMs)) this.trySnap(a);
+    }, this.holdMs);
+  }
+
+  private trySnap(a: Active) {
+    if (a.tried || !this.holdMs) return;
+    a.tried = true; // one try per stroke: a scribble that fits nothing stays ink
+    const spec = recognize(a.stroke.points);
+    if (!spec) return;
+    const pr: number[] = [];
+    for (let i = 2; i < a.stroke.points.length; i += POINT_STRIDE) pr.push(a.stroke.points[i]);
+    pr.sort((x, y) => x - y);
+    const [gx, gy] = toWorld(this.view, a.last[0], a.last[1]);
+    a.shape = { base: spec, spec, grab: [gx - a.off[0], gy - a.off[1]], pressure: pr[pr.length >> 1] ?? 0.5 };
+    this.regen(a, spec);
+  }
+
+  /** While the pen stays down after a snap: open shapes follow it with their end, closed ones scale and turn about their centre. */
+  private adjustShape(a: Active, e: PointerEvent) {
+    const sh = a.shape!;
+    const [gx, gy] = toWorld(this.view, ...this.local(e));
+    const p: Vec = [gx - a.off[0], gy - a.off[1]];
+    const b = sh.base;
+    let spec: ShapeSpec;
+    if (b.kind === "line") spec = { ...b, b: p };
+    else if (b.kind === "arc") spec = { ...b, b: p };
+    else {
+      const c: Vec = b.kind === "polygon" ? centroid(b.pts) : b.c;
+      const d0 = Math.hypot(sh.grab[0] - c[0], sh.grab[1] - c[1]);
+      const k = d0 > 1 ? Math.hypot(p[0] - c[0], p[1] - c[1]) / d0 : 1;
+      const t = b.kind === "circle" ? 0 : Math.atan2(p[1] - c[1], p[0] - c[0]) - Math.atan2(sh.grab[1] - c[1], sh.grab[0] - c[0]);
+      const cs = Math.cos(t) * k, sn = Math.sin(t) * k;
+      spec = transformShape(b, [cs, sn, 0, -sn, cs, 0, c[0] - cs * c[0] + sn * c[1], c[1] - sn * c[0] - cs * c[1], 1]);
+    }
+    this.regen(a, spec);
+  }
+
+  /** Replace the active stroke's points with the shape's. */
+  private regen(a: Active, spec: ShapeSpec) {
+    a.shape!.spec = spec;
+    const pts = shapePoints(spec, a.shape!.pressure).map(Math.fround);
+    const em = new StampEmitter(a.stroke.def, a.stroke.size, this.curve, a.stroke.id);
+    for (let i = 0; i < pts.length; i += POINT_STRIDE) em.add(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], pts[i + 4], pts[i + 5]);
+    a.emitter = em;
+    a.stroke.points = pts;
+    a.stroke.stamps = a.shown.stamps = em.stamps;
+    a.stroke.count = a.shown.count = em.count;
+    a.stroke.bbox = a.shown.bbox = em.bbox;
+    a.stroke.ribbon = a.shown.ribbon = em.ribbon;
+    this.render();
+  }
+
+  /** Screen positions of the shape's handles, for the overlay. */
+  shapeOrigin(): [number, number] | null {
+    const pg = this.shapeEdit && this.pages[this.shapeEdit.page];
+    return pg ? origin(pg.rect) : null;
+  }
+
+  /** Show a shape being dragged by a handle, without touching the document. */
+  previewShape(spec: ShapeSpec) {
+    const ed = this.shapeEdit;
+    const pg = ed && this.pages[ed.page];
+    const s = pg?.strokes.find((x) => x.id === ed!.id);
+    if (!ed || !pg || !s) return;
+    if (!this.excluded.has(s.id)) {
+      this.excluded.add(s.id);
+      this.layerDirty = true;
+    }
+    ed.spec = spec;
+    const pts = shapePoints(spec, s.points[2] ?? 0.5);
+    this.overlay = [this.item(buildStroke({ ...s, points: pts }), pg)];
+    this.schedule();
+    this.changed();
+  }
+
+  /** Writes the dragged shape as one undo step. */
+  commitShape(spec: ShapeSpec) {
+    const ed = this.shapeEdit;
+    const pg = ed && this.pages[ed.page];
+    const s = pg?.strokes.find((x) => x.id === ed!.id);
+    this.overlay = [];
+    if (ed && s) {
+      this.excluded.delete(s.id);
+      ed.spec = spec;
+      this.doc.rewriteStrokes(ed.page, [{ id: s.id, points: shapePoints(spec, s.points[2] ?? 0.5), shape: this.shapesEditable ? spec : null }]);
+    }
+    this.invalidate();
+  }
+
+  /** Show handles for a stored shape stroke (lasso tap), or hide them (null). */
+  editShape(edit: ShapeEdit | null) {
+    if (this.shapeEdit && this.excluded.delete(this.shapeEdit.id)) this.layerDirty = true;
+    this.shapeEdit = edit;
+    this.overlay = [];
+    this.invalidate();
+  }
+
   private onCancel = (e: PointerEvent) => {
+    this.touchUp(e);
     this.touches.delete(e.pointerId);
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
     if (this.erasing?.pointerId === e.pointerId) this.onUp(e); // keep what was erased, undoable
+    if (this.lassoing?.pointerId === e.pointerId) {
+      this.lassoing = null;
+      this.changed();
+    }
+    if (this.selDrag?.pointerId === e.pointerId) this.onUp(e); // keep the move
     if (this.active?.pointerId === e.pointerId) {
       this.active = null;
       this.schedule();
       this.changed();
     }
   };
+
+  private touchUp(e: PointerEvent) {
+    if (e.pointerType !== "touch") return;
+    this.tracker.up(e.pointerId, e.timeStamp);
+    if (this.tracker.count === 0 && this.touches.size <= 1) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = 0;
+    }
+  }
+
+  private onGesture(g: GestureEvent) {
+    switch (g.kind) {
+      case "tap":
+        // The pinch began at once for responsiveness; a tap means it never should have moved.
+        this.gesture = this.panning = null;
+        this.setView(this.touchView);
+        if (g.fingers === 2) this.undo();
+        else this.redo();
+        break;
+      case "scrub-start":
+        this.gesture = this.panning = null;
+        this.setView(this.touchView);
+        this.scrub = 0;
+        this.changed();
+        break;
+      case "scrub":
+        for (let k = 0; k < Math.abs(g.steps); k++) {
+          if (g.steps < 0) this.undo();
+          else this.redo();
+        }
+        this.scrub! += g.steps;
+        this.changed();
+        break;
+      case "scrub-end":
+        this.scrub = null;
+        this.changed();
+        break;
+      case "hold":
+        if (this.active || this.erasing || !this.onHold) return;
+        this.panning = null;
+        this.onHold(g.x, g.y);
+        break;
+    }
+  }
 
   private startGesture() {
     const [ia, ib] = [...this.touches.keys()];
@@ -632,12 +1165,13 @@ export class InkEngine {
     const [x0, y0] = toWorld(this.view, ...er.last);
     const [x1, y1] = toWorld(this.view, ...p);
     const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / rad));
-    const hits: [Y.Array<YStroke>, number, PageView][] = [];
+    const hits: [Y.Array<YStroke>, number, PageView][] = []; // index into pg.strokes (draw order)
     for (const pg of this.pages) {
       if (!this.visible(pg)) continue;
       const [ox, oy] = origin(pg.rect);
       for (let i = pg.strokes.length - 1; i >= 0; i--) {
         const s = pg.strokes[i];
+        if (!this.editable(pg, s)) continue;
         for (let k = 0; k <= steps; k++) {
           if (hitStroke(s, x0 - ox + ((x1 - x0) * k) / steps, y0 - oy + ((y1 - y0) * k) / steps, rad)) {
             hits.push([pg.y.get("strokes") as Y.Array<YStroke>, i, pg]);
@@ -649,8 +1183,13 @@ export class InkEngine {
     er.last = p;
     if (!hits.length) return;
     if (er.mode === "stroke") {
-      // Descending per page, so each index is still valid when its turn comes.
-      this.doc.ydoc.transact(() => hits.forEach(([arr, i]) => arr.delete(i, 1)), LOCAL);
+      // Draw order isn't array order once there are layers: find each stored map, then delete by its index.
+      this.doc.ydoc.transact(() => {
+        for (const [arr, i, pg] of hits) {
+          const at = arr.toArray().findIndex((m) => this.derived.get(m) === pg.strokes[i]);
+          if (at >= 0) arr.delete(at, 1);
+        }
+      }, LOCAL);
       return;
     }
     for (const [arr, i, pg] of hits) {
@@ -664,6 +1203,7 @@ export class InkEngine {
       const pieces = runs.map((points) =>
         buildStroke({
           id: crypto.randomUUID(), brush: s.brush, def: s.def, color: s.color, size: s.size, pressure: s.pressure, points,
+          layer: s.layer, opacity: s.opacity, shape: undefined,
           seed: s.seed ?? s.id,
           skip: (s.skip ?? 0) + (spacing > 0 ? Math.round(arcTo(s.points, points[0], points[1]) / spacing) : 0),
         }),
@@ -720,15 +1260,16 @@ export class InkEngine {
       this.space = e.type === "keydown";
       return;
     }
-    if (e.type !== "keydown" || !(e.ctrlKey || e.metaKey)) return;
-    const k = e.key.toLowerCase();
-    if (k === "z" && e.shiftKey) this.redo();
-    else if (k === "z") this.undo();
-    else if (k === "y") this.redo();
-    else if (k === "0") this.resetView();
-    else return;
-    e.preventDefault();
   };
+}
+
+function centroid(pts: Vec[]): Vec {
+  let x = 0, y = 0;
+  for (const p of pts) {
+    x += p[0];
+    y += p[1];
+  }
+  return [x / pts.length, y / pts.length];
 }
 
 function prevent(e: Event) {

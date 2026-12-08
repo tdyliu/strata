@@ -1,6 +1,6 @@
 <script lang="ts">
   import { native, type LibFolder, type LibNote } from "$lib/doc/io";
-  import { FOLDER_COLORS, type LibraryStore, type StartView } from "$lib/doc/library.svelte";
+  import { ANDROID, FOLDER_COLORS, type LibraryStore, type StartView } from "$lib/doc/library.svelte";
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import type { Sort } from "$lib/doc/arrange";
   import AskDialog, { type Ask } from "./AskDialog.svelte";
@@ -12,6 +12,7 @@
     onopen,
     onnew,
     onback,
+    onshortcuts,
   }: {
     store: LibraryStore;
     tabs: Tabs;
@@ -20,6 +21,7 @@
     onnew: (folder: string) => void;
     /** Back to the open notes; absent when none are open. */
     onback?: () => void;
+    onshortcuts?: () => void;
   } = $props();
 
   type Menu = { x: number; y: number; note?: LibNote; folder?: LibFolder };
@@ -230,11 +232,37 @@
               <label><input type="radio" name="start" checked={store.prefs.start === id} onchange={() => store.setPref("start", id)} />{label}</label>
             {/each}
           </fieldset>
+          <h3 class="section">Input</h3>
           <fieldset>
-            <legend>Pen side button and eraser end</legend>
-            <label><input type="radio" name="pen-eraser" checked={store.prefs.penEraser === "partial"} onchange={() => store.setPref("penEraser", "partial")} />Cut where they pass</label>
-            <label><input type="radio" name="pen-eraser" checked={store.prefs.penEraser === "stroke"} onchange={() => store.setPref("penEraser", "stroke")} />Delete whole strokes</label>
+            <legend>Pen side button</legend>
+            {#each [["erase-cut", "Erase, cutting where it passes"], ["erase-whole", "Erase whole strokes"], ["lasso", "Lasso"], ["none", "Nothing"]] as const as [v, label] (v)}
+              <label><input type="radio" name="pen-button" checked={store.prefs.penButton === v} onchange={() => store.setPref("penButton", v)} />{label}</label>
+            {/each}
           </fieldset>
+          <fieldset>
+            <legend>Fingers on the canvas</legend>
+            <label><input type="radio" name="finger" checked={store.prefs.finger === "auto"} onchange={() => store.setPref("finger", "auto")} />Draw until a pen is used, then navigate</label>
+            <label><input type="radio" name="finger" checked={store.prefs.finger === "draw"} onchange={() => store.setPref("finger", "draw")} />Always draw</label>
+            <label><input type="radio" name="finger" checked={store.prefs.finger === "navigate"} onchange={() => store.setPref("finger", "navigate")} />Only navigate</label>
+          </fieldset>
+          <fieldset>
+            <legend>Shapes (draw, then hold still)</legend>
+            {#each [[350, "Snap quickly"], [500, "Snap after half a second"], [800, "Snap after a long hold"], [0, "Never snap"]] as [ms, label] (ms)}
+              <label><input type="radio" name="shape-hold" checked={store.prefs.shapeHold === ms} onchange={() => store.setPref("shapeHold", +ms)} />{label}</label>
+            {/each}
+            <label><input type="checkbox" checked={store.prefs.shapesEditable} onchange={(e) => store.setPref("shapesEditable", e.currentTarget.checked)} />Shapes stay editable (select one to get its handles back)</label>
+          </fieldset>
+          <fieldset>
+            <legend>Tool wheel opens with</legend>
+            <label><input type="checkbox" checked={store.prefs.wheelHold} onchange={(e) => store.setPref("wheelHold", e.currentTarget.checked)} />Press and hold a finger</label>
+            <label><input type="checkbox" checked={store.prefs.wheelRightClick} onchange={(e) => store.setPref("wheelRightClick", e.currentTarget.checked)} />Right-click</label>
+            {#if ANDROID || store.prefs.hoverButtonSeen}
+              <label><input type="checkbox" checked={store.prefs.wheelPenHover} onchange={(e) => store.setPref("wheelPenHover", e.currentTarget.checked)} />Pen side button, pressed while hovering</label>
+            {/if}
+            <label><input type="checkbox" checked={store.prefs.wheelPinned} onchange={(e) => store.setPref("wheelPinned", e.currentTarget.checked)} />Keep a small wheel in the corner</label>
+            <p class="aside">The Tab key opens it too (change it under Keyboard shortcuts).</p>
+          </fieldset>
+          <h3 class="section">Display</h3>
           <fieldset>
             <legend>Brush images</legend>
             <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "standard"} onchange={() => store.setPref("imageQuality", "standard")} />Standard (faster, less memory)</label>
@@ -247,6 +275,9 @@
               <label><input type="radio" name="fps" checked={store.prefs.fps === r} onchange={() => store.setPref("fps", r)} />{r} fps (saves battery)</label>
             {/each}
           </fieldset>
+          {#if onshortcuts}
+            <button class="shortcuts" onclick={() => ((showMore = false), onshortcuts())}>Keyboard shortcuts</button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -857,6 +888,28 @@
   }
   .menu button[role="menuitem"]:hover {
     background: var(--film);
+  }
+  .menu .section {
+    margin: 8px 6px 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--rule);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .aside {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--slate);
+  }
+  .menu .shortcuts {
+    min-height: 44px;
+    margin: 0 6px 4px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--rule);
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
   }
   .menu .danger {
     color: #a93a2a;

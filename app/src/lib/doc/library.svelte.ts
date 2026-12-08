@@ -1,4 +1,5 @@
 import { arrange, type Sort } from "./arrange";
+import { migratePrefs } from "./prefs";
 import { lib, native, type LibFolder, type LibNote, type Library, type Trashed } from "./io";
 
 export type Place = "folder" | "recent" | "bin";
@@ -13,16 +14,35 @@ interface Prefs {
   start: StartView;
   /** Brush image detail: standard suits modest devices, high keeps large tips and grains. */
   imageQuality: "standard" | "high";
-  /** What the pen's side button and eraser end do. */
-  penEraser: "partial" | "stroke";
+  /** What the pen's side button does; the eraser end follows the erase choice. */
+  penButton: "erase-cut" | "erase-whole" | "lasso" | "none";
   /** Frame rate cap for panning and zooming; 0 = the display's own rate. */
   fps: number;
+  /** Fingers: draw until a pen is seen (auto), always draw, or only navigate. */
+  finger: "auto" | "draw" | "navigate";
+  /** Draw-and-hold delay before a stroke snaps to a shape, ms; 0 = off. */
+  shapeHold: number;
+  /** Snapped shapes keep their handles for later edits. */
+  shapesEditable: boolean;
+  /** The tool rail's window edge, and whether it is shrunk to the active brush. */
+  rail: { edge: "left" | "right" | "top" | "bottom"; collapsed: boolean };
+  /** Ways to open the tool wheel. */
+  wheelHold: boolean;
+  wheelRightClick: boolean;
+  /** Pressing the pen's side button while hovering (offered on desktop once seen). */
+  wheelPenHover: boolean;
+  /** Keep a small wheel docked in a corner. */
+  wheelPinned: boolean;
+  /** A hovering pen has reported its side button here, so the hover option works on this device. */
+  hoverButtonSeen: boolean;
 }
 
+export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penEraser: "partial", fps: 0 };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false }, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false };
   try {
-    return { ...d, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
+    return { ...d, ...migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}")) };
   } catch {
     return d;
   }

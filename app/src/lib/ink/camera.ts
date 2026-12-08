@@ -54,7 +54,7 @@ export function wrapAngle(a: number): number {
 
 /**
  * Two-finger gesture: find the view that puts world anchors wa, wb under
- * screen points sa, sb. Rotation within ±4° of upright snaps to 0.
+ * screen points sa, sb. Rotation within ±4° of a right angle (0, 90, 180, 270) snaps to it.
  */
 export function pinch(wa: Vec, wb: Vec, sa: Vec, sb: Vec, snap: boolean): View {
   const wdx = wb[0] - wa[0];
@@ -64,7 +64,10 @@ export function pinch(wa: Vec, wb: Vec, sa: Vec, sb: Vec, snap: boolean): View {
   const wl = Math.hypot(wdx, wdy) || 1;
   const sl = Math.hypot(sdx, sdy) || 1;
   let angle = wrapAngle(Math.atan2(sdy, sdx) - Math.atan2(wdy, wdx));
-  if (snap && Math.abs(angle) < SNAP) angle = 0;
+  if (snap) {
+    const right = Math.round(angle / (Math.PI / 2)) * (Math.PI / 2);
+    if (Math.abs(angle - right) < SNAP) angle = wrapAngle(right);
+  }
   const scale = clampScale(sl / wl);
   // Anchor the midpoint so clamped scale or snapped angle stay centred between the fingers.
   const wm: Vec = [(wa[0] + wb[0]) / 2, (wa[1] + wb[1]) / 2];

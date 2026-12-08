@@ -224,3 +224,139 @@ describe("pages", () => {
     expect(d.strokes().toArray().map((m) => m.get("color"))).toEqual(["#2450A8", "#2450A8"]);
   });
 });
+
+describe("layers and stroke ops", () => {
+  const layerIds = (d: NoteDoc) => d.layers(0).map((l) => l.id);
+  const blob = (d: NoteDoc, i = 0) => Array.from(d.strokes().get(i).get("points") as Uint8Array);
+
+  it("addLayer is one step, and undo leaves no layers key", () => {
+    const d = NoteDoc.create();
+    const id = d.addLayer(0);
+    expect(layerIds(d)).toEqual(["base", id]);
+    expect(d.layers(0)[1].name).toBe("Layer 2");
+    d.undo.undo();
+    expect(d.pages.get(0).has("layers")).toBe(false);
+    expect(layerIds(d)).toEqual(["base"]);
+  });
+
+  it("deleteLayer removes only its strokes and undo restores them; the last layer stays", () => {
+    const d = NoteDoc.create();
+    const top = d.addLayer(0);
+    add(d, stroke("a"));
+    add(d, { ...stroke("b"), layer: top });
+    d.deleteLayer(0, top);
+    expect(ids(d)).toBe("a");
+    expect(layerIds(d)).toEqual(["base"]);
+    d.undo.undo();
+    expect(ids(d)).toBe("ab");
+    d.deleteLayer(0, "base");
+    d.deleteLayer(0, top);
+    expect(d.layers(0)).toHaveLength(1);
+  });
+
+  it("setLayer and moveLayer edit metadata", () => {
+    const d = NoteDoc.create();
+    const top = d.addLayer(0);
+    d.setLayer(0, top, { hidden: true, opacity: 0.5, name: "Ink" });
+    expect(d.layers(0)[1]).toMatchObject({ id: top, hidden: true, opacity: 0.5, name: "Ink" });
+    d.moveLayer(0, 1, 0);
+    expect(layerIds(d)).toEqual([top, "base"]);
+    d.undo.undo();
+    expect(layerIds(d)).toEqual(["base", top]);
+  });
+
+  it("moveToLayer is one undo step", () => {
+    const d = NoteDoc.create();
+    const top = d.addLayer(0);
+    add(d, stroke("a"));
+    add(d, stroke("b"));
+    d.moveToLayer(0, ["a", "b"], top);
+    expect(d.strokes().map((m) => m.get("layer"))).toEqual([top, top]);
+    d.undo.undo();
+    expect(d.strokes().map((m) => m.get("layer"))).toEqual([undefined, undefined]);
+  });
+
+  it("deleteStrokes and duplicateStrokes", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("a"));
+    add(d, stroke("b"));
+    add(d, stroke("c"));
+    const made = d.duplicateStrokes(0, ["a", "b"], 10, 5);
+    expect(made).toHaveLength(2);
+    const arr = d.strokes().toArray();
+    expect(arr.map((m) => m.get("id")).slice(0, 2)).toEqual(["a", "b"]);
+    expect(arr[2].get("id")).toBe(made[0]);
+    expect(arr[4].get("id")).toBe("c");
+    const p0 = fromY(arr[0]).points;
+    const p2 = fromY(arr[2]).points;
+    expect(p2[0]).toBeCloseTo(p0[0] + 10);
+    expect(p2[1]).toBeCloseTo(p0[1] + 5);
+    expect(p2[2]).toBe(p0[2]);
+    d.deleteStrokes(0, ["b", made[1]]);
+    expect(d.strokes().map((m) => m.get("id"))).toEqual(["a", made[0], "c"]);
+  });
+
+  it("rewriteStrokes then undo restores the points byte for byte", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("a"));
+    const before = blob(d);
+    const pts = fromY(d.strokes().get(0)).points.map((v, i) => (i % 6 < 2 ? v * 2 : v));
+    d.rewriteStrokes(0, [{ id: "a", points: pts, size: 8, shape: { kind: "line", a: [0, 0], b: [1, 1] } }]);
+    expect(fromY(d.strokes().get(0)).size).toBe(8);
+    expect(fromY(d.strokes().get(0)).shape).toEqual({ kind: "line", a: [0, 0], b: [1, 1] });
+    d.undo.undo();
+    expect(blob(d)).toEqual(before);
+    expect(fromY(d.strokes().get(0)).shape).toBeUndefined();
+  });
+
+  it("rehome moves strokes to another page and offsets them, one step", () => {
+    const d = NoteDoc.create();
+    d.addPage(1);
+    add(d, stroke("a"));
+    const x0 = fromY(d.strokes(0).get(0)).points[0];
+    d.rehome(0, 1, ["a"], 0, -100);
+    expect(d.strokes(0).length).toBe(0);
+    expect(d.strokes(1).get(0).get("id")).toBe("a");
+    expect(fromY(d.strokes(1).get(0)).points[0]).toBeCloseTo(x0);
+    d.undo.undo();
+    expect(d.strokes(0).length).toBe(1);
+    expect(d.strokes(1).length).toBe(0);
+  });
+
+  it("opacity and layer round-trip; a v0.4 stroke has neither", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("old"));
+    add(d, { ...stroke("new"), layer: "x", opacity: 0.4 });
+    const back = NoteDoc.load(d.encode());
+    const [o, n] = back.strokes().toArray();
+    expect(o.has("layer")).toBe(false);
+    expect(o.has("opacity")).toBe(false);
+    expect(fromY(n).layer).toBe("x");
+    expect(fromY(n).opacity).toBeCloseTo(0.4);
+  });
+
+  it("a corrupt shape is dropped", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("a"));
+    d.ydoc.transact(() => d.strokes().get(0).set("shape", "{bad"), LOCAL);
+    expect(fromY(d.strokes().get(0)).shape).toBeUndefined();
+  });
+});
+
+describe("group", () => {
+  it("joins nested steps into one undo step", () => {
+    const d = NoteDoc.create();
+    add(d, stroke("a"));
+    d.addPage(1);
+    d.group(() => {
+      const pts = fromY(d.strokes().get(0)).points.map((v, i) => (i % 6 === 0 ? v + 5 : v));
+      d.rewriteStrokes(0, [{ id: "a", points: pts }]);
+      d.rehome(0, 1, ["a"], 0, -10);
+    });
+    expect(d.strokes(1).length).toBe(1);
+    d.undo.undo();
+    expect(d.strokes(0).length).toBe(1);
+    expect(d.strokes(1).length).toBe(0);
+    expect(fromY(d.strokes(0).get(0)).points[0]).toBeCloseTo(stroke("a").points[0]);
+  });
+});

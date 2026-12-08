@@ -22,11 +22,11 @@ _Kept current each phase. Last updated: phase 3._
 | App shell | `app/src-tauri/src/lib.rs` | phase 2: document open/save (framed bytes), recovery folder, startup and single-instance file hand-off |
 | Library | `app/src-tauri/src/library.rs`, `app/src/lib/doc/library.svelte.ts`, `components/Library.svelte` | phase 3: folders, sidecar metadata, bin, thumbnails |
 | Pages | `app/src/lib/doc/paper.ts`, `templates.ts`, `thumbs.ts`, `components/PageManager.svelte` | phase 3: page setup, stacked layout, template registry, page manager |
-| Frontend shell | `app/src/routes/+page.svelte` | phase 2: canvas, tool rail, tab strip, undo/redo, view chip, latency HUD (F3 or `?hud`) |
+| Frontend shell | `app/src/routes/+page.svelte` | phase 5: canvas, dockable tool rail, tab strip, undo/redo, view chip, latency HUD (F3 or `?hud`), keyboard commands, tool wheel |
 | Documents | `app/src/lib/doc/` | phase 2: Yjs `NoteDoc`, `Tabs` store (open, save, autosave, recovery, recents), IPC framing |
-| Ink engine | `app/src/lib/ink/` | phase 1: see "Ink engine" below |
+| Ink engine | `app/src/lib/ink/` | phase 5: see "Ink engine" and "Gestures, shapes, selection, layers" below |
 | Brushes | `app/src/lib/brush/`, `app/src-tauri/src/brushlib.rs`, `components/BrushPicker.svelte`, `BrushEditor.svelte` | phase 4: see "Brush engine" below |
-| Format | `crates/strata-format` | phase 2: zip container read/write, version check and migrations. Spec: `FORMAT.md` |
+| Format | `crates/strata-format` | phase 5 (format 3): zip container read/write, version check and migrations. Spec: `FORMAT.md` |
 | Sync | `crates/strata-sync` | provider enum only |
 | Collab relay | `server/` | not started (phase 9) |
 
@@ -96,3 +96,17 @@ The WebView adds about 1 ms. End-to-end pen latency on the Galaxy Book is theref
 - `doc/note.ts`: `useBrush` stores a snapshot under its hash at stroke commit; `brushOf` resolves a key (legacy id, snapshot, or legacy pen). `noteAssets` lists the images a saved note must carry.
 - `brush/library.svelte.ts` + `brushlib.rs`: the device library (sets, active brush, six quick slots), saved 500 ms after a change. `brush/pack.ts` + `strata_format::pack`: `.strata-brushes` import and export, with entry, size and hash checks in Rust.
 - UI: the rail shows the quick slots; tapping the active one opens `BrushPicker`. `BrushEditor` edits a brush with a live `ScratchPad` (its own small `InkEngine`). Sliders use the `precise` action.
+
+## Gestures, shapes, selection, layers (phase 5)
+
+- `ink/gestures.ts`: `TouchTracker`, a pure state machine fed touch points with their contact size. Two fingers landing within 150 ms and lifting within 250 ms without moving 10 px is undo; three is redo. Two fingers held still for 500 ms start the undo scrub (one step per 32 px sideways). One finger held 450 ms is `hold` (the tool wheel). A contact wider than 40 px is a palm and cancels taps. A tap restores the view to where the gesture began, so a tiny accidental pinch leaves no trace. `camera.ts` snaps rotation within 4° of each right angle.
+- `ink/shapes.ts`: fitters registered with `registerShape` (line, arc, circle and ellipse by Kåsa and PCA fits, polygons and rectangles from RDP corners; a polygon is refused when its sides bulge). `engine.ts` watches for the pen holding still (`holdDetector`), snaps the live stroke to the best fit, and keeps a `ShapeSpec` on the stroke so `ShapeHandles` can edit it later (an option, on by default).
+- `ink/select.ts`: affine maths, `lassoPick` (a stroke is picked when most of its points are inside), the selection box and its handles. While a selection is dragged, the renderer draws the picked strokes once into a `sel` target and blits it under the drag transform each frame; pen-up rewrites the points in one `NoteDoc.group` step, moving them to another page if the box centre crosses onto one. `SelectionOverlay` draws the lasso, box, handles and action bar.
+- `doc/layers.ts` and the `NoteDoc` layer methods: per-page layers (hidden, locked, opacity, order). `Renderer.rebuild` takes layer groups; a translucent layer renders into a `group` target and composites once at its opacity. `LayersPanel` edits them.
+- `lib/commands.ts`: one keyboard command registry with remappable chords (saved as `strata.keys`), never firing inside text fields. `ShortcutsPanel` rebinds them.
+- `lib/color.svelte.ts` and `ColorPicker`: HSL, RGB and hex maths, palettes (`registerPalette`), recents and user palettes (saved as `strata.colors`). The engine's `opacity` goes on new strokes.
+- `ToolWheel` (geometry in `components/wheel.ts`): opened by finger hold, right-click, Tab, or a hovering pen's side button (`hoverPress`), or pinned in a corner.
+
+### Measured (phase 5, 2026-12-08)
+
+Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-lasso.mjs`: 1,000 fineliner strokes selected and dragged for 2 s. Frame median 8.3 ms, p95 8.4 ms (the display's own rate). The worst frame, 67 ms, is the first one, which draws the selection picture. Commit at pen-up (rewrite plus re-stamp, one undo step) took 25 ms. `app/scripts/check-phase5.mjs` passes with real CDP pen, mouse and touch input: drawing on the active layer, a lasso move undone bit for bit, right-click opening the wheel, and a two-finger tap undoing.

@@ -1,8 +1,15 @@
 <script lang="ts">
   import "@fontsource-variable/atkinson-hyperlegible-next";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
+  import LayersPanel from "$lib/components/LayersPanel.svelte";
+  import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
+  import { ColorStore, INKS } from "$lib/color.svelte";
+  import ColorPicker from "$lib/components/ColorPicker.svelte";
+  import ToolWheel from "$lib/components/ToolWheel.svelte";
+  import { hoverPress } from "$lib/components/wheel";
+  import { dispatch, keysOf, registerCommand, type Command } from "$lib/commands";
   import BrushEditor from "$lib/components/BrushEditor.svelte";
   import { precise } from "$lib/components/precise";
   import { setImageQuality } from "$lib/brush/quality";
@@ -11,6 +18,8 @@
   import CloseDialog from "$lib/components/CloseDialog.svelte";
   import Library from "$lib/components/Library.svelte";
   import PageManager from "$lib/components/PageManager.svelte";
+  import ShapeHandles from "$lib/components/ShapeHandles.svelte";
+  import SelectionOverlay from "$lib/components/SelectionOverlay.svelte";
   import { LibraryStore } from "$lib/doc/library.svelte";
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
@@ -21,14 +30,6 @@
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, type EngineState } from "$lib/ink/engine";
 
-  const INKS = [
-    ["#22282A", "Graphite"],
-    ["#2450A8", "Cobalt"],
-    ["#C8412E", "Vermilion"],
-    ["#4F7A2E", "Moss"],
-    ["#C99A2E", "Ochre"],
-    ["#F2D43A", "Highlighter yellow"],
-  ] as const;
   const PRESSURE_KEY = "strata.pressure";
 
   /** Saved pressure response; also migrates the v0.1.0 single-number setting. */
@@ -63,6 +64,48 @@
   let showLibrary = $state(false);
   let showPages = $state(false);
   let showBrushes = $state(false);
+  let showLayers = $state(false);
+  let showShortcuts = $state(false);
+  let showColors = $state(false);
+  /** The floating tool wheel's centre, in window pixels. */
+  let wheel = $state<{ x: number; y: number; keyboard?: boolean } | null>(null);
+  let lastPointer: { x: number; y: number } | null = null;
+  const openWheel = (x: number, y: number, keyboard = false) => {
+    showBrushes = showLayers = showColors = false;
+    wheel = { x, y, keyboard };
+  };
+  const colors = new ColorStore();
+  const rail = $derived(library.prefs.rail);
+  const setRail = (patch: Partial<typeof rail>) => library.setPref("rail", { ...rail, ...patch });
+  /** The pinned wheel sits in the corner away from the rail. */
+  const pinCorner = $derived(rail.edge === "right" ? "bottom-left" : rail.edge === "bottom" ? "top-right" : "bottom-right");
+  // Panels beside the rail follow its edge (see the global rules at the end of the styles).
+  $effect(() => {
+    document.documentElement.dataset.rail = rail.edge;
+  });
+
+  /** Drag the grip: the rail jumps to whichever window edge the pointer is nearest. */
+  let gripMoved = false;
+  function gripDown(e: PointerEvent) {
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture?.(e.pointerId);
+    gripMoved = false;
+    const move = (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) > 8) gripMoved = true;
+      if (!gripMoved) return;
+      const d = { left: ev.clientX, right: innerWidth - ev.clientX, top: ev.clientY, bottom: innerHeight - ev.clientY };
+      const edge = (Object.keys(d) as (keyof typeof d)[]).reduce((a, b) => (d[b] < d[a] ? b : a));
+      if (edge !== rail.edge) setRail({ edge });
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
   /** Library brush open in the editor. */
   let editing = $state<string | null>(null);
   /** The rail: quick slots, plus the active brush when it is not one of them, so it stays one tap from the picker. */
@@ -83,14 +126,24 @@
   // Drawing options from the library's options menu.
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
-    engine?.set({ penEraser: library.prefs.penEraser, maxFps: library.prefs.fps });
+    engine?.set({ penButton: library.prefs.penButton, maxFps: library.prefs.fps, fingerMode: library.prefs.finger, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
   });
   // Pen-down on the page closes the picker.
   $effect(() => {
-    if (s?.drawing) showBrushes = false;
+    if (s?.drawing) {
+      showBrushes = showLayers = showColors = false;
+      wheel = null;
+      const c = s.color;
+      untrack(() => colors.pushRecent(c)); // recents are colours actually drawn with
+    }
   });
 
   function tapSlot(id: string) {
+    if (s?.tool === "lasso") {
+      engine?.set({ tool: "pen" });
+      if (brushes.active === id) return;
+    }
+    showLayers = showColors = false;
     if (brushes.active === id) showBrushes = !showBrushes;
     else brushes.active = id;
   }
@@ -126,17 +179,74 @@
     if (!tabs.list.length) home();
   }
 
-  function onDocKey(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey)) return;
-    const k = e.key.toLowerCase();
-    const t = tabs.active;
-    if (k === "n") (tabs.newNote(), (showLibrary = false));
-    else if (k === "o" && native) tabs.openWithDialog();
-    else if (k === "s" && t) tabs.save(t, e.shiftKey);
-    else if (k === "w" && t) tabs.close(t);
-    else if (e.key === "Tab") tabs.cycle(e.shiftKey ? -1 : 1);
-    else return;
-    e.preventDefault();
+  /** A tooltip's key hint, e.g. " (Ctrl+Z)". */
+  const hint = (id: string) => (keysOf(id)[0] ? ` (${keysOf(id)[0]})` : "");
+  /** The brush to return to when E toggles the eraser off. */
+  let beforeEraser: string | null = null;
+  function toggleEraser() {
+    const def = brushes.def;
+    if (def?.eraser && beforeEraser) return void (brushes.active = beforeEraser);
+    const eraser = slots.find((b) => b.def.eraser) ?? brushes.sets.flatMap((x) => x.brushes).find((b) => b.def.eraser);
+    if (!eraser) return;
+    beforeEraser = brushes.active;
+    engine?.set({ tool: "pen" });
+    brushes.active = eraser.id;
+  }
+
+  /** The app's keyboard commands; chords are remappable in Library options. */
+  function registerCommands(): () => void {
+    const canvas = () => !!engine && !showLibrary;
+    const sel = () => canvas() && !!engine!.state.selection;
+    const t = () => tabs.active;
+    const list: Command[] = [
+      { id: "undo", label: "Undo", keys: ["Ctrl+Z"], when: canvas, run: () => engine!.undo() },
+      { id: "redo", label: "Redo", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], when: canvas, run: () => engine!.redo() },
+      { id: "reset-view", label: "Reset view", keys: ["Ctrl+0"], when: canvas, run: () => engine!.resetView() },
+      ...[1, 2, 3, 4, 5, 6].map((n) => ({
+        id: `slot-${n}`,
+        label: `Quick slot ${n}`,
+        keys: [String(n)],
+        when: () => canvas() && !!brushes.quick[n - 1],
+        run: () => {
+          engine!.set({ tool: "pen" });
+          brushes.active = brushes.quick[n - 1];
+        },
+      })),
+      { id: "eraser", label: "Eraser", keys: ["E"], when: canvas, run: toggleEraser },
+      { id: "lasso", label: "Lasso", keys: ["L"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "lasso" ? "pen" : "lasso" }) },
+      { id: "size-down", label: "Smaller brush", keys: ["["], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size - 1) }) },
+      { id: "size-up", label: "Bigger brush", keys: ["]"], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size + 1) }) },
+      { id: "layers", label: "Layers", keys: ["Ctrl+Shift+L"], when: canvas, run: () => ((showLayers = !showLayers), (showBrushes = false)) },
+      { id: "delete-selection", label: "Delete selection", keys: ["Delete", "Backspace"], when: sel, run: () => engine!.selectionAction({ kind: "delete" }) },
+      { id: "duplicate-selection", label: "Duplicate selection", keys: ["Ctrl+D"], when: sel, run: () => engine!.selectionAction({ kind: "duplicate" }) },
+      {
+        id: "deselect",
+        label: "Deselect",
+        keys: ["Escape"],
+        when: () => canvas() && !!(engine!.state.selection || engine!.state.shape),
+        run: () => (engine!.state.shape ? engine!.editShape(null) : engine!.select(null)),
+      },
+      { id: "next-page", label: "Next page", keys: ["PageDown"], when: canvas, run: () => engine!.goToPage(engine!.state.page + 1) },
+      { id: "prev-page", label: "Previous page", keys: ["PageUp"], when: canvas, run: () => engine!.goToPage(engine!.state.page - 1) },
+      { id: "new-note", label: "New note", keys: ["Ctrl+N"], run: () => (tabs.newNote(), (showLibrary = false)) },
+      ...(native ? [{ id: "open", label: "Open", keys: ["Ctrl+O"], run: () => tabs.openWithDialog() }] : []),
+      { id: "save", label: "Save", keys: ["Ctrl+S"], when: () => !!t(), run: () => tabs.save(t()!, false) },
+      { id: "save-as", label: "Save as", keys: ["Ctrl+Shift+S"], when: () => !!t(), run: () => tabs.save(t()!, true) },
+      { id: "close-tab", label: "Close tab", keys: ["Ctrl+W"], when: () => !!t(), run: () => tabs.close(t()!) },
+      { id: "next-tab", label: "Next tab", keys: ["Ctrl+Tab"], run: () => tabs.cycle(1) },
+      { id: "prev-tab", label: "Previous tab", keys: ["Ctrl+Shift+Tab"], run: () => tabs.cycle(-1) },
+      { id: "hud", label: "Performance overlay", keys: ["F3"], run: () => (hud = !hud) },
+      {
+        id: "tool-wheel",
+        label: "Tool wheel",
+        keys: ["Tab"],
+        // Only from the page itself, so Tab still moves focus through the controls.
+        when: () => canvas() && (document.activeElement === document.body || document.activeElement?.tagName === "CANVAS"),
+        run: () => (wheel ? (wheel = null) : openWheel(lastPointer?.x ?? innerWidth / 2, lastPointer?.y ?? innerHeight / 2, true)),
+      },
+    ];
+    const offs = list.map(registerCommand);
+    return () => offs.forEach((off) => off());
   }
 
   onMount(() => {
@@ -161,19 +271,32 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "F3") {
-        e.preventDefault();
-        hud = !hud;
-      } else if (engine && !showLibrary && (e.key === "PageDown" || e.key === "PageUp")) {
-        e.preventDefault();
-        engine.goToPage(engine.state.page + (e.key === "PageDown" ? 1 : -1));
-      } else if (!e.ctrlKey && !e.metaKey && engine && (e.key === "[" || e.key === "]")) {
-        engine.set({ size: clampSize(engine.size + (e.key === "]" ? 1 : -1)) });
-      }
+    const unregister = registerCommands();
+    // Tool wheel triggers: finger hold (engine), right-click, and the pen's button pressed while hovering.
+    if (engine) {
+      engine.onHold = (x, y) => {
+        const r = canvas.getBoundingClientRect();
+        if (library.prefs.wheelHold) openWheel(x + r.left, y + r.top);
+      };
+    }
+    const onContext = (e: MouseEvent) => {
+      // A pen's barrel press can arrive as a right-click too; the hover trigger owns pens.
+      if (library.prefs.wheelRightClick && (e as PointerEvent).pointerType !== "pen") openWheel(e.clientX, e.clientY);
     };
+    let penButtons = 0;
+    const onHover = (e: PointerEvent) => {
+      lastPointer = { x: e.clientX, y: e.clientY };
+      if (e.pointerType !== "pen") return;
+      if (hoverPress(penButtons, e)) {
+        if (!library.prefs.hoverButtonSeen) library.setPref("hoverButtonSeen", true);
+        if (library.prefs.wheelPenHover) openWheel(e.clientX, e.clientY);
+      }
+      penButtons = e.buttons;
+    };
+    canvas.addEventListener("contextmenu", onContext);
+    canvas.addEventListener("pointermove", onHover);
+    const onKey = (e: KeyboardEvent) => void dispatch(e);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("keydown", onDocKey);
     window.addEventListener("strata-intent", takeIntents);
     const unlisten = native ? listen<string[]>("open-paths", (e) => tabs.openPaths(e.payload)) : null;
     // Closing the window settles each tab like closing it would; Cancel on any keeps the window.
@@ -186,7 +309,9 @@
     const timer = setInterval(() => engine && hud && (lat = engine.latency.stats()), 500);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("keydown", onDocKey);
+      unregister();
+      canvas.removeEventListener("contextmenu", onContext);
+      canvas.removeEventListener("pointermove", onHover);
       window.removeEventListener("strata-intent", takeIntents);
       unlisten?.then((f) => f());
       unclose?.then((f) => f());
@@ -202,6 +327,9 @@
 <canvas bind:this={canvas} class="ink" data-testid="canvas"></canvas>
 
 <CloseDialog {tabs} />
+{#if showShortcuts}
+  <ShortcutsPanel onclose={() => (showShortcuts = false)} />
+{/if}
 
 {#if showLibrary}
   <Library
@@ -210,6 +338,7 @@
     onopen={openNotes}
     onnew={(folder) => ((showLibrary = false), tabs.newNote(folder))}
     onback={tabs.list.length ? () => (showLibrary = false) : undefined}
+    onshortcuts={() => (showShortcuts = true)}
   />
 {/if}
 
@@ -220,12 +349,23 @@
 {#if s && engine}
   <div class="chrome" class:drawing={s.drawing}>
     <TabStrip {tabs} onhome={home} />
-    <nav class="rail" aria-label="Tools">
+    <nav class="rail" class:collapsed={rail.collapsed} data-edge={rail.edge} aria-label="Tools">
+      {#if rail.collapsed}
+        {@const b = brushes.find(brushes.active)}
+        {#if b}
+          <button class="tool" aria-pressed={s.tool !== "lasso"} aria-label={b.def.name} title={b.def.name} onclick={() => tapSlot(b.id)}>
+            <BrushSample def={b.def} color={s.color} size={s.size} pressure={s.pressure} />
+          </button>
+        {/if}
+        <button class="tool chev" aria-label="Expand the toolbar" title="Expand the toolbar" onclick={() => setRail({ collapsed: false })}>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+        </button>
+      {:else}
       <div class="group" role="group" aria-label="Brushes">
         {#each slots as b (b.id)}
           <button
             class="tool"
-            aria-pressed={brushes.active === b.id}
+            aria-pressed={brushes.active === b.id && s.tool !== "lasso"}
             aria-expanded={brushes.active === b.id ? showBrushes : undefined}
             aria-label={b.def.name}
             title={brushes.active === b.id ? `${b.def.name}: tap again for all brushes` : b.def.name}
@@ -234,6 +374,15 @@
             <BrushSample def={b.def} color={s.color} size={s.size} pressure={s.pressure} />
           </button>
         {/each}
+        <button
+          class="tool"
+          aria-pressed={s.tool === "lasso"}
+          aria-label="Lasso"
+          title="Lasso: select, move, scale, rotate{hint('lasso')}"
+          onclick={() => engine?.set({ tool: s?.tool === "lasso" ? "pen" : "lasso" })}
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5c-5 0-8 2.2-8 5s3 5 8 5 8-2.2 8-5-3-5-8-5Z" stroke-dasharray="3 2.5" /><path d="M8 14.5c-1 1.5-1 3 .5 4.5" /></svg>
+        </button>
       </div>
 
       <div class="swatches" role="group" aria-label="Ink colour">
@@ -247,10 +396,22 @@
             onclick={() => engine?.set({ color: hex })}
           ></button>
         {/each}
+        <button
+          class="swatch more"
+          style:--ink={s.color}
+          aria-pressed={!INKS.some(([h]) => h === s?.color)}
+          aria-expanded={showColors}
+          aria-label="More colours"
+          title="More colours"
+          onclick={() => {
+            showColors = !showColors;
+            showBrushes = showLayers = false;
+          }}
+        ></button>
       </div>
 
-      <label class="size">
-        <span class="dot" style:--d="{Math.min(s.size, 28)}px" style:--ink={s.color}></span>
+      <div class="sliders">
+        <span class="dot" style:--d="{Math.min(s.size, 28)}px" style:--ink={s.color} style:opacity={s.opacity}></span>
         <input
           type="range"
           use:precise
@@ -259,25 +420,75 @@
           step="0.5"
           value={s.size}
           aria-label="Brush size"
+          title="Size"
           oninput={(e) => engine?.set({ size: +e.currentTarget.value })}
         />
-      </label>
+        <input
+          type="range"
+          use:precise
+          min="5"
+          max="100"
+          step="1"
+          value={Math.round(s.opacity * 100)}
+          aria-label="Opacity"
+          aria-valuetext="{Math.round(s.opacity * 100)}%"
+          title="Opacity {Math.round(s.opacity * 100)}%"
+          oninput={(e) => engine?.set({ opacity: +e.currentTarget.value / 100 })}
+        />
+      </div>
+
+      <button
+        class="tool layers"
+        class:flash={s.blocked}
+        aria-expanded={showLayers}
+        aria-label="Layers, {s.layers.length}"
+        title={s.blocked ? `That layer is ${s.blocked}` : "Layers"}
+        onclick={() => {
+          showLayers = !showLayers;
+          showBrushes = showColors = false;
+        }}
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          {#if s.blocked === "locked"}<rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" />
+          {:else if s.blocked === "hidden"}<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><path d="M4 20 20 4" />
+          {:else}<path d="m12 4 8 4-8 4-8-4 8-4Z M4 12l8 4 8-4 M4 16l8 4 8-4" />{/if}
+        </svg>
+        {#if s.layers.length > 1}<span class="badge" aria-hidden="true">{s.layers.length}</span>{/if}
+      </button>
 
       <PressureControl spec={s.pressure} onchange={setPressure} listen={(fn) => engine && (engine.onPressure = fn)} />
+
+      <div class="ends">
+        <button
+          class="tool grip"
+          aria-label="Collapse the toolbar"
+          title="Tap to collapse, drag to dock on another edge"
+          onpointerdown={gripDown}
+          onclick={() => !gripMoved && setRail({ collapsed: true })}
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" /></svg>
+        </button>
+      </div>
+      {/if}
     </nav>
 
     <div class="history" role="group" aria-label="History">
-      <button class="tool" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!s.canUndo} onclick={() => engine?.undo()}>
+      <button class="tool" aria-label="Undo" title="Undo{hint('undo')}" disabled={!s.canUndo} onclick={() => engine?.undo()}>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
       </button>
-      <button class="tool" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!s.canRedo} onclick={() => engine?.redo()}>
+      <button class="tool" aria-label="Redo" title="Redo{hint('redo')}" disabled={!s.canRedo} onclick={() => engine?.redo()}>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m15 14 5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3" /></svg>
       </button>
     </div>
 
     <div class="corner">
+      {#if s.scrub !== null}
+        <output class="view" aria-live="polite">
+          {s.scrub < 0 ? `Undo ${-s.scrub}` : s.scrub > 0 ? `Redo ${s.scrub}` : "Drag left to undo, right to redo"}
+        </output>
+      {/if}
       {#if !s.fitted}
-        <button class="view" title="Reset view (Ctrl+0)" onclick={() => engine?.resetView()}>
+        <button class="view" title="Reset view{hint('reset-view')}" onclick={() => engine?.resetView()}>
           <span>{zoom}%</span>{#if degrees !== 0}<span>{degrees}°</span>{/if}
           <span class="sr">Reset view</span>
         </button>
@@ -289,6 +500,9 @@
       </button>
     </div>
   </div>
+
+  <ShapeHandles {engine} {s} />
+  <SelectionOverlay {engine} {s} color={s.color} brush={brushes.def ?? null} />
 
   {#if showBrushes && s}
     <BrushPicker
@@ -302,6 +516,34 @@
         showBrushes = false;
       }}
     />
+  {/if}
+  {#if s && engine && (wheel || library.prefs.wheelPinned)}
+    {#each [wheel ? { ...wheel, pinned: false } : null, library.prefs.wheelPinned ? { x: 0, y: 0, pinned: true } : null].filter((w) => w !== null) as w (w.pinned)}
+      <ToolWheel
+        {engine}
+        {s}
+        {brushes}
+        {colors}
+        x={w.x}
+        y={w.y}
+        pinned={w.pinned}
+        keyboard={!w.pinned && !!wheel?.keyboard}
+        corner={pinCorner}
+        {sizeRange}
+        oneraser={toggleEraser}
+        onmore={() => {
+          wheel = null;
+          showColors = true;
+        }}
+        onclose={() => (wheel = null)}
+      />
+    {/each}
+  {/if}
+  {#if showColors && s}
+    <ColorPicker color={s.color} {colors} onpick={(hex) => engine?.set({ color: hex })} onclose={() => (showColors = false)} />
+  {/if}
+  {#if showLayers && s}
+    <LayersPanel {engine} {s} onclose={() => (showLayers = false)} />
   {/if}
   {#if editing && s}
     <BrushEditor lib={brushes} id={editing} color={s.color} pressure={s.pressure} onclose={() => (editing = null)} />
@@ -325,7 +567,7 @@
   :global(:root) {
     --paper: #f6f7f4;
     --graphite: #22282a;
-    --slate: #667073;
+    --slate: #5b6568;
     --film: rgb(233 237 235 / 0.86);
     --rule: #d3d9d7;
     --strata: #1f6e78;
@@ -382,6 +624,24 @@
     border: 1px solid var(--rule);
     box-shadow: var(--shadow);
     touch-action: none;
+    /* Short windows: the rail scrolls rather than running off the screen. */
+    max-height: calc(100dvh - 120px); /* clear of the tab strip and the page counter */
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  @media (max-height: 860px) {
+    .rail {
+      gap: 6px;
+    }
+    .rail .tool {
+      height: 38px;
+    }
+    .rail .sliders input {
+      height: 72px;
+    }
+  }
+  .rail > :global(*) {
+    flex-shrink: 0;
   }
   .group,
   .history {
@@ -425,6 +685,47 @@
     background: #fff;
     box-shadow: inset 0 0 0 2px var(--strata);
   }
+  .layers {
+    position: relative;
+  }
+  .layers rect {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+  }
+  .layers[aria-expanded="true"] {
+    background: #fff;
+  }
+  .layers.flash {
+    color: var(--strata);
+    animation: blocked 0.5s ease-in-out 3;
+  }
+  @keyframes blocked {
+    50% {
+      background: #fff;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .layers.flash {
+      animation: none;
+      background: #fff;
+    }
+  }
+  .badge {
+    position: absolute;
+    right: 4px;
+    top: 2px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    background: var(--strata);
+    color: #fff;
+    font-size: 11px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
   .tool:disabled {
     color: var(--slate);
     opacity: 0.45;
@@ -466,15 +767,30 @@
     box-shadow: 0 0 0 2px var(--strata);
   }
 
-  .size {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
+  .swatch.more {
+    background: conic-gradient(#e04040, #e0c040, #40c060, #40a0e0, #8050d0, #e04040);
+  }
+  .swatch.more::before {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+    background: var(--ink);
+    border: 1px solid var(--paper);
+  }
+
+  /* Size and opacity side by side, under a dot that previews both. */
+  .sliders {
+    display: grid;
+    grid-template-columns: 24px 24px;
+    justify-content: center;
+    justify-items: center;
+    gap: 6px 0;
     padding-top: 10px;
     border-top: 1px solid var(--rule);
   }
   .dot {
+    grid-column: 1 / -1;
     width: 28px;
     height: 28px;
     display: grid;
@@ -489,13 +805,118 @@
     border-radius: 50%;
     background: var(--ink);
   }
-  .size input {
+  .sliders input {
     writing-mode: vertical-lr;
     direction: rtl;
-    height: 120px;
-    width: 44px;
+    height: 96px;
+    width: 24px;
     margin: 0;
     accent-color: var(--strata);
+  }
+  .ends {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: 6px;
+    border-top: 1px solid var(--rule);
+  }
+  .chev,
+  .grip {
+    color: var(--slate);
+  }
+  .grip {
+    cursor: grab;
+    touch-action: none;
+  }
+  .grip path,
+  .chev path {
+    stroke-width: 2.4;
+  }
+
+  /* Docked right: mirror of the left. */
+  .rail[data-edge="right"] {
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+  }
+  /* Docked top or bottom: the rail lies down. */
+  .rail[data-edge="top"],
+  .rail[data-edge="bottom"] {
+    top: calc(max(12px, env(safe-area-inset-top)) + 52px);
+    left: 50%;
+    translate: -50% 0;
+    flex-direction: row;
+    align-items: center;
+    max-width: calc(100vw - 24px);
+    max-height: none;
+    overflow-x: auto;
+  }
+  .rail[data-edge="bottom"] {
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) :is(.group, .ends) {
+    flex-direction: row;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) :is(.swatches, .sliders, .ends) {
+    padding: 0 0 0 10px;
+    border-top: 0;
+    border-left: 1px solid var(--rule);
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .swatches {
+    grid-template-columns: none;
+    grid-template-rows: repeat(2, 22px);
+    grid-auto-flow: column;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .sliders {
+    grid-template-columns: 28px 100px;
+    grid-template-rows: 22px 22px;
+    gap: 0 6px;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .dot {
+    grid-column: 1;
+    grid-row: 1 / -1;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .sliders input {
+    writing-mode: horizontal-tb;
+    direction: ltr;
+    width: 100px;
+    height: 22px;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .chev svg {
+    rotate: 90deg;
+  }
+  .rail[data-edge="right"] .chev svg {
+    rotate: 180deg;
+  }
+  .rail.collapsed {
+    gap: 2px;
+  }
+
+  /* Where panels that open beside the rail go, per edge. */
+  :global(:root) {
+    --beside-left: calc(max(12px, env(safe-area-inset-left)) + 80px);
+    --beside-right: auto;
+    --beside-top: 50%;
+    --beside-bottom: auto;
+    --beside-shift: 0 -50%;
+    --beside-max: calc(100dvh - 140px);
+  }
+  :global(html[data-rail="right"]) {
+    --beside-left: auto;
+    --beside-right: calc(max(12px, env(safe-area-inset-right)) + 80px);
+  }
+  :global(html[data-rail="top"]) {
+    --beside-left: 50%;
+    --beside-top: calc(max(12px, env(safe-area-inset-top)) + 140px);
+    --beside-shift: -50% 0;
+    --beside-max: calc(100dvh - 150px);
+  }
+  :global(html[data-rail="bottom"]) {
+    --beside-left: 50%;
+    --beside-top: auto;
+    --beside-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 80px);
+    --beside-shift: -50% 0;
+    --beside-max: calc(100dvh - 150px);
   }
 
   .corner {

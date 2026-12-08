@@ -2,7 +2,8 @@ import * as Y from "yjs";
 import { MAX_STAMPS_PER_STROKE, brushHash, normalize, type BrushDef } from "../brush/def";
 import { LEGACY } from "../brush/defaults";
 import { isPressureSpec, type PressureSpec } from "../ink/pressure";
-import { buildStroke, type Stroke } from "../ink/stroke";
+import { POINT_STRIDE, buildStroke, type ShapeSpec, type Stroke } from "../ink/stroke";
+import { BASE_LAYER, layerMap, layerOf, readLayers, type Layer } from "./layers";
 import { DEFAULT_SETUP, readSetup, type Setup } from "./paper";
 
 /** Transaction origin for edits made on this device; only these are undoable. */
@@ -97,6 +98,11 @@ export class NoteDoc {
     });
   }
 
+  /** Runs several edits as one undo step (nested steps join it). */
+  group(fn: () => void) {
+    this.step(fn);
+  }
+
   private step(fn: () => void) {
     this.undo.stopCapturing();
     this.ydoc.transact(fn, LOCAL);
@@ -126,6 +132,143 @@ export class NoteDoc {
       }
     }, LOCAL);
     this.undo.stopCapturing();
+  }
+
+  // ---- layers ----------------------------------------------------------
+
+  layers(page: number): Layer[] {
+    return readLayers(this.pages.get(page));
+  }
+
+  /** The page's layer array, pinning the implicit base layer first. Call inside a transaction. */
+  private layerArray(page: number): Y.Array<Y.Map<unknown>> {
+    const p = this.pages.get(page);
+    const arr = p.get("layers");
+    if (arr instanceof Y.Array && arr.length) return arr as Y.Array<Y.Map<unknown>>;
+    const fresh = new Y.Array<Y.Map<unknown>>();
+    fresh.push([layerMap(BASE_LAYER)]);
+    p.set("layers", fresh);
+    return fresh;
+  }
+
+  private layerIndex(arr: Y.Array<Y.Map<unknown>>, id: string): number {
+    return arr.toArray().findIndex((m) => m.get("id") === id);
+  }
+
+  /** Adds a layer above `above` (default: the top) and returns its id. */
+  addLayer(page: number, above?: string): string {
+    const id = crypto.randomUUID();
+    const n = Math.max(0, ...this.layers(page).map((l) => Number(/^Layer (\d+)$/.exec(l.name)?.[1] ?? 0))) + 1;
+    this.step(() => {
+      const arr = this.layerArray(page);
+      const at = above ? this.layerIndex(arr, above) : -1;
+      arr.insert(at < 0 ? arr.length : at + 1, [layerMap({ ...BASE_LAYER, id, name: `Layer ${n}` })]);
+    });
+    return id;
+  }
+
+  setLayer(page: number, id: string, patch: Partial<Omit<Layer, "id">>) {
+    this.step(() => {
+      const arr = this.layerArray(page);
+      const m = arr.get(this.layerIndex(arr, id));
+      if (m) for (const [k, v] of Object.entries(patch)) m.set(k, k === "opacity" ? clamp01(Number(v)) : v);
+    });
+  }
+
+  moveLayer(page: number, from: number, to: number) {
+    if (from === to) return;
+    this.step(() => {
+      const arr = this.layerArray(page);
+      if (from < 0 || from >= arr.length) return;
+      const m = arr.get(from).clone();
+      arr.delete(from, 1);
+      arr.insert(Math.max(0, Math.min(arr.length, to)), [m]);
+    });
+  }
+
+  /** How many strokes a layer holds. */
+  layerStrokeCount(page: number, id: string): number {
+    const layers = this.layers(page);
+    let n = 0;
+    for (const m of this.strokes(page)) if (layerOf(m.get("layer"), layers) === id) n++;
+    return n;
+  }
+
+  /** Deletes a layer and its strokes. A page's last layer is never deleted. */
+  deleteLayer(page: number, id: string) {
+    const layers = this.layers(page);
+    if (layers.length < 2 || !layers.some((l) => l.id === id)) return;
+    this.step(() => {
+      const strokes = this.strokes(page);
+      for (let i = strokes.length - 1; i >= 0; i--) if (layerOf(strokes.get(i).get("layer"), layers) === id) strokes.delete(i, 1);
+      const arr = this.layerArray(page);
+      arr.delete(this.layerIndex(arr, id), 1);
+    });
+  }
+
+  // ---- stroke batches ----------------------------------------------------
+
+  private each(page: number, ids: string[], fn: (m: YStroke, i: number) => void) {
+    const want = new Set(ids);
+    this.strokes(page).forEach((m, i) => want.has(String(m.get("id"))) && fn(m, i));
+  }
+
+  moveToLayer(page: number, ids: string[], layer: string) {
+    this.step(() => this.each(page, ids, (m) => m.set("layer", layer)));
+  }
+
+  deleteStrokes(page: number, ids: string[]) {
+    const at: number[] = [];
+    this.each(page, ids, (_, i) => at.push(i));
+    if (at.length) this.step(() => at.reverse().forEach((i) => this.strokes(page).delete(i, 1)));
+  }
+
+  /** Copies strokes, offset by (dx, dy), after the last original. Copies keep the originals' texture. */
+  duplicateStrokes(page: number, ids: string[], dx: number, dy: number): string[] {
+    const copies: YStroke[] = [];
+    let last = -1;
+    this.each(page, ids, (m, i) => {
+      const c = m.clone();
+      c.set("id", crypto.randomUUID());
+      if (!m.has("seed")) c.set("seed", String(m.get("id")));
+      c.set("points", pointBlob(offsetPoints(readPoints(m), dx, dy)));
+      copies.push(c);
+      last = i;
+    });
+    if (copies.length) this.step(() => this.strokes(page).insert(last + 1, copies));
+    return copies.map((c) => String(c.get("id")));
+  }
+
+  /** Replaces strokes' points (and size; shape null removes it) in one step. */
+  rewriteStrokes(page: number, edits: { id: string; points: number[]; size?: number; shape?: ShapeSpec | null }[]) {
+    const byId = new Map(edits.map((e) => [e.id, e]));
+    this.step(() =>
+      this.each(page, [...byId.keys()], (m) => {
+        const e = byId.get(String(m.get("id")))!;
+        m.set("points", pointBlob(e.points));
+        if (e.size !== undefined) m.set("size", e.size);
+        if (e.shape === null) m.delete("shape");
+        else if (e.shape) m.set("shape", JSON.stringify(e.shape));
+      }),
+    );
+  }
+
+  /** Moves strokes to another page, offsetting their points by (dx, dy), in one step. */
+  rehome(from: number, to: number, ids: string[], dx: number, dy: number) {
+    if (from === to) return;
+    const moved: YStroke[] = [];
+    const at: number[] = [];
+    this.each(from, ids, (m, i) => {
+      const c = m.clone();
+      c.set("points", pointBlob(offsetPoints(readPoints(m), dx, dy)));
+      moved.push(c);
+      at.push(i);
+    });
+    if (!moved.length) return;
+    this.step(() => {
+      at.reverse().forEach((i) => this.strokes(from).delete(i, 1));
+      this.strokes(to).push(moved);
+    });
   }
 
   strokes(page = 0): Y.Array<YStroke> {
@@ -167,19 +310,51 @@ export function toY(s: Stroke): YStroke {
   m.set("color", s.color);
   m.set("size", s.size);
   m.set("pressure", s.pressure);
-  m.set("points", new Uint8Array(Float32Array.from(s.points).buffer));
+  m.set("points", pointBlob(s.points));
   if (s.seed !== undefined) m.set("seed", s.seed);
   if (s.skip) m.set("skip", s.skip);
+  if (s.layer !== undefined) m.set("layer", s.layer);
+  if (s.opacity !== undefined && s.opacity !== 1) m.set("opacity", s.opacity);
+  if (s.shape) m.set("shape", JSON.stringify(s.shape));
   return m;
+}
+
+const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1);
+
+function readShape(v: unknown): ShapeSpec | undefined {
+  if (typeof v !== "string") return undefined;
+  try {
+    const o = JSON.parse(v);
+    return o && typeof o === "object" && typeof o.kind === "string" ? o : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A stroke's stored points as numbers. */
+export function readPoints(m: YStroke): number[] {
+  const raw = m.get("points") as Uint8Array;
+  // Copy: a Uint8Array from Yjs may sit at an offset that isn't 4-byte aligned.
+  return Array.from(new Float32Array(raw.slice().buffer));
+}
+
+const pointBlob = (points: number[]) => new Uint8Array(Float32Array.from(points).buffer);
+
+function offsetPoints(points: number[], dx: number, dy: number): number[] {
+  const out = points.slice();
+  for (let i = 0; i < out.length; i += POINT_STRIDE) {
+    out[i] += dx;
+    out[i + 1] += dy;
+  }
+  return out;
 }
 
 /** Rebuilds a stroke and its stamps from stored input points. */
 export function fromY(m: YStroke): Stroke {
-  const raw = m.get("points") as Uint8Array;
-  // Copy: a Uint8Array from Yjs may sit at an offset that isn't 4-byte aligned.
-  const points = Array.from(new Float32Array(raw.slice().buffer));
+  const points = readPoints(m);
   const brush = String(m.get("brush") ?? "pen");
   const p = m.get("pressure");
+  const shape = readShape(m.get("shape"));
   return buildStroke({
     id: String(m.get("id")),
     brush,
@@ -190,6 +365,9 @@ export function fromY(m: YStroke): Stroke {
     size: Number(m.get("size")) || 4,
     pressure: isPressureSpec(p) ? p : { kind: "exp", k: 0 },
     points,
+    ...(typeof m.get("layer") === "string" ? { layer: m.get("layer") as string } : {}),
+    ...(m.has("opacity") ? { opacity: clamp01(Number(m.get("opacity"))) } : {}),
+    ...(shape ? { shape } : {}),
   });
 }
 
