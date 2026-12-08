@@ -70,7 +70,8 @@ Scale (1.25 ratio, 15 px base): 12 / 15 / 19 / 23 / 29. Weights 400 and 600. Sen
 
 ## Rail and colour (phase 5)
 
-- The rail docks to any window edge: drag its grip (the dotted end button) and it jumps to the nearest edge; on top and bottom it lies down. Tapping the grip collapses the rail to the active brush and an expand chevron. Panels that open beside the rail follow its edge (`--beside-*` variables on `html[data-rail]`).
+- The rail docks to any window edge: drag its grip (the dotted end button) and it jumps to the nearest edge; on top and bottom it lies down. Tapping the grip collapses the rail to the active brush and an expand chevron. Panels that open beside the rail follow its edge (`--beside-*` variables on `.ui`, set per `html[data-rail]`).
+- A short `--rule` pill on the rail's outer edge (44 px hit area, `--strata` on hover and focus) resizes the rail: the edge follows the pointer, 70–130%, arrow keys step 5%. The default 85% gives about Samsung Notes' 40 px tool buttons. Settings → Display has the same control and Interface size, which zooms every control and panel but never the ink.
 - Size and opacity are two precise sliders side by side under one dot that previews both. On windows shorter than 860 px the rail tightens (38 px tools, shorter sliders) and scrolls only if it still doesn't fit.
 - The last swatch is "More colours": a rainbow ring around the current ink. It opens the picker: an HSL square (saturation across, lightness down) over a hue strip, HSL/RGB/Hex fields, recent colours (the last 12 actually drawn with), the Ink palette and the user's palettes. Palette chips are 36 px circles; the chosen one gets a 2 px `--strata` halo.
 

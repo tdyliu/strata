@@ -14,6 +14,7 @@
     y,
     pinned = false,
     keyboard = false,
+    zoom = 1,
     corner = "bottom-right",
     sizeRange,
     oneraser,
@@ -30,6 +31,8 @@
     pinned?: boolean;
     /** Opened from the keyboard: show the focus ring at once. */
     keyboard?: boolean;
+    /** The interface scale this wheel is drawn at. */
+    zoom?: number;
     corner?: "bottom-right" | "bottom-left" | "top-right";
     sizeRange: { min: number; max: number };
     oneraser: () => void;
@@ -48,8 +51,9 @@
   let hot = $state<number | null>(null);
   let armed = false;
 
-  const left = $derived(Math.min(Math.max(8, x - C), innerWidth - D - 8));
-  const top = $derived(Math.min(Math.max(8, y - C), innerHeight - D - 8));
+  // CSS lengths here are in the interface's scaled units; x and y are window pixels.
+  const left = $derived(Math.min(Math.max(8, x / zoom - C), innerWidth / zoom - D - 8));
+  const top = $derived(Math.min(Math.max(8, y / zoom - C), innerHeight / zoom - D - 8));
 
   /** Ring: quick slots 1–6, then eraser and lasso. */
   const ring = $derived([

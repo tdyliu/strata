@@ -242,7 +242,7 @@
     top: 64px;
     left: 50%;
     translate: -50% 0;
-    max-width: min(60ch, calc(100vw - 24px));
+    max-width: min(60ch, calc(var(--vw, 100vw) - 24px));
     margin: 0;
     padding: 6px 6px 6px 14px;
     display: flex;

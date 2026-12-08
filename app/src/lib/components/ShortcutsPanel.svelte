@@ -95,8 +95,8 @@
 
 <style>
   dialog {
-    width: min(520px, calc(100vw - 32px));
-    max-height: calc(100dvh - 64px);
+    width: min(520px, calc(var(--vw, 100vw) - 32px));
+    max-height: calc(var(--vh, 100dvh) - 64px);
     padding: 20px;
     border: 1px solid var(--rule);
     border-radius: 16px;

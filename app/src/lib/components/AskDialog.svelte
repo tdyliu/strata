@@ -62,7 +62,7 @@
 
 <style>
   dialog {
-    width: min(400px, calc(100vw - 32px));
+    width: min(400px, calc(var(--vw, 100vw) - 32px));
     padding: 20px 20px 16px;
     border: 1px solid var(--rule);
     border-radius: 16px;

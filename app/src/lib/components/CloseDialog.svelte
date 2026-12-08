@@ -37,7 +37,7 @@
 
 <style>
   dialog {
-    width: min(420px, calc(100vw - 32px));
+    width: min(420px, calc(var(--vw, 100vw) - 32px));
     padding: 20px;
     border: 1px solid var(--rule);
     border-radius: 16px;

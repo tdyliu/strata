@@ -6,6 +6,7 @@
   import LayersPanel from "$lib/components/LayersPanel.svelte";
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
   import { ColorStore, INKS } from "$lib/color.svelte";
+  import { RAIL_MAX, RAIL_MIN, RAIL_SCALE } from "$lib/doc/library.svelte";
   import ColorPicker from "$lib/components/ColorPicker.svelte";
   import ToolWheel from "$lib/components/ToolWheel.svelte";
   import { hoverPress } from "$lib/components/wheel";
@@ -76,6 +77,41 @@
   };
   const colors = new ColorStore();
   const rail = $derived(library.prefs.rail);
+  /** Interface size for every control (not the ink), and the toolbar's own size on top. */
+  const uiScale = $derived(library.prefs.uiScale ?? 1);
+  /** While the resize tab is dragged, the live size (saved on release). */
+  let railLive = $state<number | null>(null);
+  const railScale = $derived(railLive ?? library.prefs.rail.scale ?? RAIL_SCALE);
+  const clampRail = (v: number) => Math.round(Math.min(RAIL_MAX, Math.max(RAIL_MIN, v)) * 100) / 100;
+
+  /** Drag the tab on the rail's outer edge: away from the window edge grows it, towards shrinks it. */
+  function resizeDown(e: PointerEvent) {
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture?.(e.pointerId);
+    const start = railScale;
+    const across = (rail.edge === "left" || rail.edge === "right" ? 62 : 68) * uiScale; // rail thickness, px
+    const sign = rail.edge === "right" || rail.edge === "bottom" ? -1 : 1;
+    const move = (ev: PointerEvent) => {
+      const d = rail.edge === "left" || rail.edge === "right" ? ev.clientX - e.clientX : ev.clientY - e.clientY;
+      railLive = clampRail(start + (sign * d) / across); // the edge follows the pointer
+    };
+    const up = () => {
+      if (railLive !== null) setRail({ scale: railLive });
+      railLive = null;
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
+  function resizeKey(e: KeyboardEvent) {
+    const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    setRail({ scale: clampRail(railScale + d * 0.05) });
+  }
   const setRail = (patch: Partial<typeof rail>) => library.setPref("rail", { ...rail, ...patch });
   /** The pinned wheel sits in the corner away from the rail. */
   const pinCorner = $derived(rail.edge === "right" ? "bottom-left" : rail.edge === "bottom" ? "top-right" : "bottom-right");
@@ -326,6 +362,7 @@
 
 <canvas bind:this={canvas} class="ink" data-testid="canvas"></canvas>
 
+<div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>
 <CloseDialog {tabs} />
 {#if showShortcuts}
   <ShortcutsPanel onclose={() => (showShortcuts = false)} />
@@ -471,6 +508,22 @@
       </div>
       {/if}
     </nav>
+    {#if !rail.collapsed}
+      <div
+        class="rail-size"
+        data-edge={rail.edge}
+        role="slider"
+        tabindex="0"
+        aria-label="Toolbar size"
+        aria-valuemin={RAIL_MIN * 100}
+        aria-valuemax={RAIL_MAX * 100}
+        aria-valuenow={Math.round(railScale * 100)}
+        aria-valuetext="{Math.round(railScale * 100)}%"
+        title="Drag to resize the toolbar"
+        onpointerdown={resizeDown}
+        onkeydown={resizeKey}
+      ></div>
+    {/if}
 
     <div class="history" role="group" aria-label="History">
       <button class="tool" aria-label="Undo" title="Undo{hint('undo')}" disabled={!s.canUndo} onclick={() => engine?.undo()}>
@@ -501,8 +554,16 @@
     </div>
   </div>
 
+{/if}
+</div>
+
+{#if s && engine}
   <ShapeHandles {engine} {s} />
   <SelectionOverlay {engine} {s} color={s.color} brush={brushes.def ?? null} />
+{/if}
+
+<div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>
+{#if s && engine}
 
   {#if showBrushes && s}
     <BrushPicker
@@ -528,6 +589,7 @@
         y={w.y}
         pinned={w.pinned}
         keyboard={!w.pinned && !!wheel?.keyboard}
+        zoom={uiScale}
         corner={pinCorner}
         {sizeRange}
         oneraser={toggleEraser}
@@ -562,6 +624,8 @@
     </output>
   {/if}
 {/if}
+</div>
+
 
 <style>
   :global(:root) {
@@ -609,7 +673,15 @@
     }
   }
 
+  /* Every control scales with the interface size; viewport sizes are given back in its units. */
+  .ui {
+    --vw: calc(100vw / var(--ui));
+    --vh: calc(100dvh / var(--ui));
+  }
   .rail {
+    zoom: var(--rail);
+    --vw: calc(100vw / (var(--ui) * var(--rail)));
+    --vh: calc(100dvh / (var(--ui) * var(--rail)));
     position: fixed;
     left: max(12px, env(safe-area-inset-left));
     top: 50%;
@@ -625,7 +697,7 @@
     box-shadow: var(--shadow);
     touch-action: none;
     /* Short windows: the rail scrolls rather than running off the screen. */
-    max-height: calc(100dvh - 120px); /* clear of the tab strip and the page counter */
+    max-height: calc(var(--vh) - 136px / var(--rail)); /* clear of the tab strip and the page counter */
     overflow-y: auto;
     scrollbar-width: none;
   }
@@ -841,12 +913,12 @@
   /* Docked top or bottom: the rail lies down. */
   .rail[data-edge="top"],
   .rail[data-edge="bottom"] {
-    top: calc(max(12px, env(safe-area-inset-top)) + 52px);
+    top: calc((max(12px, env(safe-area-inset-top)) + 52px) / var(--rail));
     left: 50%;
     translate: -50% 0;
     flex-direction: row;
     align-items: center;
-    max-width: calc(100vw - 24px);
+    max-width: calc(var(--vw) - 24px);
     max-height: none;
     overflow-x: auto;
   }
@@ -892,31 +964,80 @@
     gap: 2px;
   }
 
-  /* Where panels that open beside the rail go, per edge. */
-  :global(:root) {
-    --beside-left: calc(max(12px, env(safe-area-inset-left)) + 80px);
+  /* The resize tab: a short pill on the rail's outer edge, with a 44 px hit area. */
+  .rail-size {
+    position: fixed;
+    width: 20px;
+    height: 44px;
+    translate: -50% -50%;
+    left: calc((max(12px, env(safe-area-inset-left)) + 62px) * var(--rail));
+    top: 50%;
+    cursor: ew-resize;
+    touch-action: none;
+  }
+  .rail-size::before {
+    content: "";
+    position: absolute;
+    inset: 10px 7px;
+    border-radius: 3px;
+    background: var(--rule);
+    box-shadow: 0 0 0 1px var(--paper);
+  }
+  .rail-size:hover::before,
+  .rail-size:focus-visible::before {
+    background: var(--strata);
+  }
+  .rail-size:focus-visible {
+    outline: none;
+  }
+  .rail-size[data-edge="right"] {
+    left: auto;
+    right: calc((max(12px, env(safe-area-inset-right)) + 62px) * var(--rail));
+    translate: 50% -50%;
+  }
+  .rail-size:is([data-edge="top"], [data-edge="bottom"]) {
+    width: 44px;
+    height: 20px;
+    left: 50%;
+    cursor: ns-resize;
+  }
+  .rail-size:is([data-edge="top"], [data-edge="bottom"])::before {
+    inset: 7px 10px;
+  }
+  .rail-size[data-edge="top"] {
+    top: calc(max(12px, env(safe-area-inset-top)) + 52px + 68px * var(--rail));
+  }
+  .rail-size[data-edge="bottom"] {
+    top: auto;
+    bottom: calc((max(12px, env(safe-area-inset-bottom)) + 68px) * var(--rail));
+    translate: -50% 50%;
+  }
+
+  /* Where panels that open beside the rail go, per edge (the rail's offsets grow with its size). */
+  .ui {
+    --beside-left: calc((max(12px, env(safe-area-inset-left)) + 62px) * var(--rail) + 8px);
     --beside-right: auto;
     --beside-top: 50%;
     --beside-bottom: auto;
     --beside-shift: 0 -50%;
-    --beside-max: calc(100dvh - 140px);
+    --beside-max: calc(var(--vh) - 140px);
   }
-  :global(html[data-rail="right"]) {
+  :global(html[data-rail="right"]) .ui {
     --beside-left: auto;
-    --beside-right: calc(max(12px, env(safe-area-inset-right)) + 80px);
+    --beside-right: calc((max(12px, env(safe-area-inset-right)) + 62px) * var(--rail) + 8px);
   }
-  :global(html[data-rail="top"]) {
+  :global(html[data-rail="top"]) .ui {
     --beside-left: 50%;
-    --beside-top: calc(max(12px, env(safe-area-inset-top)) + 140px);
+    --beside-top: calc(max(12px, env(safe-area-inset-top)) + 52px + 76px * var(--rail));
     --beside-shift: -50% 0;
-    --beside-max: calc(100dvh - 150px);
+    --beside-max: calc(var(--vh) - 150px - 76px * var(--rail));
   }
-  :global(html[data-rail="bottom"]) {
+  :global(html[data-rail="bottom"]) .ui {
     --beside-left: 50%;
     --beside-top: auto;
-    --beside-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 80px);
+    --beside-bottom: calc((max(12px, env(safe-area-inset-bottom)) + 68px) * var(--rail) + 8px);
     --beside-shift: -50% 0;
-    --beside-max: calc(100dvh - 150px);
+    --beside-max: calc(var(--vh) - 150px - 76px * var(--rail));
   }
 
   .corner {
@@ -951,7 +1072,7 @@
     left: 50%;
     bottom: 12px;
     translate: -50% 0;
-    max-width: min(62ch, calc(100vw - 24px));
+    max-width: min(62ch, calc(var(--vw) - 24px));
     padding: 8px 14px;
     border-radius: 12px;
     background: var(--graphite);

@@ -25,7 +25,9 @@ interface Prefs {
   /** Snapped shapes keep their handles for later edits. */
   shapesEditable: boolean;
   /** The tool rail's window edge, and whether it is shrunk to the active brush. */
-  rail: { edge: "left" | "right" | "top" | "bottom"; collapsed: boolean };
+  rail: { edge: "left" | "right" | "top" | "bottom"; collapsed: boolean; scale?: number };
+  /** Size of every control and panel (not the ink), 0.8–1.5. */
+  uiScale: number;
   /** Ways to open the tool wheel. */
   wheelHold: boolean;
   wheelRightClick: boolean;
@@ -37,10 +39,15 @@ interface Prefs {
   hoverButtonSeen: boolean;
 }
 
+/** The toolbar's default size: about Samsung Notes' (40 px buttons). */
+export const RAIL_SCALE = 0.85;
+/** Toolbar sizes the resize handle snaps between. */
+export const RAIL_MIN = 0.7, RAIL_MAX = 1.3;
+
 export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false }, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false };
   try {
     return { ...d, ...migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}")) };
   } catch {

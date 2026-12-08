@@ -7,6 +7,7 @@
 - Touch gestures: two-finger tap undoes, three-finger tap redoes, two fingers held then dragged sideways scrub through undo. Rotation snaps to right angles. A resting palm is ignored. Fingers can draw, navigate, or draw until you use a pen.
 - Tool wheel: your quick brushes as live samples around the active one, with size and opacity arcs, recent colours, and undo and redo. Open it by holding a finger, right-clicking, pressing Tab, or pressing the pen's side button while hovering (on Android, and on desktops whose pens report it). It can also stay pinned in a corner.
 - Colour picker with HSL, RGB and hex, the last 12 colours you drew with, and your own palettes. Brush opacity.
+- The toolbar docks to any edge, collapses, and resizes: drag the tab on its edge (70–130%, default sized like Samsung Notes). Interface size (Compact, Standard, Large, Larger) scales every control and panel, not the ink.
 - The toolbar docks to any edge of the window and collapses to the active brush.
 - Keyboard shortcuts for every tool and action, all remappable in Library options.
 - The pen's side button can erase by cutting, erase whole strokes, lasso, or do nothing.

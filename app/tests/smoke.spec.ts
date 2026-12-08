@@ -365,6 +365,24 @@ test("the rail docks to the right and stays there", async ({ page }) => {
   expect(rail.x + rail.width).toBeGreaterThan(vw - 30);
 });
 
+test("the toolbar resizes from its edge tab and the interface scales", async ({ page }) => {
+  await page.goto("/");
+  const tab = page.getByRole("slider", { name: "Toolbar size" });
+  const w0 = (await page.locator(".rail").boundingBox())!.width;
+  const b = (await tab.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 15, b.y + b.height / 2, { steps: 3 });
+  await page.mouse.up();
+  const w1 = (await page.locator(".rail").boundingBox())!.width;
+  expect(w1).toBeGreaterThan(w0 + 8);
+  await page.reload();
+  expect((await page.locator(".rail").boundingBox())!.width).toBeCloseTo(w1, 0);
+  // Interface size grows every control, the toolbar included.
+  await page.evaluate(() => (window as any).__strataLibrary.setPref("uiScale", 1.3));
+  expect((await page.locator(".rail").boundingBox())!.width).toBeGreaterThan(w1 * 1.2);
+});
+
 test("right-click opens the tool wheel", async ({ page }) => {
   await page.goto("/");
   const canvas = page.getByTestId("canvas");

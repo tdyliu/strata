@@ -216,7 +216,7 @@
     right: max(12px, env(safe-area-inset-right));
     top: calc(max(12px, env(safe-area-inset-top)) + 56px);
     bottom: calc(max(12px, env(safe-area-inset-bottom)) + 52px);
-    width: min(340px, calc(100vw - 120px));
+    width: min(340px, calc(var(--vw, 100vw) - 120px));
     box-sizing: border-box;
     padding: 10px;
     display: grid;

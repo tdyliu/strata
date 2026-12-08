@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uiZoom } from "./zoom";
   import { onDestroy, untrack } from "svelte";
   import type { InkEngine } from "$lib/ink/engine";
   import type { NoteDoc } from "$lib/doc/note";
@@ -333,7 +334,7 @@
   {/if}
 
   {#if drag}
-    <div class="ghost" style:left="{drag.x}px" style:top="{drag.y}px" aria-hidden="true">
+    <div class="ghost" style:left="{drag.x / uiZoom()}px" style:top="{drag.y / uiZoom()}px" aria-hidden="true">
       {#if thumbs[ids[drag.from]]}<img src={thumbs[ids[drag.from]]} alt="" />{/if}
     </div>
   {/if}
@@ -350,8 +351,8 @@
     background: rgb(34 40 42 / 0.2);
   }
   .sheet {
-    width: min(920px, 100vw);
-    max-height: min(78vh, 720px);
+    width: min(920px, var(--vw, 100vw));
+    max-height: min(calc(var(--vh, 100vh) * 0.78), 720px);
     display: flex;
     flex-direction: column;
     background: var(--paper);
@@ -659,9 +660,9 @@
     z-index: 6;
     inset: 0;
     margin: auto;
-    width: min(380px, calc(100vw - 32px));
+    width: min(380px, calc(var(--vw, 100vw) - 32px));
     height: fit-content;
-    max-height: min(520px, calc(100vh - 64px));
+    max-height: min(520px, calc(var(--vh, 100vh) - 64px));
     display: flex;
     flex-direction: column;
     padding: 20px 20px 12px;

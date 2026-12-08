@@ -71,3 +71,4 @@ Newest last. Each entry gives the date, the decision and the reason.
 - **2026-12-08: Keyboard shortcuts live in one remappable registry.** Binding a chord that another command holds moves it, and the panel says so.
 - **2026-12-08: Recent colours are colours actually drawn with** (the last 12), not every colour tried in the picker.
 - **2026-12-08: Mixed content (text boxes, images, sticky notes) and lasso "convert to image" move to phase 6**, so phase 5 stays on ink.
+- **2026-12-08: Interface size and toolbar size are CSS `zoom` on the UI layers, not per-component sizes.** The ink and its selection and shape handles stay outside the zoomed layers, so they keep tracking the page. Viewport-relative sizes use `--vw`/`--vh`, which undo the zoom, and the few things placed at pointer coordinates divide by it. The toolbar defaults to 85% (about Samsung Notes' 40 px buttons) and resizes from 70% to 130%.

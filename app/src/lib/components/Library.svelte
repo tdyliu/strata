@@ -1,6 +1,8 @@
 <script lang="ts">
   import { native, type LibFolder, type LibNote } from "$lib/doc/io";
-  import { ANDROID, FOLDER_COLORS, type LibraryStore, type StartView } from "$lib/doc/library.svelte";
+  import { uiZoom } from "./zoom";
+  import { ANDROID, RAIL_MAX, RAIL_MIN, RAIL_SCALE, FOLDER_COLORS, type LibraryStore, type StartView } from "$lib/doc/library.svelte";
+  const UI_SIZES = [[0.85, "Compact"], [1, "Standard"], [1.15, "Large"], [1.3, "Larger"]] as const;
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import type { Sort } from "$lib/doc/arrange";
   import AskDialog, { type Ask } from "./AskDialog.svelte";
@@ -65,8 +67,8 @@
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const fromButton = e.type === "click";
     menu = {
-      x: Math.min(fromButton ? r.right - 200 : e.clientX, innerWidth - 216),
-      y: Math.min(fromButton ? r.bottom + 4 : e.clientY, innerHeight - 300),
+      x: Math.min(fromButton ? r.right - 200 * uiZoom() : e.clientX, innerWidth - 216 * uiZoom()),
+      y: Math.min(fromButton ? r.bottom + 4 : e.clientY, innerHeight - 300 * uiZoom()),
       ...target,
     };
   }
@@ -78,7 +80,8 @@
       if (e.pointerType === "mouse") return;
       timer = window.setTimeout(() => {
         const r = node.getBoundingClientRect();
-        menu = { x: Math.min(r.left + 24, innerWidth - 216), y: Math.min(r.top + 24, innerHeight - 300), ...target() };
+        const z = uiZoom();
+        menu = { x: Math.min(r.left + 24 * z, innerWidth - 216 * z), y: Math.min(r.top + 24 * z, innerHeight - 300 * z), ...target() };
         suppressClick = true;
       }, 500);
     };
@@ -264,6 +267,27 @@
           </fieldset>
           <h3 class="section">Display</h3>
           <fieldset>
+            <legend>Interface size</legend>
+            {#each UI_SIZES as [v, name] (v)}
+              <label><input type="radio" name="ui" checked={(store.prefs.uiScale ?? 1) === v} onchange={() => store.setPref("uiScale", v)} />{name}</label>
+            {/each}
+          </fieldset>
+          <fieldset>
+            <legend>Toolbar size</legend>
+            <label class="range">
+              <input
+                type="range"
+                min={RAIL_MIN}
+                max={RAIL_MAX}
+                step="0.05"
+                value={store.prefs.rail.scale ?? RAIL_SCALE}
+                onchange={(e) => store.setPref("rail", { ...store.prefs.rail, scale: +e.currentTarget.value })}
+              />
+              {Math.round((store.prefs.rail.scale ?? RAIL_SCALE) * 100)}%
+            </label>
+            <p class="aside">Or drag the tab on the toolbar's edge.</p>
+          </fieldset>
+          <fieldset>
             <legend>Brush images</legend>
             <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "standard"} onchange={() => store.setPref("imageQuality", "standard")} />Standard (faster, less memory)</label>
             <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "high"} onchange={() => store.setPref("imageQuality", "high")} />High detail</label>
@@ -434,7 +458,7 @@
   {/if}
 
   {#if menu}
-    <div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+    <div class="menu" role="menu" style:left="{menu.x / uiZoom()}px" style:top="{menu.y / uiZoom()}px">
       {#if menu.note}
         {@const n = menu.note}
         <button role="menuitem" onclick={() => ((menu = null), onopen([n.path]))}>Open</button>
@@ -967,8 +991,8 @@
     background: rgb(34 40 42 / 0.28);
   }
   .picker {
-    width: min(380px, calc(100vw - 32px));
-    max-height: min(560px, calc(100vh - 64px));
+    width: min(380px, calc(var(--vw, 100vw) - 32px));
+    max-height: min(560px, calc(var(--vh, 100vh) - 64px));
     display: flex;
     flex-direction: column;
     padding: 20px 20px 12px;
@@ -1016,5 +1040,13 @@
       grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
       gap: 24px 14px;
     }
+  }
+  .range {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .range input {
+    flex: 1;
   }
 </style>
