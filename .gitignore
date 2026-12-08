@@ -1,0 +1,14 @@
+target/
+node_modules/
+app/build/
+app/.svelte-kit/
+app/src-tauri/gen/schemas/
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+.DS_Store
+graphify-out/
+test-results/
+playwright-report/
