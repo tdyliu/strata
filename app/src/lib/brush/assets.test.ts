@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { NoteDoc, noteAssets, useBrush } from "../doc/note";
-import { MAX_IMAGE_SIDE, addAsset, assetBytes, loadAsset, pngSize, putAsset, sha256 } from "./assets";
+import { MAX_IMAGE_SIDE, addAsset, assetBytes, loadAsset, onAsset, pngSize, putAsset, sha256 } from "./assets";
 import { LEGACY } from "./defaults";
 
 /** A PNG signature and IHDR claiming w × h (no pixel data: enough for the header check). */
@@ -21,6 +21,16 @@ describe("brush assets", () => {
     expect(await loadAsset(sha)).toBeNull();
     await putAsset(sha, real);
     expect(await loadAsset(sha)).toEqual(real);
+  });
+
+  it("tells listeners when an image arrives, so a brush drawn without it can redraw", async () => {
+    const png = pngHeader(5, 5);
+    const sha = await sha256(png);
+    const heard: string[] = [];
+    const off = onAsset((s) => heard.push(s));
+    await putAsset(sha, png);
+    off();
+    expect(heard).toEqual([sha]);
   });
 
   it("refuses images that aren't PNGs or claim more than MAX_IMAGE_SIDE pixels a side", async () => {

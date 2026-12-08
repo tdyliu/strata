@@ -8,7 +8,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 mod pack;
-pub use pack::{is_sha, read_pack, sha256_hex, write_pack, PACK_EXTENSION};
+pub use pack::{is_sha, read_pack, sha256_hex, write_pack, MAX_PACK_FILE, PACK_EXTENSION};
 
 /// File extension, without the dot.
 pub const EXTENSION: &str = "strata";

@@ -6,6 +6,19 @@ import { native } from "../doc/io";
  * the brush library (whose copies live in the app config dir) and notes (which embed theirs).
  */
 const mem = new Map<string, Uint8Array>();
+const listeners = new Set<(sha: string) => void>();
+
+/** Calls `fn` with each image's name as it arrives; returns an unsubscribe function. */
+export function onAsset(fn: (sha: string) => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function remember(sha: string, png: Uint8Array) {
+  const known = mem.has(sha);
+  mem.set(sha, png);
+  if (!known) for (const fn of listeners) fn(sha);
+}
 const pending = new Map<string, Promise<Uint8Array | null>>();
 
 export async function sha256(bytes: Uint8Array): Promise<string> {
@@ -49,7 +62,7 @@ export function putAsset(sha: string, png: Uint8Array): Promise<void> {
   if (mem.has(sha) || known) return (known ?? Promise.resolve()).then(() => {});
   const p = (imageFits(png) ? sha256(png) : Promise.resolve(""))
     .then((h) => (h === sha ? png : fromLibrary(sha)))
-    .then((b) => (b && mem.set(sha, b), b))
+    .then((b) => (b && remember(sha, b), b))
     .catch(() => null)
     .finally(() => pending.delete(sha));
   pending.set(sha, p);
@@ -63,7 +76,7 @@ export function loadAsset(sha: string): Promise<Uint8Array | null> {
   let p = pending.get(sha);
   if (!p) {
     p = fromLibrary(sha)
-      .then((b) => (b && mem.set(sha, b), b))
+      .then((b) => (b && remember(sha, b), b))
       .catch(() => null)
       .finally(() => pending.delete(sha));
     pending.set(sha, p);
@@ -74,7 +87,13 @@ export function loadAsset(sha: string): Promise<Uint8Array | null> {
 /** Adds a new image to the brush library; returns its name. */
 export async function addAsset(png: Uint8Array): Promise<string> {
   const sha = await sha256(png);
-  mem.set(sha, png);
-  if (native) await invoke("brushlib_put_asset", png, { headers: { sha } });
+  remember(sha, png);
+  // Name then bytes in one body: Android's IPC doesn't carry headers reliably.
+  if (native) {
+    const body = new Uint8Array(64 + png.length);
+    body.set(new TextEncoder().encode(sha));
+    body.set(png, 64);
+    await invoke("brushlib_put_asset", body);
+  }
   return sha;
 }

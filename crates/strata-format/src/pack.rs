@@ -14,6 +14,8 @@ pub const PACK_JSON: &str = "pack.json";
 pub const MAX_ENTRIES: usize = 500;
 pub const MAX_ENTRY: u64 = 4 * 1024 * 1024;
 pub const MAX_TOTAL: u64 = 64 * 1024 * 1024;
+/// A pack file's own size limit: the unpacked total plus room for zip headers.
+pub const MAX_PACK_FILE: u64 = MAX_TOTAL + 1024 * 1024;
 
 /// Lowercase hex sha-256: how brush images are named everywhere.
 pub fn sha256_hex(bytes: &[u8]) -> String {

@@ -10,6 +10,7 @@ function memIO(text: string | null = null): LibIO & { text: string | null } {
     save: async (t: string) => {
       io.text = t;
     },
+    backup: async () => {},
   };
   return io;
 }
@@ -93,15 +94,24 @@ describe("BrushLibrary", () => {
     expect(all(lib)).toHaveLength(15);
   });
 
-  it("never overwrites a library file it couldn't read or parse", async () => {
-    for (const io of [memIO("{not json"), { ...memIO(), load: () => Promise.reject(new Error("locked")) }]) {
-      let saved = 0;
-      const lib = new BrushLibrary({ ...io, save: async () => void saved++ });
-      await lib.load();
-      lib.duplicate(lib.active);
-      await lib.flush();
-      expect(saved).toBe(0);
-      expect(lib.readOnly).toBe(true);
-    }
+  it("never overwrites a library file it couldn't read", async () => {
+    let saved = 0;
+    const lib = new BrushLibrary({ ...memIO(), load: () => Promise.reject(new Error("locked")), save: async () => void saved++ });
+    await lib.load();
+    lib.duplicate(lib.active);
+    await lib.flush();
+    expect(saved).toBe(0);
+    expect(lib.readOnly).toBe(true);
+  });
+
+  it("backs up a corrupt library file, then starts a fresh one", async () => {
+    const io = memIO("{not json");
+    const backups: (string | null)[] = [];
+    const lib = new BrushLibrary({ ...io, backup: async () => void backups.push(io.text) });
+    await lib.load();
+    await lib.flush();
+    expect(backups).toEqual(["{not json"]);
+    expect(lib.readOnly).toBe(false);
+    expect(JSON.parse(io.text!).sets.length).toBeGreaterThan(0);
   });
 });

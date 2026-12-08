@@ -1,6 +1,6 @@
 import type { BrushDef } from "../brush/def";
 import { STAMP_STRIDE } from "../brush/emitter";
-import { assetBytes, imageFits, loadAsset } from "../brush/assets";
+import { assetBytes, imageFits, loadAsset, onAsset } from "../brush/assets";
 import { imageMax } from "../brush/quality";
 import { IDENTITY, screenBounds, viewMatrix, type View } from "./camera";
 import type { Rect } from "../doc/paper";
@@ -298,6 +298,17 @@ export class Renderer {
   private textures = new Map<string, WebGLTexture | "loading" | "missing">();
   /** Called when an image tip or grain finishes loading, so the caller can rebuild the layer. */
   onAsset?: () => void;
+  /** An image that was missing has arrived (a note opened, a pack imported): draw with it now. */
+  private offAsset = onAsset((sha) => {
+    if (this.textures.get(sha) !== "missing") return;
+    this.textures.delete(sha);
+    this.onAsset?.();
+  });
+
+  /** Stops listening for images; call when the renderer is discarded. */
+  release() {
+    this.offAsset();
+  }
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", {
@@ -482,7 +493,7 @@ export class Renderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
       this.textures.set(sha, tex);
       this.onAsset?.();
-    }, () => this.textures.delete(sha));
+    }, () => this.textures.set(sha, "missing")); // undecodable: don't retry on every draw
     return null;
   }
 

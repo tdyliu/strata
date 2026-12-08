@@ -91,6 +91,16 @@ async fn open_document(app: AppHandle, path: String) -> Result<Response, String>
     )?))
 }
 
+fn pack_size_ok(len: u64) -> bool {
+    len <= strata_format::MAX_PACK_FILE
+}
+
+/// Moves an unreadable brush library aside so the app can start a fresh one.
+#[tauri::command]
+fn brushlib_backup(app: AppHandle) -> Result<(), String> {
+    brushlib::backup(&brushlib_dir(&app)?).map(|_| ())
+}
+
 /// A command's byte payload. Desktop sends it raw; Android has no raw IPC channel,
 /// so Tauri sends a `Uint8Array` there as a JSON array of numbers.
 fn body_bytes(body: &InvokeBody) -> Result<std::borrow::Cow<'_, [u8]>, String> {
@@ -240,8 +250,8 @@ fn brushlib_save(app: AppHandle, json: String) -> Result<(), String> {
 #[tauri::command]
 fn brushlib_put_asset(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let body = body_bytes(request.body())?;
-    let sha = request.headers().get("sha").and_then(|v| v.to_str().ok()).ok_or("no sha header")?;
-    brushlib::put_asset(&brushlib_dir(&app)?, sha, &body)
+    let (sha, png) = brushlib::split_asset(&body)?;
+    brushlib::put_asset(&brushlib_dir(&app)?, sha, png)
 }
 
 #[tauri::command]
@@ -252,7 +262,16 @@ fn brushlib_get_asset(app: AppHandle, sha: String) -> Result<Response, String> {
 /// Reads a brush pack, stores its images in the brush library, and returns its `pack.json`.
 #[tauri::command]
 async fn brushpack_import(app: AppHandle, path: String) -> Result<String, String> {
+    // A plain path is measured first, so a huge file is refused before it is read into memory.
+    if let Ok(m) = std::fs::metadata(&path) {
+        if !pack_size_ok(m.len()) {
+            return Err("brush pack is larger than 64 MB".into());
+        }
+    }
     let bytes = app.fs().read(FilePath::from_str(&path).unwrap()).map_err(err)?;
+    if !pack_size_ok(bytes.len() as u64) {
+        return Err("brush pack is larger than 64 MB".into());
+    }
     let (json, assets) = strata_format::read_pack(&bytes).map_err(err)?;
     let dir = brushlib_dir(&app)?;
     for (sha, png) in &assets {
@@ -392,6 +411,7 @@ pub fn run() {
             brushlib_load,
             brushlib_save,
             brushlib_put_asset,
+            brushlib_backup,
             brushlib_get_asset,
             brushpack_import,
             brushpack_export,
@@ -431,6 +451,12 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_size_is_checked_before_reading() {
+        assert!(pack_size_ok(strata_format::MAX_PACK_FILE));
+        assert!(!pack_size_ok(strata_format::MAX_PACK_FILE + 1));
+    }
 
     #[test]
     fn body_bytes_accepts_raw_and_android_json_arrays() {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BrushLibrary } from "./library.svelte";
 import { packOf } from "./pack";
 
-const io = () => ({ text: null as string | null, load: async () => null, save: async () => {} });
+const io = () => ({ text: null as string | null, load: async () => null, save: async () => {}, backup: async () => {} });
 const SHA = "ab".repeat(32);
 
 describe("brush packs", () => {

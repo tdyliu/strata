@@ -20,16 +20,23 @@ export interface LibSet {
 export interface LibIO {
   load(): Promise<string | null>;
   save(json: string): Promise<void>;
+  /** Moves an unparseable library file aside. */
+  backup(): Promise<void>;
 }
 
 const KEY = "strata.brushlib";
 const nativeIO: LibIO = {
   load: () => invoke<string | null>("brushlib_load"),
   save: (json) => invoke("brushlib_save", { json }),
+  backup: () => invoke("brushlib_backup"),
 };
 const webIO: LibIO = {
   load: async () => globalThis.localStorage?.getItem(KEY) ?? null,
   save: async (json) => globalThis.localStorage?.setItem(KEY, json),
+  backup: async () => {
+    const t = globalThis.localStorage?.getItem(KEY);
+    if (t != null) globalThis.localStorage.setItem(`${KEY}.bad-${Date.now()}`, t);
+  },
 };
 
 const QUICK = ["pencil-hb", "fineliner", "ballpoint", "marker", "highlighter", "eraser"].map((s) => `strata.${s}`);
@@ -53,12 +60,22 @@ export class BrushLibrary {
 
   async load(): Promise<void> {
     let raw: unknown = null;
+    let text: string | null = null;
     try {
-      raw = JSON.parse((await this.io.load()) ?? "null");
+      text = await this.io.load();
     } catch (e) {
-      // Locked, unreadable or corrupt: use the built-ins for now, but keep the user's file intact.
+      // Locked or unreadable: use the built-ins for now, and never write over the user's file.
       console.error("brush library unreadable; not saving this session", e);
       this.readOnly = true;
+    }
+    try {
+      raw = JSON.parse(text ?? "null");
+    } catch {
+      // Corrupt: keep a copy aside, then start fresh. If the copy fails, don't overwrite it.
+      await this.io.backup().catch((e) => {
+        console.error("couldn't back up the corrupt brush library; not saving this session", e);
+        this.readOnly = true;
+      });
     }
     const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const sets = parseSets(o.sets);

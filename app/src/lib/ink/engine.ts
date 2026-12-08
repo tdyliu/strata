@@ -273,6 +273,7 @@ export class InkEngine {
     clearTimeout(this.settle);
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("keyup", this.onKey);
+    this.renderer.release();
     this.renderer.gl.getExtension("WEBGL_lose_context")?.loseContext(); // free the context now, not at GC
   }
 
