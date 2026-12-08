@@ -346,3 +346,21 @@ test("layers panel adds and hides a layer", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
 });
+
+test("the rail docks to the right and stays there", async ({ page }) => {
+  await page.goto("/");
+  const grip = page.getByRole("button", { name: "Collapse the toolbar" });
+  await grip.scrollIntoViewIfNeeded();
+  const box = (await grip.boundingBox())!;
+  const vw = page.viewportSize()!.width;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(vw / 2, box.y, { steps: 4 });
+  await page.mouse.move(vw - 5, box.y, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator(".rail")).toHaveAttribute("data-edge", "right");
+  await page.reload();
+  await expect(page.locator(".rail")).toHaveAttribute("data-edge", "right");
+  const rail = (await page.locator(".rail").boundingBox())!;
+  expect(rail.x + rail.width).toBeGreaterThan(vw - 30);
+});

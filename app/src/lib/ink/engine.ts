@@ -44,6 +44,7 @@ export interface EngineState {
   tool: Tool;
   color: string;
   size: number;
+  opacity: number;
   pressure: PressureSpec;
   canUndo: boolean;
   canRedo: boolean;
@@ -150,6 +151,8 @@ export class InkEngine {
   penButton: "erase-cut" | "erase-whole" | "lasso" | "none" = "erase-cut";
   color = "#22282A";
   size = 4;
+  /** New strokes' opacity, 0.05–1; multiplies the brush's own. */
+  opacity = 1;
   /** Treat as immutable: replace via set({ pressure }) so the compiled curve stays in step. */
   pressure: PressureSpec = DEFAULT_PRESSURE;
   /** Called with raw pen pressure on every pen sample (e.g. a live marker on the curve editor). */
@@ -369,6 +372,7 @@ export class InkEngine {
       tool: this.tool,
       color: this.color,
       size: this.size,
+      opacity: this.opacity,
       pressure: this.pressure,
       canUndo: this.doc.undo.canUndo(),
       canRedo: this.doc.undo.canRedo(),
@@ -401,8 +405,9 @@ export class InkEngine {
     return !pg.layers.find((l) => l.id === id)?.locked;
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penButton" | "maxFps" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "opacity" | "pressure" | "penButton" | "maxFps" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
     Object.assign(this, patch);
+    if (patch.opacity !== undefined) this.opacity = Math.min(1, Math.max(0.05, patch.opacity));
     if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
   }
@@ -640,11 +645,12 @@ export class InkEngine {
       pressure: this.pressure,
       points: [],
       layer: layer.id,
+      opacity: this.opacity < 1 ? this.opacity : undefined,
       stamps: emitter.stamps,
       count: 0,
       bbox: emitter.bbox,
     };
-    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, def, ribbon: emitter.ribbon, off, clip: page.rect };
+    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, def, ribbon: emitter.ribbon, off, clip: page.rect, opacity: stroke.opacity };
     this.active = {
       pointerId: e.pointerId,
       pointerType: e.pointerType,

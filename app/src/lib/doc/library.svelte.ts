@@ -24,10 +24,12 @@ interface Prefs {
   shapeHold: number;
   /** Snapped shapes keep their handles for later edits. */
   shapesEditable: boolean;
+  /** The tool rail's window edge, and whether it is shrunk to the active brush. */
+  rail: { edge: "left" | "right" | "top" | "bottom"; collapsed: boolean };
 }
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false } };
   try {
     return { ...d, ...migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}")) };
   } catch {

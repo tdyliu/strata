@@ -77,11 +77,13 @@
 <style>
   .panel {
     position: fixed;
-    left: calc(max(12px, env(safe-area-inset-left)) + 80px);
-    top: 50%;
-    translate: 0 -50%;
+    left: var(--beside-left);
+    right: var(--beside-right);
+    top: var(--beside-top);
+    bottom: var(--beside-bottom);
+    translate: var(--beside-shift);
     width: 300px;
-    max-height: calc(100dvh - 140px); /* clear of the tab strip and the page counter */
+    max-height: var(--beside-max); /* clear of the tab strip and the page counter */
     box-sizing: border-box;
     padding: 10px;
     display: grid;

@@ -1,10 +1,12 @@
 <script lang="ts">
   import "@fontsource-variable/atkinson-hyperlegible-next";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
   import LayersPanel from "$lib/components/LayersPanel.svelte";
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
+  import { ColorStore, INKS } from "$lib/color.svelte";
+  import ColorPicker from "$lib/components/ColorPicker.svelte";
   import { dispatch, keysOf, registerCommand, type Command } from "$lib/commands";
   import BrushEditor from "$lib/components/BrushEditor.svelte";
   import { precise } from "$lib/components/precise";
@@ -26,14 +28,6 @@
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, type EngineState } from "$lib/ink/engine";
 
-  const INKS = [
-    ["#22282A", "Graphite"],
-    ["#2450A8", "Cobalt"],
-    ["#C8412E", "Vermilion"],
-    ["#4F7A2E", "Moss"],
-    ["#C99A2E", "Ochre"],
-    ["#F2D43A", "Highlighter yellow"],
-  ] as const;
   const PRESSURE_KEY = "strata.pressure";
 
   /** Saved pressure response; also migrates the v0.1.0 single-number setting. */
@@ -70,6 +64,37 @@
   let showBrushes = $state(false);
   let showLayers = $state(false);
   let showShortcuts = $state(false);
+  let showColors = $state(false);
+  const colors = new ColorStore();
+  const rail = $derived(library.prefs.rail);
+  const setRail = (patch: Partial<typeof rail>) => library.setPref("rail", { ...rail, ...patch });
+  // Panels beside the rail follow its edge (see the global rules at the end of the styles).
+  $effect(() => {
+    document.documentElement.dataset.rail = rail.edge;
+  });
+
+  /** Drag the grip: the rail jumps to whichever window edge the pointer is nearest. */
+  let gripMoved = false;
+  function gripDown(e: PointerEvent) {
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture?.(e.pointerId);
+    gripMoved = false;
+    const move = (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) > 8) gripMoved = true;
+      if (!gripMoved) return;
+      const d = { left: ev.clientX, right: innerWidth - ev.clientX, top: ev.clientY, bottom: innerHeight - ev.clientY };
+      const edge = (Object.keys(d) as (keyof typeof d)[]).reduce((a, b) => (d[b] < d[a] ? b : a));
+      if (edge !== rail.edge) setRail({ edge });
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
   /** Library brush open in the editor. */
   let editing = $state<string | null>(null);
   /** The rail: quick slots, plus the active brush when it is not one of them, so it stays one tap from the picker. */
@@ -94,7 +119,11 @@
   });
   // Pen-down on the page closes the picker.
   $effect(() => {
-    if (s?.drawing) showBrushes = showLayers = false;
+    if (s?.drawing) {
+      showBrushes = showLayers = showColors = false;
+      const c = s.color;
+      untrack(() => colors.pushRecent(c)); // recents are colours actually drawn with
+    }
   });
 
   function tapSlot(id: string) {
@@ -102,7 +131,7 @@
       engine?.set({ tool: "pen" });
       if (brushes.active === id) return;
     }
-    showLayers = false;
+    showLayers = showColors = false;
     if (brushes.active === id) showBrushes = !showBrushes;
     else brushes.active = id;
   }
@@ -275,7 +304,18 @@
 {#if s && engine}
   <div class="chrome" class:drawing={s.drawing}>
     <TabStrip {tabs} onhome={home} />
-    <nav class="rail" aria-label="Tools">
+    <nav class="rail" class:collapsed={rail.collapsed} data-edge={rail.edge} aria-label="Tools">
+      {#if rail.collapsed}
+        {@const b = brushes.find(brushes.active)}
+        {#if b}
+          <button class="tool" aria-pressed={s.tool !== "lasso"} aria-label={b.def.name} title={b.def.name} onclick={() => tapSlot(b.id)}>
+            <BrushSample def={b.def} color={s.color} size={s.size} pressure={s.pressure} />
+          </button>
+        {/if}
+        <button class="tool chev" aria-label="Expand the toolbar" title="Expand the toolbar" onclick={() => setRail({ collapsed: false })}>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+        </button>
+      {:else}
       <div class="group" role="group" aria-label="Brushes">
         {#each slots as b (b.id)}
           <button
@@ -311,10 +351,22 @@
             onclick={() => engine?.set({ color: hex })}
           ></button>
         {/each}
+        <button
+          class="swatch more"
+          style:--ink={s.color}
+          aria-pressed={!INKS.some(([h]) => h === s?.color)}
+          aria-expanded={showColors}
+          aria-label="More colours"
+          title="More colours"
+          onclick={() => {
+            showColors = !showColors;
+            showBrushes = showLayers = false;
+          }}
+        ></button>
       </div>
 
-      <label class="size">
-        <span class="dot" style:--d="{Math.min(s.size, 28)}px" style:--ink={s.color}></span>
+      <div class="sliders">
+        <span class="dot" style:--d="{Math.min(s.size, 28)}px" style:--ink={s.color} style:opacity={s.opacity}></span>
         <input
           type="range"
           use:precise
@@ -323,9 +375,22 @@
           step="0.5"
           value={s.size}
           aria-label="Brush size"
+          title="Size"
           oninput={(e) => engine?.set({ size: +e.currentTarget.value })}
         />
-      </label>
+        <input
+          type="range"
+          use:precise
+          min="5"
+          max="100"
+          step="1"
+          value={Math.round(s.opacity * 100)}
+          aria-label="Opacity"
+          aria-valuetext="{Math.round(s.opacity * 100)}%"
+          title="Opacity {Math.round(s.opacity * 100)}%"
+          oninput={(e) => engine?.set({ opacity: +e.currentTarget.value / 100 })}
+        />
+      </div>
 
       <button
         class="tool layers"
@@ -335,7 +400,7 @@
         title={s.blocked ? `That layer is ${s.blocked}` : "Layers"}
         onclick={() => {
           showLayers = !showLayers;
-          showBrushes = false;
+          showBrushes = showColors = false;
         }}
       >
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -347,6 +412,19 @@
       </button>
 
       <PressureControl spec={s.pressure} onchange={setPressure} listen={(fn) => engine && (engine.onPressure = fn)} />
+
+      <div class="ends">
+        <button
+          class="tool grip"
+          aria-label="Collapse the toolbar"
+          title="Tap to collapse, drag to dock on another edge"
+          onpointerdown={gripDown}
+          onclick={() => !gripMoved && setRail({ collapsed: true })}
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" /></svg>
+        </button>
+      </div>
+      {/if}
     </nav>
 
     <div class="history" role="group" aria-label="History">
@@ -393,6 +471,9 @@
         showBrushes = false;
       }}
     />
+  {/if}
+  {#if showColors && s}
+    <ColorPicker color={s.color} {colors} onpick={(hex) => engine?.set({ color: hex })} onclose={() => (showColors = false)} />
   {/if}
   {#if showLayers && s}
     <LayersPanel {engine} {s} onclose={() => (showLayers = false)} />
@@ -476,6 +557,24 @@
     border: 1px solid var(--rule);
     box-shadow: var(--shadow);
     touch-action: none;
+    /* Short windows: the rail scrolls rather than running off the screen. */
+    max-height: calc(100dvh - 120px); /* clear of the tab strip and the page counter */
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  @media (max-height: 860px) {
+    .rail {
+      gap: 6px;
+    }
+    .rail .tool {
+      height: 38px;
+    }
+    .rail .sliders input {
+      height: 72px;
+    }
+  }
+  .rail > :global(*) {
+    flex-shrink: 0;
   }
   .group,
   .history {
@@ -601,15 +700,30 @@
     box-shadow: 0 0 0 2px var(--strata);
   }
 
-  .size {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
+  .swatch.more {
+    background: conic-gradient(#e04040, #e0c040, #40c060, #40a0e0, #8050d0, #e04040);
+  }
+  .swatch.more::before {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+    background: var(--ink);
+    border: 1px solid var(--paper);
+  }
+
+  /* Size and opacity side by side, under a dot that previews both. */
+  .sliders {
+    display: grid;
+    grid-template-columns: 24px 24px;
+    justify-content: center;
+    justify-items: center;
+    gap: 6px 0;
     padding-top: 10px;
     border-top: 1px solid var(--rule);
   }
   .dot {
+    grid-column: 1 / -1;
     width: 28px;
     height: 28px;
     display: grid;
@@ -624,13 +738,118 @@
     border-radius: 50%;
     background: var(--ink);
   }
-  .size input {
+  .sliders input {
     writing-mode: vertical-lr;
     direction: rtl;
-    height: 120px;
-    width: 44px;
+    height: 96px;
+    width: 24px;
     margin: 0;
     accent-color: var(--strata);
+  }
+  .ends {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: 6px;
+    border-top: 1px solid var(--rule);
+  }
+  .chev,
+  .grip {
+    color: var(--slate);
+  }
+  .grip {
+    cursor: grab;
+    touch-action: none;
+  }
+  .grip path,
+  .chev path {
+    stroke-width: 2.4;
+  }
+
+  /* Docked right: mirror of the left. */
+  .rail[data-edge="right"] {
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+  }
+  /* Docked top or bottom: the rail lies down. */
+  .rail[data-edge="top"],
+  .rail[data-edge="bottom"] {
+    top: calc(max(12px, env(safe-area-inset-top)) + 52px);
+    left: 50%;
+    translate: -50% 0;
+    flex-direction: row;
+    align-items: center;
+    max-width: calc(100vw - 24px);
+    max-height: none;
+    overflow-x: auto;
+  }
+  .rail[data-edge="bottom"] {
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) :is(.group, .ends) {
+    flex-direction: row;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) :is(.swatches, .sliders, .ends) {
+    padding: 0 0 0 10px;
+    border-top: 0;
+    border-left: 1px solid var(--rule);
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .swatches {
+    grid-template-columns: none;
+    grid-template-rows: repeat(2, 22px);
+    grid-auto-flow: column;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .sliders {
+    grid-template-columns: 28px 100px;
+    grid-template-rows: 22px 22px;
+    gap: 0 6px;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .dot {
+    grid-column: 1;
+    grid-row: 1 / -1;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .sliders input {
+    writing-mode: horizontal-tb;
+    direction: ltr;
+    width: 100px;
+    height: 22px;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .chev svg {
+    rotate: 90deg;
+  }
+  .rail[data-edge="right"] .chev svg {
+    rotate: 180deg;
+  }
+  .rail.collapsed {
+    gap: 2px;
+  }
+
+  /* Where panels that open beside the rail go, per edge. */
+  :global(:root) {
+    --beside-left: calc(max(12px, env(safe-area-inset-left)) + 80px);
+    --beside-right: auto;
+    --beside-top: 50%;
+    --beside-bottom: auto;
+    --beside-shift: 0 -50%;
+    --beside-max: calc(100dvh - 140px);
+  }
+  :global(html[data-rail="right"]) {
+    --beside-left: auto;
+    --beside-right: calc(max(12px, env(safe-area-inset-right)) + 80px);
+  }
+  :global(html[data-rail="top"]) {
+    --beside-left: 50%;
+    --beside-top: calc(max(12px, env(safe-area-inset-top)) + 140px);
+    --beside-shift: -50% 0;
+    --beside-max: calc(100dvh - 150px);
+  }
+  :global(html[data-rail="bottom"]) {
+    --beside-left: 50%;
+    --beside-top: auto;
+    --beside-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 80px);
+    --beside-shift: -50% 0;
+    --beside-max: calc(100dvh - 150px);
   }
 
   .corner {

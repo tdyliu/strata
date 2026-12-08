@@ -68,6 +68,12 @@ Scale (1.25 ratio, 15 px base): 12 / 15 / 19 / 23 / 29. Weights 400 and 600. Sen
 - The editor is a right-side panel: name, a scratch pad at the top, then collapsible sections (Tip open by default). Reset appears only for brushes with a built-in base.
 - Sliders are precise: dragging off the track slows them down instead of letting go.
 
+## Rail and colour (phase 5)
+
+- The rail docks to any window edge: drag its grip (the dotted end button) and it jumps to the nearest edge; on top and bottom it lies down. Tapping the grip collapses the rail to the active brush and an expand chevron. Panels that open beside the rail follow its edge (`--beside-*` variables on `html[data-rail]`).
+- Size and opacity are two precise sliders side by side under one dot that previews both. On windows shorter than 860 px the rail tightens (38 px tools, shorter sliders) and scrolls only if it still doesn't fit.
+- The last swatch is "More colours": a rainbow ring around the current ink. It opens the picker: an HSL square (saturation across, lightness down) over a hue strip, HSL/RGB/Hex fields, recent colours (the last 12 actually drawn with), the Ink palette and the user's palettes. Palette chips are 36 px circles; the chosen one gets a 2 px `--strata` halo.
+
 ## Layers (phase 5)
 
 - The rail's layers button (stacked sheets) shows a `--strata` count badge once a page has more than one layer. Drawing on a locked or hidden layer swaps its glyph for a lock or crossed eye and pulses it for 1.5 s (a steady highlight under reduced motion).

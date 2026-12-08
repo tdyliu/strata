@@ -181,10 +181,13 @@
   /* Non-modal: sits beside the rail and leaves the page drawable. */
   .panel {
     position: fixed;
-    left: calc(max(12px, env(safe-area-inset-left)) + 80px);
-    bottom: max(12px, env(safe-area-inset-bottom));
+    left: var(--beside-left);
+    right: var(--beside-right);
+    translate: var(--beside-shift);
+    top: var(--beside-top);
+    bottom: var(--beside-bottom);
     width: 264px;
-    max-height: calc(100dvh - 24px);
+    max-height: var(--beside-max);
     overflow-y: auto;
     box-sizing: border-box;
     padding: 14px;
