@@ -8,6 +8,7 @@ use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
+mod brushlib;
 mod library;
 
 /// Emitted with `Vec<String>` when the OS asks a running app to open files.
@@ -201,6 +202,37 @@ fn free_name(dir: &std::path::Path, title: &str) -> std::path::PathBuf {
         .unwrap()
 }
 
+// ---- brush library (see brushlib.rs) ----
+
+fn brushlib_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().app_config_dir().map_err(err)?.join("brushes"))
+}
+
+#[tauri::command]
+fn brushlib_load(app: AppHandle) -> Result<Option<String>, String> {
+    brushlib::load(&brushlib_dir(&app)?)
+}
+
+#[tauri::command]
+fn brushlib_save(app: AppHandle, json: String) -> Result<(), String> {
+    brushlib::save(&brushlib_dir(&app)?, &json)
+}
+
+/// Raw image bytes; the name (sha-256 hex) comes in the `sha` header.
+#[tauri::command]
+fn brushlib_put_asset(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(body) = request.body() else {
+        return Err("expected raw image bytes".into());
+    };
+    let sha = request.headers().get("sha").and_then(|v| v.to_str().ok()).ok_or("no sha header")?;
+    brushlib::put_asset(&brushlib_dir(&app)?, sha, body)
+}
+
+#[tauri::command]
+fn brushlib_get_asset(app: AppHandle, sha: String) -> Result<Response, String> {
+    Ok(Response::new(brushlib::get_asset(&brushlib_dir(&app)?, &sha)?))
+}
+
 // ---- library (see library.rs) ----
 
 #[tauri::command]
@@ -318,6 +350,10 @@ pub fn run() {
             discard_recovery,
             new_note_path,
             startup_paths,
+            brushlib_load,
+            brushlib_save,
+            brushlib_put_asset,
+            brushlib_get_asset,
             library_scan,
             library_entry,
             library_mkdir,
