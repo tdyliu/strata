@@ -1,7 +1,5 @@
 import { addAsset } from "./assets";
-
-/** Largest side kept: tips are drawn small, grain tiles repeat. Bounds GPU memory on small devices. */
-const MAX = { tip: 256, grain: 512 } as const;
+import { imageMax } from "./quality";
 
 /**
  * Turns a picture into a brush image, once, at import. A tip becomes a white mask whose alpha
@@ -10,7 +8,8 @@ const MAX = { tip: 256, grain: 512 } as const;
  */
 export async function importBrushImage(file: Blob, kind: "tip" | "grain"): Promise<string> {
   const bmp = await createImageBitmap(file);
-  const k = Math.min(1, MAX[kind] / Math.max(bmp.width, bmp.height));
+  // Tips are drawn small and grain tiles repeat; the quality option sets how much detail is kept.
+  const k = Math.min(1, imageMax(kind) / Math.max(bmp.width, bmp.height));
   const w = Math.max(1, Math.round(bmp.width * k));
   const h = Math.max(1, Math.round(bmp.height * k));
   const c = new OffscreenCanvas(w, h);

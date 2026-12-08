@@ -1,6 +1,7 @@
 import type { BrushDef } from "../brush/def";
 import { STAMP_STRIDE } from "../brush/emitter";
 import { assetBytes, loadAsset, putAsset } from "../brush/assets";
+import { imageMax } from "../brush/quality";
 import { IDENTITY, screenBounds, viewMatrix, type View } from "./camera";
 import type { Rect } from "../doc/paper";
 import { ruleColor, type Template } from "../doc/templates";
@@ -461,7 +462,16 @@ export class Renderer {
       return null;
     }
     this.textures.set(sha, "loading");
-    createImageBitmap(new Blob([png as BlobPart], { type: "image/png" })).then((bmp) => {
+    createImageBitmap(new Blob([png as BlobPart], { type: "image/png" }))
+      .then((bmp) => {
+        // Large images (from packs, or imported at high quality) are scaled to what this device keeps.
+        const k = imageMax("gpu") / Math.max(bmp.width, bmp.height);
+        if (k >= 1) return bmp;
+        const w = Math.max(1, Math.round(bmp.width * k));
+        const h = Math.max(1, Math.round(bmp.height * k));
+        return createImageBitmap(bmp, { resizeWidth: w, resizeHeight: h, resizeQuality: "high" }).finally(() => bmp.close());
+      })
+      .then((bmp) => {
       if (this.textures.get(sha) !== "loading") return; // context was restored meanwhile
       const gl = this.gl;
       const tex = gl.createTexture()!;

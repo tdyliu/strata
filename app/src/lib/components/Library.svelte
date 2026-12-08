@@ -225,6 +225,16 @@
               <label><input type="radio" name="start" checked={store.prefs.start === id} onchange={() => store.setPref("start", id)} />{label}</label>
             {/each}
           </fieldset>
+          <fieldset>
+            <legend>Pen side button and eraser end</legend>
+            <label><input type="radio" name="pen-eraser" checked={store.prefs.penEraser === "partial"} onchange={() => store.setPref("penEraser", "partial")} />Cut where they pass</label>
+            <label><input type="radio" name="pen-eraser" checked={store.prefs.penEraser === "stroke"} onchange={() => store.setPref("penEraser", "stroke")} />Delete whole strokes</label>
+          </fieldset>
+          <fieldset>
+            <legend>Brush images</legend>
+            <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "standard"} onchange={() => store.setPref("imageQuality", "standard")} />Standard (faster, less memory)</label>
+            <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "high"} onchange={() => store.setPref("imageQuality", "high")} />High detail</label>
+          </fieldset>
         </div>
       {/if}
     </div>

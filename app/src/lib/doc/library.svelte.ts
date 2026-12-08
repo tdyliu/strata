@@ -11,10 +11,14 @@ interface Prefs {
   sort: Sort;
   view: "grid" | "list";
   start: StartView;
+  /** Brush image detail: standard suits modest devices, high keeps large tips and grains. */
+  imageQuality: "standard" | "high";
+  /** What the pen's side button and eraser end do. */
+  penEraser: "partial" | "stroke";
 }
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home" };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penEraser: "partial" };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
   } catch {

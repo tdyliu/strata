@@ -7,6 +7,7 @@
   import { compile, type PressureSpec, type Pt } from "$lib/ink/pressure";
   import CurveEditor from "./CurveEditor.svelte";
   import ScratchPad from "./ScratchPad.svelte";
+  import { precise } from "./precise";
 
   let {
     lib,
@@ -65,7 +66,7 @@
 {#snippet range(label: string, value: number, min: number, max: number, step: number, set: (d: BrushDef, v: number) => void)}
   <label class="row">
     <span>{label}</span>
-    <input type="range" aria-label={label} {min} {max} {step} {value} oninput={(e) => edit((d) => set(d, +e.currentTarget.value))} />
+    <input type="range" use:precise aria-label={label} {min} {max} {step} {value} oninput={(e) => edit((d) => set(d, +e.currentTarget.value))} />
     <output>{fmt(value)}</output>
   </label>
 {/snippet}

@@ -88,6 +88,8 @@ export class InkEngine {
   tool: Tool = "pen";
   /** Brush to draw with; null uses the legacy brush named by `tool`. Ignored while `tool` is "eraser". */
   brush: BrushDef | null = null;
+  /** What the pen's eraser end and side button do: cut along the path, or delete whole strokes. */
+  penEraser: "partial" | "stroke" = "partial";
   color = "#22282A";
   size = 4;
   /** Treat as immutable: replace via set({ pressure }) so the compiled curve stays in step. */
@@ -282,7 +284,7 @@ export class InkEngine {
     };
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser">>) {
     Object.assign(this, patch);
     if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
@@ -434,13 +436,14 @@ export class InkEngine {
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
     this.canvas.setPointerCapture(e.pointerId);
     // Eraser tool, the pen's eraser end (button 5 / buttons 32), or the barrel button held.
-    // Those keep the whole-stroke eraser; an eraser brush brings its own mode and size.
-    const hard =
-      this.tool === "eraser" || e.button === 5 || (e.buttons & 32) !== 0 || (e.pointerType === "pen" && (e.buttons & 2) !== 0);
+    // The pen's own erasers follow the penEraser option at a fixed screen size; an eraser brush
+    // brings its own mode and size.
+    const pen = e.button === 5 || (e.buttons & 32) !== 0 || (e.pointerType === "pen" && (e.buttons & 2) !== 0);
+    const hard = this.tool === "eraser" ? "stroke" : pen ? this.penEraser : null;
     const brushErase = hard ? null : (this.brush?.eraser ?? null);
     if (hard || brushErase) {
       this.doc.undo.stopCapturing(); // one gesture, one undo step
-      this.erasing = { pointerId: e.pointerId, last: p, mode: brushErase ?? "stroke", rad: brushErase ? this.size / 2 : null };
+      this.erasing = { pointerId: e.pointerId, last: p, mode: hard ?? brushErase!, rad: brushErase ? this.size / 2 : null };
       this.eraseAlong(p);
     } else if (!this.begin(e)) {
       this.panning = { pointerId: e.pointerId, last: p }; // off the page: drag the stack instead

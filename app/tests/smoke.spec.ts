@@ -227,3 +227,56 @@ test("editor change re-renders scratch pad", async ({ page }) => {
   await expect.poll(height).toBeGreaterThan(before * 2);
   expect(errors).toEqual([]);
 });
+
+test("sliders keep sliding off the track, more slowly the further away", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const slot = page.getByRole("group", { name: "Brushes" }).getByRole("button", { name: "Fineliner", exact: true });
+  await slot.click();
+  await slot.click();
+  await page.getByRole("dialog", { name: "Brushes" }).getByRole("button", { name: "Edit" }).click();
+  const editor = page.getByRole("dialog", { name: "Edit brush" });
+  await editor.getByText("Size and opacity").click();
+  const slider = editor.getByRole("slider", { name: "Opacity", exact: true });
+  await slider.scrollIntoViewIfNeeded();
+  const b = (await slider.boundingBox())!;
+  const [cx, cy] = [b.x + b.width / 2, b.y + b.height / 2];
+  const value = async () => Number(await slider.inputValue());
+  async function drag(off: number) {
+    await page.mouse.move(cx, cy);
+    await page.mouse.down(); // jumps to the middle
+    const start = await value();
+    await page.mouse.move(cx, cy + off, { steps: 5 }); // straight off the track: no change
+    expect(await value()).toBe(start);
+    await page.mouse.move(cx + 40, cy + off, { steps: 10 });
+    await page.mouse.up();
+    return (await value()) - start;
+  }
+  const on = await drag(0);
+  const off = await drag(180);
+  expect(on).toBeGreaterThan(0);
+  expect(off).toBeGreaterThan(0);
+  expect(off).toBeLessThan(on / 2);
+});
+
+test("pen eraser end cuts by default; the option makes it delete whole strokes", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const penErase = (x: number) =>
+    page.evaluate((x) => {
+      const c = document.querySelector("[data-testid=canvas]") as HTMLCanvasElement;
+      c.setPointerCapture = () => {};
+      const ev = (type: string, x: number, y: number, buttons: number) =>
+        c.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 9, pointerType: "pen", pressure: 0.5, buttons, button: type === "pointermove" ? -1 : 5, bubbles: true }));
+      ev("pointerdown", x, 250, 32);
+      for (let i = 1; i <= 10; i++) ev("pointermove", x, 250 + i * 10, 32);
+      ev("pointerup", x, 350, 0);
+    }, x);
+  await swipe(page, 300);
+  await penErase(500);
+  expect(await strokes(page)).toBe(2);
+
+  await page.evaluate(() => (window as unknown as { __strataLibrary: { setPref(k: string, v: string): void } }).__strataLibrary.setPref("penEraser", "stroke"));
+  await penErase(420); // across the left piece
+  expect(await strokes(page)).toBe(1); // the stroke it touched is gone whole
+});

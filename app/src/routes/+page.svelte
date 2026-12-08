@@ -4,6 +4,8 @@
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
   import BrushEditor from "$lib/components/BrushEditor.svelte";
+  import { precise } from "$lib/components/precise";
+  import { setImageQuality } from "$lib/brush/quality";
   import PressureControl from "$lib/components/PressureControl.svelte";
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
@@ -77,6 +79,11 @@
     const def = brushes.def;
     if (!engine || !def) return;
     engine.set({ brush: $state.snapshot(def), size: Math.min(def.size.max, Math.max(def.size.min, engine.size)) });
+  });
+  // Drawing options from the library's options menu.
+  $effect(() => {
+    setImageQuality(library.prefs.imageQuality);
+    engine?.set({ penEraser: library.prefs.penEraser });
   });
   // Pen-down on the page closes the picker.
   $effect(() => {
@@ -246,9 +253,10 @@
         <span class="dot" style:--d="{Math.min(s.size, 28)}px" style:--ink={s.color}></span>
         <input
           type="range"
+          use:precise
           min={sizeRange.min}
           max={sizeRange.max}
-          step="1"
+          step="0.5"
           value={s.size}
           aria-label="Brush size"
           oninput={(e) => engine?.set({ size: +e.currentTarget.value })}
