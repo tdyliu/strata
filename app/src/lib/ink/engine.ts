@@ -1,6 +1,7 @@
-import { BRUSHES, DEFAULT_PRESSURE_K, StampEmitter, type BrushId } from "./brushes";
+import { BRUSHES, StampEmitter, type BrushId, type Curve } from "./brushes";
 import { IDENTITY, pan, pinch, rotateAt, toWorld, zoomAt, type Vec, type View } from "./camera";
 import { OneEuro } from "./filter";
+import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
 import { History, apply, type Op } from "./history";
 import { LatencyMeter } from "./latency";
 import { Renderer, type DrawItem } from "./renderer";
@@ -12,7 +13,7 @@ export interface EngineState {
   tool: Tool;
   color: string;
   size: number;
-  pressureK: number;
+  pressure: PressureSpec;
   canUndo: boolean;
   canRedo: boolean;
   view: View;
@@ -52,7 +53,11 @@ export class InkEngine {
   tool: Tool = "pen";
   color = "#22282A";
   size = 4;
-  pressureK = DEFAULT_PRESSURE_K;
+  /** Treat as immutable: replace via set({ pressure }) so the compiled curve stays in step. */
+  pressure: PressureSpec = DEFAULT_PRESSURE;
+  /** Called with raw pen pressure on every pen sample (e.g. a live marker on the curve editor). */
+  onPressure: ((p: number) => void) | null = null;
+  private curve: Curve = compile(DEFAULT_PRESSURE);
   /** Once a pen has touched the canvas, fingers only navigate (palm rejection). */
   penSeen = false;
 
@@ -105,7 +110,7 @@ export class InkEngine {
       tool: this.tool,
       color: this.color,
       size: this.size,
-      pressureK: this.pressureK,
+      pressure: this.pressure,
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
       view: this.view,
@@ -115,8 +120,9 @@ export class InkEngine {
     };
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "color" | "size" | "pressureK">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "color" | "size" | "pressure">>) {
     Object.assign(this, patch);
+    if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
   }
 
@@ -253,13 +259,13 @@ export class InkEngine {
 
   private begin(e: PointerEvent) {
     const brush = BRUSHES[this.tool as BrushId];
-    const emitter = new StampEmitter(brush, this.size, this.pressureK);
+    const emitter = new StampEmitter(brush, this.size, this.curve);
     const stroke: Stroke = {
       id: crypto.randomUUID(),
       brush: brush.id,
       color: this.color,
       size: this.size,
-      pressureK: this.pressureK,
+      pressure: this.pressure,
       points: [],
       stamps: emitter.stamps,
       count: 0,
@@ -287,6 +293,7 @@ export class InkEngine {
     const sy = a.fy.filter(y, e.timeStamp);
     const [wx, wy] = toWorld(this.view, sx, sy);
     const p = e.pointerType === "pen" ? e.pressure : 0.5;
+    if (commit && e.pointerType === "pen") this.onPressure?.(p);
     a.emitter.add(wx, wy, p, e.tiltX, e.tiltY);
     if (commit) a.stroke.points.push(wx, wy, p, e.tiltX, e.tiltY, e.timeStamp - a.t0);
   }

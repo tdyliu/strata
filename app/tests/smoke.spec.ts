@@ -27,5 +27,12 @@ test("draw, undo, redo", async ({ page }) => {
   await page.mouse.move(500, 240, { steps: 10 });
   await page.mouse.up();
   expect(await strokes(page)).toBe(0);
+
+  await page.getByRole("button", { name: "Pressure response" }).click();
+  await page.getByRole("button", { name: "Custom" }).click();
+  await expect(page.getByRole("button", { name: /^Point at/ })).toHaveCount(5);
+  await page.getByRole("button", { name: /^Point at/ }).first().focus();
+  await page.keyboard.press("Delete");
+  await expect(page.getByRole("button", { name: /^Point at/ })).toHaveCount(4);
   expect(errors).toEqual([]);
 });

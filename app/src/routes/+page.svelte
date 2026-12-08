@@ -3,7 +3,8 @@
   import { onMount } from "svelte";
   import BrushSample from "$lib/components/BrushSample.svelte";
   import PressureControl from "$lib/components/PressureControl.svelte";
-  import { BRUSHES, PRESSURE_K_RANGE, type BrushId } from "$lib/ink/brushes";
+  import { BRUSHES, type BrushId } from "$lib/ink/brushes";
+  import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, type EngineState } from "$lib/ink/engine";
 
   const INKS = [
@@ -15,16 +16,27 @@
     ["#F2D43A", "Highlighter yellow"],
   ] as const;
   const BRUSH_IDS = Object.keys(BRUSHES) as BrushId[];
-  const PRESSURE_KEY = "strata.pressureK";
+  const PRESSURE_KEY = "strata.pressure";
 
-  /** Saved pressure response, if it is a number in range. */
-  function savedPressureK(): number | undefined {
-    const v = Number.parseFloat(localStorage.getItem(PRESSURE_KEY) ?? "");
-    return v >= PRESSURE_K_RANGE[0] && v <= PRESSURE_K_RANGE[1] ? v : undefined;
+  /** Saved pressure response; also migrates the v0.1.0 single-number setting. */
+  function savedPressure(): PressureSpec | undefined {
+    try {
+      const v = JSON.parse(localStorage.getItem(PRESSURE_KEY) ?? "null");
+      if (isPressureSpec(v)) return v;
+    } catch {
+      // unreadable: fall through to the old key or the default
+    }
+    const old = { kind: "exp", k: Number.parseFloat(localStorage.getItem("strata.pressureK") ?? "") };
+    return isPressureSpec(old) ? old : undefined;
   }
-  function setPressureK(k: number) {
-    engine?.set({ pressureK: k });
-    localStorage.setItem(PRESSURE_KEY, String(k));
+  let saveTimer = 0;
+  function setPressure(spec: PressureSpec) {
+    engine?.set({ pressure: spec });
+    clearTimeout(saveTimer); // drags change it every frame; write once it settles
+    saveTimer = window.setTimeout(() => {
+      localStorage.setItem(PRESSURE_KEY, JSON.stringify(spec));
+      localStorage.removeItem("strata.pressureK");
+    }, 300);
   }
 
   let canvas: HTMLCanvasElement;
@@ -37,8 +49,8 @@
   onMount(() => {
     try {
       engine = new InkEngine(canvas, (st) => (s = st));
-      const k = savedPressureK();
-      if (k !== undefined) engine.pressureK = k;
+      const saved = savedPressure();
+      if (saved) engine.set({ pressure: saved });
       s = engine.state;
       (window as unknown as { __strata: InkEngine }).__strata = engine;
     } catch (e) {
@@ -83,7 +95,7 @@
             title={BRUSHES[id].label}
             onclick={() => engine?.set({ tool: id })}
           >
-            <BrushSample brush={id} color={s.color} size={s.size} pressureK={s.pressureK} />
+            <BrushSample brush={id} color={s.color} size={s.size} pressure={s.pressure} />
           </button>
         {/each}
         <button
@@ -125,7 +137,7 @@
         />
       </label>
 
-      <PressureControl k={s.pressureK} onchange={setPressureK} />
+      <PressureControl spec={s.pressure} onchange={setPressure} listen={(fn) => engine && (engine.onPressure = fn)} />
     </nav>
 
     <div class="history" role="group" aria-label="History">

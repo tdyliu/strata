@@ -1,27 +1,77 @@
 <script lang="ts">
-  import { DEFAULT_PRESSURE_K, PRESSURE_K_RANGE, pressureCurve } from "$lib/ink/brushes";
+  import {
+    DEFAULT_PRESSURE,
+    PRESSURE_K_RANGE,
+    compile,
+    sampleExp,
+    type PressureSpec,
+    type Pt,
+  } from "$lib/ink/pressure";
+  import { untrack } from "svelte";
+  import Calibrate from "./Calibrate.svelte";
+  import CurveEditor from "./CurveEditor.svelte";
+  import { curvePath, plotFrame } from "./plot";
 
-  let { k, onchange }: { k: number; onchange: (k: number) => void } = $props();
+  let {
+    spec,
+    onchange,
+    listen,
+  }: {
+    spec: PressureSpec;
+    onchange: (spec: PressureSpec) => void;
+    /** Subscribe to raw pen pressure while the panel is open (null unsubscribes). */
+    listen: (fn: ((p: number) => void) | null) => void;
+  } = $props();
+
+  const DEFAULT_K = DEFAULT_PRESSURE.kind === "exp" ? DEFAULT_PRESSURE.k : 2;
   let open = $state(false);
+  let calibrating = $state(false);
+  let live: number | null = $state(null);
+  /** Remember the simple setting so switching modes back and forth doesn't lose it. */
+  const initial = untrack(() => spec); // seed only; later changes arrive through setK/setPoints
+  let lastK = $state(initial.kind === "exp" ? initial.k : DEFAULT_K);
+  let lastPoints: Pt[] | null = initial.kind === "points" ? initial.points : null;
 
-  /** SVG path of the curve in a size×size box, y up. */
-  const path = (kk: number, size: number, pad = 0) => {
-    const span = size - pad * 2;
-    let d = "";
-    for (let i = 0; i <= 32; i++) {
-      const x = i / 32;
-      d += `${i ? "L" : "M"}${(pad + x * span).toFixed(2)} ${(size - pad - pressureCurve(x, kk) * span).toFixed(2)}`;
-    }
-    return d;
-  };
-  const describe = (kk: number) =>
-    kk === 0 ? "Linear" : `${kk > 0 ? "Softer" : "Firmer"}, ${Math.abs(kk)} of ${PRESSURE_K_RANGE[1]}`;
+  const plot = plotFrame(132, 8);
+  const liveAt = $derived(live === null ? null : plot.toPx(live, compile(spec)(live)));
+
+  const describe = (k: number) =>
+    k === 0 ? "Linear" : `${k > 0 ? "Softer" : "Firmer"}, ${Math.abs(k)} of ${PRESSURE_K_RANGE[1]}`;
+
+  function setK(k: number) {
+    lastK = k;
+    onchange({ kind: "exp", k });
+  }
+  function setPoints(points: Pt[]) {
+    lastPoints = points;
+    onchange({ kind: "points", points });
+  }
+  function mode(m: "exp" | "points") {
+    if (m === spec.kind) return;
+    calibrating = false;
+    if (m === "exp") setK(lastK);
+    else setPoints(lastPoints ?? sampleExp(lastK));
+  }
 
   $effect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && (open = false);
+    let frame = 0;
+    let fade = 0;
+    listen((p) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => (live = p));
+      clearTimeout(fade);
+      fade = window.setTimeout(() => (live = null), 600);
+    });
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !calibrating && (open = false);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      listen(null);
+      cancelAnimationFrame(frame);
+      clearTimeout(fade);
+      live = null;
+      window.removeEventListener("keydown", onKey);
+    };
   });
 </script>
 
@@ -36,40 +86,60 @@
   >
     <svg viewBox="0 0 26 26" width="26" height="26" aria-hidden="true">
       <path class="frame" d="M3 3v20h20" />
-      <path d={path(k, 26, 3)} />
+      <path d={curvePath(spec, 26, 3, 24)} />
     </svg>
   </button>
 
   {#if open}
     <section id="pressure-panel" class="panel" aria-label="Pressure response">
       <h2>Pressure response</h2>
-      <svg class="plot" viewBox="0 0 132 132" aria-hidden="true">
-        <rect x="0.5" y="0.5" width="131" height="131" rx="8" />
-        <path class="linear" d="M8 124L124 8" />
-        <path class="curve" d={path(k, 132, 8)} />
-      </svg>
-      <input
-        type="range"
-        min={PRESSURE_K_RANGE[0]}
-        max={PRESSURE_K_RANGE[1]}
-        step="0.25"
-        value={k}
-        aria-label="Pressure response"
-        aria-valuetext={describe(k)}
-        oninput={(e) => onchange(+e.currentTarget.value)}
-      />
-      <div class="ends" aria-hidden="true"><span>Firmer</span><span>Softer</span></div>
-      <p>Softer reaches full width and darkness with a lighter hand. Try it on the page while this stays open.</p>
-      <button class="reset" disabled={k === DEFAULT_PRESSURE_K} onclick={() => onchange(DEFAULT_PRESSURE_K)}>
-        Reset to default
-      </button>
+      <div class="modes" role="group" aria-label="Editing mode">
+        <button aria-pressed={spec.kind === "exp"} onclick={() => mode("exp")}>Simple</button>
+        <button aria-pressed={spec.kind === "points"} onclick={() => mode("points")}>Custom</button>
+      </div>
+
+      {#if spec.kind === "exp"}
+        <svg class="plot" viewBox="0 0 132 132" aria-hidden="true">
+          <rect x="0.5" y="0.5" width="131" height="131" rx="8" />
+          <path class="linear" d="M8 124L124 8" />
+          <path class="curve" d={curvePath(spec, 132, 8)} />
+          {#if liveAt}<circle class="live" cx={liveAt[0]} cy={liveAt[1]} r="4.5" />{/if}
+        </svg>
+        <input
+          type="range"
+          min={PRESSURE_K_RANGE[0]}
+          max={PRESSURE_K_RANGE[1]}
+          step="0.25"
+          value={spec.k}
+          aria-label="Pressure response"
+          aria-valuetext={describe(spec.k)}
+          oninput={(e) => setK(+e.currentTarget.value)}
+        />
+        <div class="ends" aria-hidden="true"><span>Firmer</span><span>Softer</span></div>
+        <p>Softer reaches full width and darkness with a lighter hand. Try it on the page while this stays open.</p>
+        <button class="wide" disabled={spec.k === DEFAULT_K} onclick={() => setK(DEFAULT_K)}>Reset to default</button>
+      {:else if calibrating}
+        <Calibrate
+          oncancel={() => (calibrating = false)}
+          onuse={(points) => {
+            setPoints(points);
+            calibrating = false;
+          }}
+        />
+      {:else}
+        <CurveEditor points={spec.points} {live} onchange={setPoints} />
+        <p>Tap empty space to add a point, drag to reshape, double-tap a point to remove it. The dot shows your pen as you draw.</p>
+        <div class="row">
+          <button class="wide" onclick={() => (calibrating = true)}>Set from my writing</button>
+          <button class="wide" onclick={() => setPoints(sampleExp(DEFAULT_K))}>Reset</button>
+        </div>
+      {/if}
     </section>
   {/if}
 </div>
 
 <style>
   .pressure {
-    position: relative;
     display: grid;
     justify-items: center;
     padding-top: 10px;
@@ -106,11 +176,15 @@
     stroke-width: 1.2;
   }
 
+  /* Non-modal: sits beside the rail and leaves the page drawable. */
   .panel {
-    position: absolute;
-    left: calc(100% + 18px);
-    bottom: 0;
-    width: 220px;
+    position: fixed;
+    left: calc(max(12px, env(safe-area-inset-left)) + 80px);
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: 264px;
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    box-sizing: border-box;
     padding: 14px;
     display: grid;
     gap: 10px;
@@ -125,6 +199,27 @@
     font-size: 15px;
     font-weight: 600;
   }
+  .modes {
+    display: flex;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--rule);
+  }
+  .modes button {
+    flex: 1;
+    min-height: 38px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    font: inherit;
+    color: var(--slate);
+    cursor: pointer;
+  }
+  .modes button[aria-pressed="true"] {
+    background: #fff;
+    color: var(--graphite);
+    font-weight: 600;
+  }
   .plot {
     width: 132px;
     height: 132px;
@@ -135,13 +230,18 @@
     stroke: var(--rule);
   }
   .linear {
-    stroke: var(--rule);
+    stroke: var(--slate);
+    stroke-opacity: 0.5;
     stroke-dasharray: 3 4;
     stroke-width: 1.2;
   }
   .curve {
     stroke: var(--strata);
     stroke-width: 2.4;
+  }
+  .live {
+    fill: var(--graphite);
+    opacity: 0.8;
   }
   input {
     width: 100%;
@@ -162,7 +262,12 @@
     line-height: 1.45;
     color: var(--slate);
   }
-  .reset {
+  .row {
+    display: flex;
+    gap: 6px;
+  }
+  .wide {
+    flex: 1;
     min-height: 44px;
     border: 1px solid var(--rule);
     border-radius: 12px;
@@ -171,7 +276,7 @@
     color: inherit;
     cursor: pointer;
   }
-  .reset:disabled {
+  .wide:disabled {
     opacity: 0.45;
     cursor: default;
   }

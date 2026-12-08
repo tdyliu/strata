@@ -1,12 +1,13 @@
 <script lang="ts">
   import { BRUSHES, StampEmitter, type BrushId } from "$lib/ink/brushes";
+  import { compile, type PressureSpec } from "$lib/ink/pressure";
 
   let {
     brush,
     color,
     size,
-    pressureK,
-  }: { brush: BrushId; color: string; size: number; pressureK: number } = $props();
+    pressure,
+  }: { brush: BrushId; color: string; size: number; pressure: PressureSpec } = $props();
   let canvas: HTMLCanvasElement;
 
   const W = 36;
@@ -21,7 +22,7 @@
     canvas.width = w;
     canvas.height = h;
     const b = BRUSHES[brush];
-    const em = new StampEmitter(b, Math.min(size, 10) * dpr, pressureK);
+    const em = new StampEmitter(b, Math.min(size, 10) * dpr, compile(pressure));
     for (let i = 0; i <= 40; i++) {
       const t = i / 40;
       const p = Math.sin(t * Math.PI); // press in, lift out

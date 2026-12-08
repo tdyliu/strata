@@ -1,4 +1,5 @@
 import type { BrushId } from "./brushes";
+import type { PressureSpec } from "./pressure";
 
 /** Per input point: x, y (world), pressure, tiltX, tiltY (deg), t (ms since stroke start). */
 export const POINT_STRIDE = 6;
@@ -9,8 +10,8 @@ export interface Stroke {
   color: string;
   /** Diameter at full pressure, world units. */
   size: number;
-  /** Pressure response the stroke was drawn with (see pressureCurve); points keep raw pressure. */
-  pressureK: number;
+  /** Pressure response the stroke was drawn with; points keep raw pressure. */
+  pressure: PressureSpec;
   points: number[];
   /** Derived render data: [x, y, r, a] × count. Not persisted. */
   stamps: Float32Array;

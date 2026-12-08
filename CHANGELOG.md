@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Custom pressure curves: add, drag and remove points on a live graph. A dot shows the pen's current pressure on the curve.
+- "Set from my writing": write normally, firmly and lightly, and the curve fits itself to your hand.
+
 ## v0.1.0 — Phase 1 (2026-12-07)
 - Full-screen WebGL2 canvas on a low-latency (desynchronized) context. Pen, touch and mouse input uses coalesced and predicted events.
 - Three brushes: pen (pressure sets width), pencil (pressure sets darkness, tilt widens, paper grain) and marker (flat, multiplies over ink).
