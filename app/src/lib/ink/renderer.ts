@@ -18,7 +18,19 @@ export interface DrawItem {
   off?: readonly [number, number];
   /** World rectangle the stroke is clipped to (its page). */
   clip?: Rect;
+  /** Page-local affine (3×3, column-major) applied before `off`: a selection being moved, scaled or rotated. */
+  xf?: Float32Array;
+  /** Multiplies the brush's opacity. */
+  opacity?: number;
 }
+
+/** A run of items composited together: one layer of one page. */
+export interface DrawGroup {
+  opacity: number;
+  items: Iterable<DrawItem>;
+}
+
+const IDENT3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 
 /** One page's background: paper colour and template ruling. */
 export interface PageDraw {
@@ -73,7 +85,9 @@ uniform mat3 uInv;     // device px -> world
 uniform vec2 uSize;    // device px
 uniform float uScale;  // world -> device px length
 uniform vec2 uOff;     // page origin, world
-vec2 dev(vec2 w) { return (uView * vec3(w + uOff, 1.0)).xy; }
+uniform mat3 uXf;      // page-local transform (a selection being moved)
+uniform float uXs;     // its uniform scale, for radii
+vec2 dev(vec2 w) { return (uView * vec3((uXf * vec3(w, 1.0)).xy + uOff, 1.0)).xy; }
 vec4 clip(vec2 p) { return vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0); }
 // Keep hairlines visible: fade instead of vanish.
 vec2 hair(float r, float a) { return r < 0.6 ? vec2(0.6, a * r / 0.6) : vec2(r, a); }
@@ -92,7 +106,7 @@ out float vHue;
 out float vAng;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
-  vec2 ra = hair(aStamp.z * uScale, aStamp.w);
+  vec2 ra = hair(aStamp.z * uScale * uXs, aStamp.w);
   vec2 c = dev(aStamp.xy);
   vec2 p = c + corner * (ra.x + 1.0);
   vLocal = p - c;
@@ -100,7 +114,7 @@ void main() {
   vR = ra.x;
   vA = ra.y;
   vHue = aExtra.y;
-  vec2 dir = (uView * vec3(cos(aExtra.x), sin(aExtra.x), 0.0)).xy; // world angle -> screen, whatever the view
+  vec2 dir = (uView * uXf * vec3(cos(aExtra.x), sin(aExtra.x), 0.0)).xy; // world angle -> screen, whatever the view
   vAng = atan(dir.y, dir.x);
   gl_Position = clip(p);
 }`;
@@ -146,7 +160,7 @@ flat out vec4 vEnds;   // ca, cb (device px)
 flat out vec4 vRA;     // ra, rb, aa, ab
 flat out vec2 vHue;
 void main() {
-  vec2 a = hair(aA.z * uScale, aA.w), b = hair(aB.z * uScale, aB.w);
+  vec2 a = hair(aA.z * uScale * uXs, aA.w), b = hair(aB.z * uScale * uXs, aB.w);
   vec2 ca = dev(aA.xy), cb = dev(aB.xy);
   vec2 lo = min(ca - a.x, cb - b.x) - 1.0, hi = max(ca + a.x, cb + b.x) + 1.0;
   vP = mix(lo, hi, vec2(gl_VertexID & 1, gl_VertexID >> 1));
@@ -292,6 +306,8 @@ export class Renderer {
   private stream!: WebGLBuffer;
   private layer!: Target;
   private scratch!: Target;
+  /** Translucent layers draw here before compositing; created on first use. */
+  private group?: Target;
   private cache = new WeakMap<Float32Array, { buf: WebGLBuffer; count: number }>();
   private colors = new Map<string, number[]>();
   /** Tip and grain PNGs by sha, kept so textures survive a context restore. */
@@ -330,7 +346,7 @@ export class Renderer {
   init() {
     const gl = this.gl;
     this.cache = new WeakMap();
-    const ink = ["uView", "uInv", "uSize", "uScale", "uOff", "uClip", "uColor", "uGrain", "uGrainTex"];
+    const ink = ["uView", "uInv", "uSize", "uScale", "uOff", "uXf", "uXs", "uClip", "uColor", "uGrain", "uGrainTex"];
     this.stamp = program(gl, STAMP_VS, STAMP_FS, [...ink, "uTip", "uTipTex"]);
     this.capsule = program(gl, CAPSULE_VS, CAPSULE_FS, ink);
     this.textures = new Map();
@@ -349,6 +365,7 @@ export class Renderer {
     }
     this.layer = target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
     this.scratch = target(gl, gl.RGBA8, this.w, this.h);
+    this.group = undefined;
   }
 
   get size() {
@@ -363,10 +380,12 @@ export class Renderer {
     this.w = this.canvas.width = w;
     this.h = this.canvas.height = h;
     this.dpr = dpr;
-    for (const t of [this.layer, this.scratch]) {
+    for (const t of [this.layer, this.scratch, this.group]) {
+      if (!t) continue;
       gl.deleteTexture(t.tex);
       gl.deleteFramebuffer(t.fbo);
     }
+    this.group = undefined;
     this.layer = target(gl, gl.RGBA8, w, h, gl.LINEAR);
     this.scratch = target(gl, gl.RGBA8, w, h);
     this.setView(this.view);
@@ -383,8 +402,12 @@ export class Renderer {
     this.inv.set([ci, -si, 0, si, ci, 0, -(ci * tx + si * ty), si * tx - ci * ty, 1]);
   }
 
-  /** Redraw the committed layer from scratch (view change, undo, erase). */
-  rebuild(pages: PageDraw[], items: Iterable<DrawItem>) {
+  /**
+   * Redraw the committed layer from scratch (view change, undo, erase). An opaque group draws
+   * straight in; a translucent one (a layer below 100%) draws into the group target first, then
+   * composites at its opacity, so its own strokes don't show through each other.
+   */
+  rebuild(pages: PageDraw[], groups: Iterable<DrawGroup>) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
     gl.viewport(0, 0, this.w, this.h);
@@ -395,7 +418,37 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.layerMat = this.mat.slice();
     for (const pg of pages) this.drawPage(pg);
-    for (const it of items) this.draw(this.layer, it, true);
+    for (const g of groups) {
+      if (g.opacity <= 0) continue;
+      if (g.opacity >= 1) {
+        for (const it of g.items) this.draw(this.layer, it, true);
+        continue;
+      }
+      this.group ??= target(gl, gl.RGBA8, this.w, this.h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.group.fbo);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      let any = false;
+      for (const it of g.items) {
+        this.draw(this.group, it, true);
+        any = true;
+      }
+      if (!any) continue;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
+      gl.viewport(0, 0, this.w, this.h);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(null);
+      gl.useProgram(this.composite.p);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.group.tex);
+      gl.uniform1i(this.composite.u.uCov, 0);
+      gl.uniform1f(this.composite.u.uOpacity, g.opacity);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
   }
 
   private drawPage(pg: PageDraw) {
@@ -502,7 +555,9 @@ export class Renderer {
     if (def.eraser) return; // eraser strokes cut others; they never paint
     const gl = this.gl;
     const [ox, oy] = it.off ?? [0, 0];
-    const b = it.bbox;
+    const xf = it.xf ?? IDENT3;
+    const xs = Math.sqrt(Math.abs(xf[0] * xf[4] - xf[1] * xf[3]));
+    const b = xfBounds(xf, it.bbox);
     const [sx0, sy0, sx1, sy1] = screenBounds(this.view, [b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy]);
     const d = this.dpr;
     const x0 = Math.max(0, Math.floor(sx0 * d) - 2);
@@ -534,6 +589,8 @@ export class Renderer {
     gl.uniform2f(s.u.uSize, this.w, this.h);
     gl.uniform1f(s.u.uScale, this.view.scale * d);
     gl.uniform2f(s.u.uOff, ox, oy);
+    gl.uniformMatrix3fv(s.u.uXf, false, xf);
+    gl.uniform1f(s.u.uXs, xs);
     const c = it.clip ?? NO_CLIP;
     gl.uniform4f(s.u.uClip, c.x, c.y, c.x + c.w, c.y + c.h);
     gl.uniform3fv(s.u.uColor, this.rgb(it.color));
@@ -563,7 +620,8 @@ export class Renderer {
     // Pass 2: composite onto the destination.
     gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.fbo : null);
     gl.blendEquation(gl.FUNC_ADD);
-    if (def.blend === "multiply") gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
+    // A translucent layer's group starts transparent, where multiply would erase the stroke: draw it normally there.
+    if (def.blend === "multiply" && dst !== this.group) gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
     else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const cp = this.composite;
     gl.bindVertexArray(null);
@@ -571,7 +629,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.scratch.tex);
     gl.uniform1i(cp.u.uCov, 0);
-    gl.uniform1f(cp.u.uOpacity, def.opacity);
+    gl.uniform1f(cp.u.uOpacity, def.opacity * (it.opacity ?? 1));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -602,6 +660,18 @@ export class Renderer {
     }
     return c;
   }
+}
+
+/** Bounds of a page-local box under an affine transform. */
+function xfBounds(m: Float32Array, b: ArrayLike<number>): number[] {
+  if (m === IDENT3) return [b[0], b[1], b[2], b[3]];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]]) {
+    const tx = m[0] * x + m[3] * y + m[6];
+    const ty = m[1] * x + m[4] * y + m[7];
+    x0 = Math.min(x0, tx); y0 = Math.min(y0, ty); x1 = Math.max(x1, tx); y1 = Math.max(y1, ty);
+  }
+  return [x0, y0, x1, y1];
 }
 
 /** Column-major 3x3 product a * b. */

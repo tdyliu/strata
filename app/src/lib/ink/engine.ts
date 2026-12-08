@@ -13,6 +13,7 @@ import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
+import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } from "../doc/layers";
 
 type Curve = (p: number) => number;
 /** Until the brush library (phase 4, task 10), tools are the three v0.3 brushes. */
@@ -33,6 +34,11 @@ export interface EngineState {
   page: number;
   pages: number;
   setup: Setup;
+  /** The current page's layers, bottom to top, and the one new strokes go on. */
+  layers: Layer[];
+  activeLayer: string;
+  /** Set for a moment after a pen-down on a locked or hidden layer drew nothing. */
+  blocked: "locked" | "hidden" | null;
   /** At the reset zoom (page width fitted, or 100% on an infinite canvas) and upright. */
   fitted: boolean;
 }
@@ -41,7 +47,9 @@ export interface EngineState {
 export interface PageView {
   id: string;
   y: Y.Map<unknown>;
+  /** Visible strokes in draw order (layer by layer). */
   strokes: Stroke[];
+  layers: Layer[];
   rect: Rect;
   template: Template;
 }
@@ -125,6 +133,10 @@ export class InkEngine {
   private viewStale = false;
   private settle = 0;
   private ro: ResizeObserver;
+  /** Layer new strokes go on; null (or missing on a page) means that page's top layer. */
+  activeLayer: string | null = null;
+  private blocked: "locked" | "hidden" | null = null;
+  private blockTimer = 0;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -193,7 +205,8 @@ export class InkEngine {
   private sync() {
     this.setup = this.doc.setup;
     const ys = this.doc.pages.toArray();
-    const strokes = ys.map((p) => (p.get("strokes") as Y.Array<YStroke>).map(this.derive));
+    const layers = ys.map(readLayers);
+    const strokes = ys.map((p, i) => drawOrder((p.get("strokes") as Y.Array<YStroke>).map(this.derive), layers[i]));
     let bottom = 0;
     if (this.setup.paper === "endless") for (const s of strokes[0] ?? []) bottom = Math.max(bottom, s.bbox[3]);
     const rects = layout(this.setup, ys.length, bottom);
@@ -202,6 +215,7 @@ export class InkEngine {
       id: String(ys[i].get("id")),
       y: ys[i],
       strokes: strokes[i],
+      layers: layers[i],
       rect,
       template: template(ys[i].get("template") as string | undefined),
     }));
@@ -237,23 +251,22 @@ export class InkEngine {
     for (const ev of events) if (ev.target instanceof Y.Map) this.derived.delete(ev.target as YStroke);
     const old = this.pages;
     this.sync();
-    // Fast path: strokes appended to one page, and the layout didn't move.
+    // Fast path: strokes appended at the end of one page's array, onto a layer nothing visible covers,
+    // and the layout didn't move.
     const ev = events.length === 1 ? events[0] : null;
-    const i = ev && ev.target instanceof Y.Array ? this.pages.findIndex((p) => p.y === ev.target.parent) : -1;
+    const i = ev && ev.target instanceof Y.Array ? this.pages.findIndex((p) => p.y.get("strokes") === ev.target) : -1;
     const same =
       old.length === this.pages.length &&
       old.every((p, k) => p.y === this.pages[k].y && p.rect.y === this.pages[k].rect.y && p.rect.h === this.pages[k].rect.h);
     if (i >= 0 && same && !this.layerDirty && !this.viewStale) {
-      const before = old[i].strokes.length;
-      let kept = 0;
-      let removed = 0;
-      for (const d of ev!.changes.delta) {
-        kept += d.retain ?? 0;
-        removed += d.delete ?? 0;
-      }
-      if (removed === 0 && kept === before && !!ev!.changes.delta.at(-1)?.insert) {
-        const pg = this.pages[i];
-        for (const s of pg.strokes.slice(before)) this.renderer.append(this.item(s, pg));
+      const delta = ev!.changes.delta;
+      const ins = delta.at(-1)?.insert;
+      const len = (ev!.target as Y.Array<YStroke>).length;
+      const pure = Array.isArray(ins) && delta.every((d) => !d.delete) && (delta.length === 1 || (delta.length === 2 && delta[0].retain === len - ins.length));
+      const pg = this.pages[i];
+      const added = pure ? (ins as YStroke[]).map(this.derive) : [];
+      if (added.length && added.every((s) => canAppend(pg.layers, layerOf(s.layer, pg.layers), pg.strokes))) {
+        for (const s of added) this.renderer.append(this.item(s, pg));
         this.schedule();
         this.changed();
         return;
@@ -293,10 +306,24 @@ export class InkEngine {
       fitted: Math.abs(this.view.scale - (unbounded(this.setup) ? 1 : this.fitView().scale)) < 0.005 && this.view.angle === 0,
       pages: this.pages.length,
       setup: this.setup,
+      layers: this.page?.layers ?? [],
+      activeLayer: this.page ? this.layerFor(this.page).id : "base",
+      blocked: this.blocked,
     };
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser" | "maxFps">>) {
+  /** The layer new strokes go on, on a given page. */
+  layerFor(pg: PageView): Layer {
+    return pg.layers.find((l) => l.id === this.activeLayer) ?? pg.layers[pg.layers.length - 1];
+  }
+
+  /** Whether a stroke on this page can be erased or selected (its layer isn't locked). */
+  private editable(pg: PageView, s: Stroke): boolean {
+    const id = layerOf(s.layer, pg.layers);
+    return !pg.layers.find((l) => l.id === id)?.locked;
+  }
+
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser" | "maxFps" | "activeLayer">>) {
     Object.assign(this, patch);
     if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
@@ -375,8 +402,16 @@ export class InkEngine {
     return x1 >= 0 && y1 >= 0 && x0 <= (this.rect.width || innerWidth) && y0 <= (this.rect.height || innerHeight);
   }
 
-  private *items(): Generator<DrawItem> {
-    for (const pg of this.pages) if (this.visible(pg)) for (const s of pg.strokes) yield this.item(s, pg);
+  /** One group per visible layer of each visible page, so translucent layers composite as a whole. */
+  private *groups(): Generator<{ opacity: number; items: Iterable<DrawItem> }> {
+    for (const pg of this.pages) {
+      if (!this.visible(pg)) continue;
+      for (const l of pg.layers) {
+        if (l.hidden) continue;
+        const items = pg.strokes.filter((s) => layerOf(s.layer, pg.layers) === l.id).map((s) => this.item(s, pg));
+        if (items.length) yield { opacity: l.opacity, items };
+      }
+    }
   }
 
   private pageDraws(): PageDraw[] {
@@ -390,7 +425,7 @@ export class InkEngine {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     if (this.layerDirty || (this.viewStale && (this.active || this.erasing))) {
-      this.renderer.rebuild(this.pageDraws(), this.items());
+      this.renderer.rebuild(this.pageDraws(), this.groups());
       this.layerDirty = this.viewStale = false;
       clearTimeout(this.settle);
     }
@@ -478,6 +513,17 @@ export class InkEngine {
     const i = pageAt(this.pages.map((p) => p.rect), ...toWorld(this.view, ...this.local(e)));
     if (i < 0) return false;
     const page = this.pages[i];
+    const layer = this.layerFor(page);
+    const why = beginAllowed(layer);
+    if (why) {
+      this.blocked = why;
+      clearTimeout(this.blockTimer);
+      this.blockTimer = window.setTimeout(() => {
+        this.blocked = null;
+        this.changed();
+      }, 1500);
+      return true; // the pen-down is spent: no stroke, no pan
+    }
     const off = origin(page.rect);
     const def = this.brush ?? LEGACY[this.tool as keyof typeof LEGACY];
     const id = crypto.randomUUID();
@@ -491,6 +537,7 @@ export class InkEngine {
       size: this.size,
       pressure: this.pressure,
       points: [],
+      layer: layer.id,
       stamps: emitter.stamps,
       count: 0,
       bbox: emitter.bbox,
@@ -632,12 +679,13 @@ export class InkEngine {
     const [x0, y0] = toWorld(this.view, ...er.last);
     const [x1, y1] = toWorld(this.view, ...p);
     const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / rad));
-    const hits: [Y.Array<YStroke>, number, PageView][] = [];
+    const hits: [Y.Array<YStroke>, number, PageView][] = []; // index into pg.strokes (draw order)
     for (const pg of this.pages) {
       if (!this.visible(pg)) continue;
       const [ox, oy] = origin(pg.rect);
       for (let i = pg.strokes.length - 1; i >= 0; i--) {
         const s = pg.strokes[i];
+        if (!this.editable(pg, s)) continue;
         for (let k = 0; k <= steps; k++) {
           if (hitStroke(s, x0 - ox + ((x1 - x0) * k) / steps, y0 - oy + ((y1 - y0) * k) / steps, rad)) {
             hits.push([pg.y.get("strokes") as Y.Array<YStroke>, i, pg]);
@@ -649,8 +697,13 @@ export class InkEngine {
     er.last = p;
     if (!hits.length) return;
     if (er.mode === "stroke") {
-      // Descending per page, so each index is still valid when its turn comes.
-      this.doc.ydoc.transact(() => hits.forEach(([arr, i]) => arr.delete(i, 1)), LOCAL);
+      // Draw order isn't array order once there are layers: find each stored map, then delete by its index.
+      this.doc.ydoc.transact(() => {
+        for (const [arr, i, pg] of hits) {
+          const at = arr.toArray().findIndex((m) => this.derived.get(m) === pg.strokes[i]);
+          if (at >= 0) arr.delete(at, 1);
+        }
+      }, LOCAL);
       return;
     }
     for (const [arr, i, pg] of hits) {
@@ -664,6 +717,7 @@ export class InkEngine {
       const pieces = runs.map((points) =>
         buildStroke({
           id: crypto.randomUUID(), brush: s.brush, def: s.def, color: s.color, size: s.size, pressure: s.pressure, points,
+          layer: s.layer, opacity: s.opacity, shape: undefined,
           seed: s.seed ?? s.id,
           skip: (s.skip ?? 0) + (spacing > 0 ? Math.round(arcTo(s.points, points[0], points[1]) / spacing) : 0),
         }),
