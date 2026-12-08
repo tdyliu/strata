@@ -29,13 +29,30 @@
     };
   });
 
-  // Every edit re-emits the strokes from their stored points, the same path a restyled note uses.
+  // Every edit re-emits the strokes from their stored points onto a fresh page, so slider
+  // ticks don't pile up history (the doc keeps everything it ever held).
   $effect(() => {
     const d = $state.snapshot(def) as BrushDef;
     if (!engine) return;
     engine.set({ brush: d, size: d.size.default, color, pressure });
-    const ids = doc.strokes(0).map((m) => String(m.get("id")));
-    if (ids.length) doc.restyle(0, ids, { brush: useBrush(doc.ydoc, d), size: d.size.default, color });
+    const old = doc.strokes(0).toArray();
+    if (!old.length) return;
+    const fresh = blank();
+    const key = useBrush(fresh.ydoc, d);
+    fresh.strokes(0).push(
+      old.map((m) => {
+        const c = m.clone();
+        c.set("brush", key);
+        c.set("size", d.size.default);
+        c.set("color", color);
+        return c;
+      }),
+    );
+    fresh.undo.clear();
+    const prev = doc;
+    doc = fresh;
+    engine.load(doc);
+    prev.destroy();
   });
 
   function clear() {

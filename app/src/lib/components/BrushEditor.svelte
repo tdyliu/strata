@@ -170,17 +170,17 @@
 
       <details>
         <summary>Size and opacity</summary>
-        {@render range("Smallest size", def.size.min, 0.5, 200, 0.5, (d, v) => {
+        {@render range("Smallest size", def.size.min, 0.1, 200, 0.1, (d, v) => {
           d.size.min = v;
           d.size.max = Math.max(d.size.max, v);
           d.size.default = Math.max(d.size.default, v);
         })}
-        {@render range("Largest size", def.size.max, 0.5, 200, 0.5, (d, v) => {
+        {@render range("Largest size", def.size.max, 0.1, 200, 0.1, (d, v) => {
           d.size.max = v;
           d.size.min = Math.min(d.size.min, v);
           d.size.default = Math.min(d.size.default, v);
         })}
-        {@render range("Default size", def.size.default, def.size.min, def.size.max, 0.5, (d, v) => (d.size.default = v))}
+        {@render range("Default size", def.size.default, def.size.min, def.size.max, 0.1, (d, v) => (d.size.default = v))}
         {@render range("Opacity", def.opacity, 0, 1, 0.01, (d, v) => (d.opacity = v))}
         {@render range("Flow", def.flow, 0, 1, 0.01, (d, v) => (d.flow = v))}
         <label class="row">

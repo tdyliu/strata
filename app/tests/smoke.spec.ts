@@ -247,6 +247,10 @@ test("editor change re-renders scratch pad", async ({ page }) => {
   await slider.focus();
   await page.keyboard.press("End");
   await expect.poll(height).toBeGreaterThan(before * 2);
+  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowLeft");
+  // Edits rebuild the throwaway page instead of piling up undo history on it.
+  const history = await page.evaluate(() => (window as unknown as { __strataScratch: { doc: { undo: { undoStack: unknown[] } } } }).__strataScratch.doc.undo.undoStack.length);
+  expect(history).toBeLessThanOrEqual(1);
   expect(errors).toEqual([]);
 });
 

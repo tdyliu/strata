@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { scrub } from "./precise";
+import { scrub, snapValue } from "./precise";
+
+describe("snapValue", () => {
+  it("snaps to the step and writes it the way the browser does", () => {
+    expect(snapValue(0.1 + 0.2, 0, 0.1)).toBe("0.3");
+    expect(snapValue(1.52, 0.1, 0.1)).toBe("1.5");
+    expect(snapValue(7, 0, 1)).toBe("7");
+    expect(snapValue(0.123, 0, 0.01)).toBe("0.12");
+  });
+});
 
 describe("scrub", () => {
   it("tracks the pointer 1:1 on the slider", () => {

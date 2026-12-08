@@ -12,6 +12,12 @@ export function scrub(value: number, delta: number, off: number, len: number, mi
   return Math.min(max, Math.max(min, value + ((delta * k) / Math.max(1, len)) * (max - min)));
 }
 
+/** `v` snapped to `min + k × step`, as a string with no float noise (like the browser's own value). */
+export function snapValue(v: number, min: number, step: number): string {
+  const places = Math.max(...[step, min].map((n) => (String(n).split(".")[1] ?? "").length));
+  return String(Number((min + Math.round((v - min) / step) * step).toFixed(places)));
+}
+
 /**
  * Svelte action for `<input type="range">`: the drag keeps going when the pointer leaves the slider,
  * and slows down the further away it goes. Keyboard use is unchanged. Fires `input` like a native drag.
@@ -36,9 +42,8 @@ export function precise(input: HTMLInputElement) {
   const range = () => [Number(input.min || 0), Number(input.max || 100)] as const;
 
   function set(v: number) {
-    const step = Number(input.step) || 1;
     const [min] = range();
-    const snapped = String(min + Math.round((v - min) / step) * step);
+    const snapped = snapValue(v, min, Number(input.step) || 1);
     if (snapped === input.value) return;
     input.value = snapped;
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -63,6 +68,7 @@ export function precise(input: HTMLInputElement) {
   }
   function move(e: PointerEvent) {
     if (e.pointerId !== id) return;
+    if (e.buttons === 0) return end(); // released somewhere we never heard about
     const g = geom(e);
     const [min, max] = range();
     value = scrub(value, g.main - last, g.off, g.len, min, max);
@@ -70,7 +76,9 @@ export function precise(input: HTMLInputElement) {
     set(value);
   }
   function up(e: PointerEvent) {
-    if (e.pointerId !== id) return;
+    if (e.pointerId === id) end();
+  }
+  function end() {
     id = null;
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
@@ -79,12 +87,14 @@ export function precise(input: HTMLInputElement) {
   input.addEventListener("pointermove", move);
   input.addEventListener("pointerup", up);
   input.addEventListener("pointercancel", up);
+  input.addEventListener("lostpointercapture", up); // capture taken away: stop scrubbing
   return {
     destroy() {
       input.removeEventListener("pointerdown", down);
       input.removeEventListener("pointermove", move);
       input.removeEventListener("pointerup", up);
       input.removeEventListener("pointercancel", up);
+      input.removeEventListener("lostpointercapture", up);
     },
   };
 }
