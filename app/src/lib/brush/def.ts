@@ -23,6 +23,8 @@ export interface BrushDef {
   /** image null = procedural noise. */
   grain: { image: string | null; strength: number; scale: number; mode: "moving" | "stamped" };
   dynamics: { size: Dyn; opacity: Dyn; flow: Dyn; hue: Dyn };
+  /** Extra radius at full tilt, as a fraction of radius. */
+  tiltWiden: number;
   /** streamline 0..1, lag in world units. */
   stabilizer: { streamline: number; lag: number };
   /** World-unit lengths. */
@@ -84,6 +86,7 @@ export function normalize(raw: unknown): BrushDef | null {
       mode: pick(grain.mode, ["moving", "stamped"] as const, "moving"),
     },
     dynamics: { size: dyn(dy.size), opacity: dyn(dy.opacity), flow: dyn(dy.flow), hue: dyn(dy.hue) },
+    tiltWiden: num(r.tiltWiden, 0, 2, 0),
     stabilizer: { streamline: num(stab.streamline, 0, 1, 0), lag: num(stab.lag, 0, 50, 0) },
     taper: { in: num(taper.in, 0, 200, 0), out: num(taper.out, 0, 200, 0) },
     size: { min, max, default: num(size.default, min, max, Math.min(max, Math.max(min, 4))) },

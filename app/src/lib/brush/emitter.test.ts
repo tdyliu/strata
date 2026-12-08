@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { MAX_STAMPS_PER_STROKE, normalize, type BrushDef } from "./def";
+import { STAMP_STRIDE, StampEmitter, emitAll } from "./emitter";
+
+const id = (p: number) => p;
+const def = (o: object = {}): BrushDef => normalize({ v: 1, ...o })!;
+/** POINT_STRIDE (x, y, p, tiltX, tiltY, t) points along a line. */
+function line(x0: number, y0: number, x1: number, y1: number, n: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    out.push(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0.6, 0, 0, i * 8);
+  }
+  return out;
+}
+const used = (e: StampEmitter) => Array.from(e.stamps.slice(0, e.count * STAMP_STRIDE));
+
+describe("StampEmitter v2", () => {
+  it("is deterministic per seed, including jitter and scatter", () => {
+    const d = def({ scatter: 1, jitter: { size: 0.5, opacity: 0.5, hue: 0.5, angle: 0.5 } });
+    const pts = line(0, 0, 80, 30, 20);
+    const a = emitAll(d, 10, id, "s1", pts);
+    expect(used(emitAll(d, 10, id, "s1", pts))).toEqual(used(a));
+    expect(used(emitAll(d, 10, id, "s2", pts))).not.toEqual(used(a));
+  });
+
+  it("a tap leaves a dot even with max taper and stabilizer", () => {
+    const d = def({ taper: { in: 200, out: 200 }, stabilizer: { streamline: 1, lag: 50 } });
+    const e = emitAll(d, 10, id, "s", [5, 5, 0.5, 0, 0, 0]);
+    expect(e.count).toBeGreaterThanOrEqual(1);
+    expect(e.stamps[2]).toBeGreaterThan(0);
+  });
+
+  it("spaces stamps by spacing × diameter", () => {
+    const e = emitAll(def({ spacing: 0.1 }), 10, id, "s", line(0, 0, 100, 0, 10));
+    for (let i = 1; i < e.count; i++) {
+      expect(e.stamps[i * STAMP_STRIDE] - e.stamps[(i - 1) * STAMP_STRIDE]).toBeCloseTo(1, 3);
+    }
+  });
+
+  it("never exceeds the stamp cap", () => {
+    const e = emitAll(def({ spacing: 0.02 }), 0.1, id, "s", line(0, 0, 1e6, 0, 1));
+    expect(e.count).toBeLessThanOrEqual(MAX_STAMPS_PER_STROKE);
+    expect(e.count).toBeGreaterThan(1000);
+  });
+
+  it("tapers both ends", () => {
+    const e = emitAll(def({ taper: { in: 20, out: 20 } }), 10, id, "s", line(0, 0, 200, 0, 40));
+    const r = (i: number) => e.stamps[i * STAMP_STRIDE + 2];
+    const mid = r(Math.floor(e.count / 2));
+    expect(r(0)).toBeLessThan(mid * 0.1);
+    expect(r(e.count - 1)).toBeLessThan(mid * 0.1);
+  });
+
+  it("lag trails the input until finish", () => {
+    const e = new StampEmitter(def({ stabilizer: { streamline: 0, lag: 10 } }), 4, id, "s");
+    for (let x = 0; x <= 30; x++) e.add(x, 0, 0.5, 0, 0, x * 8);
+    expect(e.stamps[(e.count - 1) * STAMP_STRIDE]).toBeLessThanOrEqual(20 + 1e-3);
+    e.finish();
+    expect(e.stamps[(e.count - 1) * STAMP_STRIDE]).toBeGreaterThan(29.5);
+  });
+
+  it("follow angle points along the stroke", () => {
+    const e = emitAll(def({ angle: { mode: "follow", deg: 0 } }), 10, id, "s", line(0, 0, 0, 50, 5));
+    expect(e.stamps[(e.count - 1) * STAMP_STRIDE + 4]).toBeCloseTo(Math.PI / 2, 3);
+  });
+
+  it("pressure size dynamics scale the radius", () => {
+    const d = def({ dynamics: { size: { input: "pressure", curve: { kind: "exp", k: 0 }, min: 0.2 } } });
+    const lo = emitAll(d, 10, id, "s", [0, 0, 0, 0, 0, 0]);
+    const hi = emitAll(d, 10, id, "s", [0, 0, 1, 0, 0, 0]);
+    expect(lo.stamps[2]).toBeCloseTo(1);
+    expect(hi.stamps[2]).toBeCloseTo(5);
+  });
+
+  it("clone is independent, including its random sequence", () => {
+    const d = def({ jitter: { size: 1, opacity: 0, hue: 0, angle: 0 } });
+    const pts = line(0, 0, 100, 0, 20);
+    const ref = emitAll(d, 10, id, "s", pts);
+    const e = new StampEmitter(d, 10, id, "s");
+    const half = Math.floor(pts.length / 12) * 6;
+    for (let i = 0; i < half; i += 6) e.add(pts[i], pts[i + 1], pts[i + 2], 0, 0, pts[i + 5]);
+    const c = e.clone();
+    c.add(500, 500, 1, 0, 0, 999);
+    for (let i = half; i < pts.length; i += 6) e.add(pts[i], pts[i + 1], pts[i + 2], 0, 0, pts[i + 5]);
+    e.finish();
+    expect(used(e)).toEqual(used(ref));
+  });
+
+  it("bbox contains every stamp disc", () => {
+    const e = emitAll(def({ scatter: 2 }), 10, id, "s", line(0, 0, 60, 40, 12));
+    for (let i = 0; i < e.count; i++) {
+      const [x, y, r] = e.stamps.slice(i * STAMP_STRIDE, i * STAMP_STRIDE + 3);
+      expect(x - r).toBeGreaterThanOrEqual(e.bbox[0]);
+      expect(y + r).toBeLessThanOrEqual(e.bbox[3]);
+    }
+  });
+});
