@@ -83,7 +83,7 @@
   // Drawing options from the library's options menu.
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
-    engine?.set({ penEraser: library.prefs.penEraser });
+    engine?.set({ penEraser: library.prefs.penEraser, maxFps: library.prefs.fps });
   });
   // Pen-down on the page closes the picker.
   $effect(() => {

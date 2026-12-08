@@ -4,6 +4,7 @@ import { StampEmitter } from "../brush/emitter";
 import { cutStroke } from "../brush/erase";
 import { IDENTITY, pan, pinch, rotateAt, screenBounds, toWorld, zoomAt, type Vec, type View } from "./camera";
 import { OneEuro } from "./filter";
+import { frameDue } from "./fps";
 import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
 import * as Y from "yjs";
 import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note";
@@ -116,6 +117,9 @@ export class InkEngine {
   private rect = new DOMRect();
   private pendingInput = -1;
   private frame = 0;
+  private lastFrame = 0;
+  /** Frame rate cap for panning and zooming; 0 = as fast as the display refreshes. */
+  maxFps = 0;
   private layerDirty = true;
   /** View moved since the last rebuild; the layer is being resampled. */
   private viewStale = false;
@@ -291,7 +295,7 @@ export class InkEngine {
     };
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "pressure" | "penEraser" | "maxFps">>) {
     Object.assign(this, patch);
     if (patch.pressure) this.curve = compile(patch.pressure);
     this.changed();
@@ -346,8 +350,18 @@ export class InkEngine {
   }
 
   private schedule() {
-    if (!this.frame) this.frame = requestAnimationFrame(() => this.render());
+    if (!this.frame) this.frame = requestAnimationFrame(this.tick);
   }
+
+  /** Animation frames honour the frame rate cap; pen ink presents from its events, uncapped. */
+  private tick = (t: number) => {
+    if (!frameDue(t, this.lastFrame, this.maxFps)) {
+      this.frame = requestAnimationFrame(this.tick);
+      return;
+    }
+    this.lastFrame = t;
+    this.render();
+  };
 
   private item(s: Stroke, pg: PageView): DrawItem {
     return { ...s, off: origin(pg.rect), clip: pg.rect };

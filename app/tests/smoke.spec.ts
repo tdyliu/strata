@@ -281,6 +281,34 @@ test("sliders keep sliding off the track, more slowly the further away", async (
   expect(off).toBeLessThan(on / 2);
 });
 
+test("frame rate option caps panning frames; default is uncapped", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const frames = () =>
+    page.evaluate(
+      () =>
+        new Promise<number>((done) => {
+          const e = (window as unknown as { __strata: { view: { x: number }; setView(v: object): void; renderer: { present(...a: unknown[]): void } } }).__strata;
+          const r = e.renderer, present = r.present.bind(r);
+          let n = 0;
+          r.present = (...a: unknown[]) => (n++, present(...a));
+          const v0 = e.view, t0 = performance.now();
+          const step = () => {
+            e.setView({ ...v0, x: v0.x + (performance.now() - t0) / 10 });
+            if (performance.now() - t0 < 1000) requestAnimationFrame(step);
+            else (r.present = present, done(n));
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+  const free = await frames();
+  await page.evaluate(() => (window as unknown as { __strataLibrary: { setPref(k: string, v: number): void } }).__strataLibrary.setPref("fps", 30));
+  const capped = await frames();
+  expect(free).toBeGreaterThan(45);
+  expect(capped).toBeLessThanOrEqual(32);
+  expect(capped).toBeGreaterThanOrEqual(20);
+});
+
 test("pen eraser end cuts by default; the option makes it delete whole strokes", async ({ page }) => {
   await page.goto("/");
   await page.waitForFunction(() => "__strata" in window);
