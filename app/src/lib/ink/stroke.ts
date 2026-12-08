@@ -2,6 +2,9 @@ import type { BrushDef } from "../brush/def";
 import { STAMP_STRIDE, emitAll } from "../brush/emitter";
 import { compile, type PressureSpec } from "./pressure";
 
+/** A snapped shape's parameters (narrowed in shapes.ts). */
+export type ShapeSpec = { kind: string } & Record<string, unknown>;
+
 /** Per input point: x, y (world), pressure, tiltX, tiltY (deg), t (ms since stroke start). */
 export const POINT_STRIDE = 6;
 
@@ -20,6 +23,12 @@ export interface Stroke {
   /** Jitter seed and stamps to skip, kept by pieces a partial erase cuts, so they keep the original's texture. */
   seed?: string;
   skip?: number;
+  /** Layer id; missing or unknown means the page's bottom layer. */
+  layer?: string;
+  /** Stroke opacity 0..1, multiplied with the brush's; missing means 1. */
+  opacity?: number;
+  /** Parameters of a snapped shape, kept while shapes stay editable. */
+  shape?: ShapeSpec;
   /** Derived render data: STAMP_STRIDE floats × count. Capsule nodes when `ribbon`. Not persisted. */
   stamps: Float32Array;
   count: number;
@@ -27,7 +36,7 @@ export interface Stroke {
   ribbon: boolean;
 }
 
-export type StrokeFields = Pick<Stroke, "id" | "brush" | "def" | "color" | "size" | "pressure" | "points" | "seed" | "skip">;
+export type StrokeFields = Pick<Stroke, "id" | "brush" | "def" | "color" | "size" | "pressure" | "points" | "seed" | "skip" | "layer" | "opacity" | "shape">;
 
 /** Derives a stroke's stamps from its points. The stroke id seeds jitter, so this is repeatable. */
 export function buildStroke(f: StrokeFields): Stroke {
