@@ -1,36 +1,362 @@
 <script lang="ts">
-  import { invoke, isTauri } from "@tauri-apps/api/core";
+  import "@fontsource-variable/atkinson-hyperlegible-next";
+  import { onMount } from "svelte";
+  import BrushSample from "$lib/components/BrushSample.svelte";
+  import { BRUSHES, type BrushId } from "$lib/ink/brushes";
+  import { InkEngine, type EngineState } from "$lib/ink/engine";
 
-  let info = $state("browser preview");
-  if (isTauri()) {
-    invoke<[string, number]>("format_info").then(([ext, v]) => (info = `.${ext} · format v${v}`));
-  }
+  const INKS = [
+    ["#22282A", "Graphite"],
+    ["#2450A8", "Cobalt"],
+    ["#C8412E", "Vermilion"],
+    ["#4F7A2E", "Moss"],
+    ["#C99A2E", "Ochre"],
+    ["#F2D43A", "Highlighter yellow"],
+  ] as const;
+  const BRUSH_IDS = Object.keys(BRUSHES) as BrushId[];
+
+  let canvas: HTMLCanvasElement;
+  let engine: InkEngine | undefined = $state();
+  let s: EngineState | undefined = $state();
+  let error = $state("");
+  let hud = $state(new URLSearchParams(location.search).has("hud"));
+  let lat = $state({ n: 0, p50: 0, p95: 0, max: 0 });
+
+  onMount(() => {
+    try {
+      engine = new InkEngine(canvas, (st) => (s = st));
+      s = engine.state;
+      (window as unknown as { __strata: InkEngine }).__strata = engine;
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F3") {
+        e.preventDefault();
+        hud = !hud;
+      } else if (!e.ctrlKey && !e.metaKey && engine && (e.key === "[" || e.key === "]")) {
+        engine.set({ size: Math.min(40, Math.max(1, engine.size + (e.key === "]" ? 1 : -1))) });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    const timer = setInterval(() => engine && hud && (lat = engine.latency.stats()), 500);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      clearInterval(timer);
+      engine?.destroy();
+    };
+  });
+
+  const zoom = $derived(s ? Math.round(s.view.scale * 100) : 100);
+  const degrees = $derived(s ? Math.round((s.view.angle * 180) / Math.PI) : 0);
 </script>
 
-<main>
-  <h1>Strata</h1>
-  <p data-testid="format-info">{info}</p>
-</main>
+<canvas bind:this={canvas} class="ink" data-testid="canvas"></canvas>
+
+{#if error}
+  <p class="error" role="alert">Drawing needs WebGL2, which this device didn't provide ({error}).</p>
+{/if}
+
+{#if s && engine}
+  <div class="chrome" class:drawing={s.drawing}>
+    <nav class="rail" aria-label="Tools">
+      <div class="group" role="group" aria-label="Brushes">
+        {#each BRUSH_IDS as id (id)}
+          <button
+            class="tool"
+            aria-pressed={s.tool === id}
+            aria-label={BRUSHES[id].label}
+            title={BRUSHES[id].label}
+            onclick={() => engine?.set({ tool: id })}
+          >
+            <BrushSample brush={id} color={s.color} size={s.size} />
+          </button>
+        {/each}
+        <button
+          class="tool"
+          aria-pressed={s.tool === "eraser"}
+          aria-label="Eraser"
+          title="Eraser (or flip the pen, or hold its side button)"
+          onclick={() => engine?.set({ tool: "eraser" })}
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M4 15.5 13.5 6a2 2 0 0 1 2.8 0l3.7 3.7a2 2 0 0 1 0 2.8L13 19.5H8L4 15.5Z M9 10.5l6.5 6.5 M8 19.5h12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="swatches" role="group" aria-label="Ink colour">
+        {#each INKS as [hex, name] (hex)}
+          <button
+            class="swatch"
+            style:--ink={hex}
+            aria-pressed={s.color === hex}
+            aria-label={name}
+            title={name}
+            onclick={() => engine?.set({ color: hex, tool: s?.tool === "eraser" ? "pen" : s?.tool })}
+          ></button>
+        {/each}
+      </div>
+
+      <label class="size">
+        <span class="dot" style:--d="{Math.min(s.size, 28)}px" style:--ink={s.color}></span>
+        <input
+          type="range"
+          min="1"
+          max="40"
+          step="1"
+          value={s.size}
+          aria-label="Brush size"
+          oninput={(e) => engine?.set({ size: +e.currentTarget.value })}
+        />
+      </label>
+    </nav>
+
+    <div class="history" role="group" aria-label="History">
+      <button class="tool" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!s.canUndo} onclick={() => engine?.undo()}>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
+      </button>
+      <button class="tool" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!s.canRedo} onclick={() => engine?.redo()}>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m15 14 5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3" /></svg>
+      </button>
+    </div>
+
+    {#if zoom !== 100 || degrees !== 0}
+      <button class="view" title="Reset view (Ctrl+0)" onclick={() => engine?.resetView()}>
+        <span>{zoom}%</span>{#if degrees !== 0}<span>{degrees}°</span>{/if}
+        <span class="sr">Reset view</span>
+      </button>
+    {/if}
+  </div>
+
+  {#if hud}
+    <output class="hud" data-testid="hud">
+      Input to GPU submit, last {lat.n} frames: median {lat.p50.toFixed(1)} ms, p95 {lat.p95.toFixed(1)} ms, worst
+      {lat.max.toFixed(1)} ms. Low-latency canvas {s.desynchronized ? "on" : "off"}. {s.strokes} strokes.
+    </output>
+  {/if}
+{/if}
 
 <style>
+  :global(:root) {
+    --paper: #f6f7f4;
+    --graphite: #22282a;
+    --slate: #7b8588;
+    --film: rgb(233 237 235 / 0.86);
+    --rule: #d3d9d7;
+    --strata: #1f6e78;
+    --shadow: 0 6px 24px rgb(34 40 42 / 0.12);
+    font-family: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+    font-size: 15px;
+    color: var(--graphite);
+  }
   :global(html, body) {
     margin: 0;
     height: 100%;
+    overflow: hidden;
     overscroll-behavior: none;
-    font-family: system-ui, sans-serif;
+    background: var(--paper);
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
   }
-  main {
-    height: 100vh;
+
+  .ink {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: none;
+  }
+
+  .chrome {
+    transition: opacity 200ms;
+  }
+  .chrome.drawing {
+    opacity: 0.25;
+    transition-duration: 120ms;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chrome {
+      transition: none;
+    }
+  }
+
+  .rail {
+    position: fixed;
+    left: max(12px, env(safe-area-inset-left));
+    top: 50%;
+    translate: 0 -50%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 6px;
+    border-radius: 22px;
+    background: var(--film);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--rule);
+    box-shadow: var(--shadow);
+    touch-action: none;
+  }
+  .group,
+  .history {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .history {
+    position: fixed;
+    top: max(12px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+    flex-direction: row;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--strata);
+    outline-offset: 2px;
+  }
+
+  .tool {
+    width: 48px;
+    height: 44px;
     display: grid;
-    place-content: center;
-    text-align: center;
+    place-items: center;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
   }
-  h1 {
+  .history .tool {
+    width: 44px;
+    background: var(--film);
+    backdrop-filter: blur(14px);
+  }
+  .tool[aria-pressed="true"] {
+    background: #fff;
+    box-shadow: inset 0 0 0 2px var(--strata);
+  }
+  .tool:disabled {
+    color: var(--slate);
+    opacity: 0.45;
+    cursor: default;
+  }
+  svg path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(2, 22px);
+    gap: 4px;
+    justify-content: center;
+    padding-top: 10px;
+    border-top: 1px solid var(--rule);
+  }
+  .swatch {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid var(--paper);
+    background: var(--ink);
+    box-shadow: 0 0 0 1px var(--rule);
+    position: relative;
+  }
+  /* Visible dot stays small; the hit area grows to 44 px. */
+  .swatch::after {
+    content: "";
+    position: absolute;
+    inset: -11px;
+  }
+  .swatch[aria-pressed="true"] {
+    box-shadow: 0 0 0 2px var(--strata);
+  }
+
+  .size {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--rule);
+  }
+  .dot {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+  }
+  .dot::before {
+    content: "";
+    width: var(--d);
+    height: var(--d);
+    min-width: 2px;
+    min-height: 2px;
+    border-radius: 50%;
+    background: var(--ink);
+  }
+  .size input {
+    writing-mode: vertical-lr;
+    direction: rtl;
+    height: 120px;
+    width: 44px;
     margin: 0;
-    font-weight: 600;
-    letter-spacing: -0.02em;
+    accent-color: var(--strata);
   }
-  p {
-    opacity: 0.6;
+
+  .view {
+    position: fixed;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    min-height: 44px;
+    padding: 0 14px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    border: 1px solid var(--rule);
+    border-radius: 22px;
+    background: var(--film);
+    backdrop-filter: blur(14px);
+    font-variant-numeric: tabular-nums;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .hud {
+    position: fixed;
+    left: 50%;
+    bottom: 12px;
+    translate: -50% 0;
+    max-width: min(62ch, calc(100vw - 24px));
+    padding: 8px 14px;
+    border-radius: 12px;
+    background: var(--graphite);
+    color: var(--paper);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .error {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    height: fit-content;
+    max-width: 40ch;
+    text-align: center;
   }
 </style>

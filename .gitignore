@@ -12,3 +12,4 @@ app/src-tauri/gen/schemas/
 graphify-out/
 test-results/
 playwright-report/
+.claude/
