@@ -413,3 +413,39 @@ test("right-click opens the tool wheel", async ({ page }) => {
   await expect(wheel).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { __strata: { tool: string } }).__strata.tool)).toBe("lasso");
 });
+
+test("open a PDF, draw, export a Universal PDF", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
+  const { PDFDocument, StandardFonts } = await import("pdf-lib");
+  const src = await PDFDocument.create();
+  const p = src.addPage([612, 792]);
+  p.drawText("Worksheet", { x: 72, y: 700, size: 24, font: await src.embedFont(StandardFonts.Helvetica) });
+  const bytes = [...(await src.save())];
+
+  await page.goto("/");
+  await expect(page.getByTestId("canvas")).toBeVisible();
+  await page.waitForFunction(() => "__strataTabs" in window);
+  await page.evaluate(async (b) => {
+    const tabs = (window as unknown as { __strataTabs: { openPdf(path: string, bytes: Uint8Array): Promise<void> } }).__strataTabs;
+    await tabs.openPdf("Worksheet.pdf", new Uint8Array(b));
+  }, bytes);
+  await expect(page.getByRole("button", { name: "Select text" })).toBeVisible();
+
+  await page.mouse.move(400, 300);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i++) await page.mouse.move(400 + i * 10, 300 + Math.sin(i / 3) * 40);
+  await page.mouse.up();
+  expect(await strokes(page)).toBe(1);
+
+  await page.keyboard.press("Control+E");
+  const sheet = page.getByRole("dialog", { name: /^Export/ });
+  await sheet.getByText("Universal PDF").click();
+  const [download] = await Promise.all([page.waitForEvent("download"), sheet.getByRole("button", { name: "Export…" }).click()]);
+  expect(download.suggestedFilename()).toBe("Worksheet.pdf");
+  const out = await (await download.createReadStream()).toArray();
+  const pdf = Buffer.concat(out);
+  expect(pdf.length).toBeGreaterThan(500);
+  expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+  expect(errors).toEqual([]);
+});

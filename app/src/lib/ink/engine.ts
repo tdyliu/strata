@@ -158,7 +158,7 @@ export class InkEngine {
   penButton: "erase-cut" | "erase-whole" | "lasso" | "none" = "erase-cut";
   color = "#22282A";
   size = 4;
-  /** New strokes' opacity, 0.05–1; multiplies the brush's own. */
+  /** New strokes' opacity, 0.05–1; multiplies the brush's own. */
   opacity = 1;
   /** Treat as immutable: replace via set({ pressure }) so the compiled curve stays in step. */
   pressure: PressureSpec = DEFAULT_PRESSURE;

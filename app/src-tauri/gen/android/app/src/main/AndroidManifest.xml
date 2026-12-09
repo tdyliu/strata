@@ -31,6 +31,15 @@
                 <data android:scheme="file" />
                 <data android:mimeType="application/vnd.strata.notes+zip" />
             </intent-filter>
+            <!-- Open with: PDFs, to annotate and fill in. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -48,6 +57,7 @@
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/vnd.strata.notes+zip" />
+                <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
 

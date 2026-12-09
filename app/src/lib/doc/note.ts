@@ -488,7 +488,7 @@ export function fromY(m: YStroke): Stroke {
   });
 }
 
-/** Brush snapshots: hash → BrushDef JSON. Not undo-tracked: a snapshot outliving its strokes is harmless. */
+/** Brush snapshots: hash → BrushDef JSON. Not undo-tracked: a snapshot outliving its strokes is harmless. */
 const brushes = (doc: Y.Doc) => doc.getMap<string>("brushes");
 
 /** Pages copied out of a note with the brush snapshots they need. */
@@ -509,7 +509,7 @@ export function noteAssets(doc: Y.Doc): string[] {
   return [...out];
 }
 
-/** Resolves a stroke's brush key: v0.3 id → legacy brush; hash → its snapshot; missing or corrupt → legacy pen. */
+/** Resolves a stroke's brush key: v0.3 id → legacy brush; hash → its snapshot; missing or corrupt → legacy pen. */
 export function brushOf(doc: Y.Doc, key: string): BrushDef {
   if (Object.hasOwn(LEGACY, key)) return LEGACY[key as keyof typeof LEGACY];
   const json = brushes(doc).get(key);

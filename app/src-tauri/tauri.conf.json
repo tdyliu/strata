@@ -41,6 +41,16 @@
         "mimeType": "application/vnd.strata.notes+zip",
         "role": "Editor",
         "rank": "Owner"
+      },
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF",
+        "description": "PDF document",
+        "mimeType": "application/pdf",
+        "role": "Editor",
+        "rank": "Alternate"
       }
     ]
   },

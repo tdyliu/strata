@@ -242,8 +242,8 @@
         <span class="count">{selected.length ? `${selected.length} selected` : `Page ${current + 1} of ${ids.length}`}</span>
         <button class="quiet" disabled={!paged} onclick={add}>Add page</button>
         <button class="quiet" disabled={!paged} onclick={duplicate}>Duplicate</button>
-        <button class="quiet" disabled={!paged} title="Rotate left" aria-label="Rotate left" onclick={() => doc.rotatePages(targets, -1)}>⟲</button>
-        <button class="quiet" disabled={!paged} title="Rotate right" aria-label="Rotate right" onclick={() => doc.rotatePages(targets, 1)}>⟳</button>
+        <button class="quiet" disabled={!paged} title="Rotate left" aria-label="Rotate left" onclick={() => doc.rotatePages(targets, -1)}>⟲</button>
+        <button class="quiet" disabled={!paged} title="Rotate right" aria-label="Rotate right" onclick={() => doc.rotatePages(targets, 1)}>⟳</button>
         <button class="quiet" disabled={!paged || targets.length >= ids.length} onclick={() => (moving = true)}>Move to note…</button>
         {#if onexport}<button class="quiet" onclick={() => onexport(targets)}>Export…</button>{/if}
         <button class="quiet danger" disabled={targets.length >= ids.length} onclick={remove}>Delete</button>

@@ -27,7 +27,7 @@ interface Prefs {
   shapesEditable: boolean;
   /** The tool rail's window edge, and whether it is shrunk to the active brush. */
   rail: { edge: "left" | "right" | "top" | "bottom"; collapsed: boolean; scale?: number };
-  /** Size of every control and panel (not the ink), 0.8–1.5. */
+  /** Size of every control and panel (not the ink), 0.8–1.5. */
   uiScale: number;
   /** Ways to open the tool wheel. */
   wheelHold: boolean;

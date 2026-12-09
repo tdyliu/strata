@@ -25,7 +25,7 @@ export interface Exporter {
   label: string;
   /** File extension, without the dot. */
   ext: string;
-  /** One file per page (PNG, SVG…) rather than one for the whole note. */
+  /** One file per page (PNG, SVG…) rather than one for the whole note. */
   perPage: boolean;
   /** Simple options the sheet draws (a choice or a switch). */
   fields?: OptionField[];
