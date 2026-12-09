@@ -11,7 +11,8 @@
     if (tab.saving || (native && tab.dirty && tab.autosave)) return { kind: "saving", text: "Saving…" } as const;
     if (!tab.path) return { kind: "none", text: tab.autosave ? "Not saved yet" : "Not saved yet. Autosave is off" } as const;
     if (tab.dirty) return { kind: "dirty", text: "Unsaved changes" } as const;
-    return { kind: "saved", text: tab.autosave ? "Saved. Autosave is on" : "Saved" } as const;
+    const as = tab.kind === "pdf" ? " as a Strata PDF" : "";
+    return { kind: "saved", text: tab.autosave ? `Saved${as}. Autosave is on` : `Saved${as}` } as const;
   });
 </script>
 
@@ -42,6 +43,8 @@
   {#if open}
     <div class="menu" role="dialog" aria-label="Save status">
       <p>{status.text}</p>
+      {#if tab.error}<p class="note" role="alert">{tab.error}</p>{/if}
+      {#if tab.notice}<p class="note">{tab.notice}</p>{/if}
       <label class="switch">
         <span>Autosave</span>
         <input
@@ -143,5 +146,10 @@
   }
   .menu button:hover {
     background: #fff;
+  }
+  .menu p.note {
+    max-width: 260px;
+    color: var(--slate);
+    font-size: 14px;
   }
 </style>

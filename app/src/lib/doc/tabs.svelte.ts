@@ -10,6 +10,15 @@ import { pdfToNote } from "../pdf/import";
 import { PdfPasswordError } from "../pdf/pdfjs";
 import { addSource, rememberPassword } from "../pdf/bg";
 import { sha256 } from "../brush/assets";
+import type { Ask } from "../components/AskDialog.svelte";
+import type { PdfMode } from "../export/pdf";
+
+/** A PDF save choice from the mode chooser. */
+export interface PdfChoice {
+  mode: PdfMode;
+  dpi: 150 | 300 | 600;
+}
+export const PASSWORD_NOTICE = "Saved without the password. Strata can't write password-protected PDFs yet.";
 
 const APP_VERSION = "0.3.0";
 const AUTOSAVE_MS = 2000;
@@ -57,6 +66,12 @@ export interface Tab {
   lastSnapshot: number;
   timer: number;
   error: string;
+  /** A one-time note for the save-status menu (how a file opened or saved). */
+  notice: string;
+  /** Opened with a password: the first save says it isn't kept. */
+  wasLocked: boolean;
+  /** Redaction answered "Save anyway" (true), or Cancel, which pauses autosave ("hold"). */
+  redact: false | true | "hold";
 }
 
 export type CloseChoice = "save" | "discard" | "cancel";
@@ -69,6 +84,10 @@ export class Tabs {
   confirming: { tab: Tab; resolve: (c: CloseChoice) => void } | null = $state(null);
   /** Set while a PDF's password is asked for; null resolves as Cancel. */
   passwordAsk: { name: string; wrong: boolean; resolve: (pw: string | null) => void } | null = $state(null);
+  /** A question for the AskDialog (the redaction warning). */
+  ask: Ask | null = $state(null);
+  /** Set while the PDF save mode is chosen; null resolves as Cancel. */
+  pdfAsk: { mode: PdfMode; resolve: (c: PdfChoice | null) => void } | null = $state(null);
   /** Called when the active tab changes, so the engine can show it and the old tab keep its view. */
   onActivate: (next: Tab, prev: Tab | undefined) => void = () => {};
   /** Called when the last tab closes (the page shows the library). */
@@ -96,6 +115,9 @@ export class Tabs {
       lastSnapshot: 0,
       timer: 0,
       error: "",
+      notice: "",
+      wasLocked: false,
+      redact: false,
     };
   }
 
@@ -206,9 +228,9 @@ export class Tabs {
     let password: string | undefined;
     for (;;) {
       try {
-        const { doc, files } = await pdfToNote(bytes, { template: this.templateFor(path), password });
+        const { doc, files, notice } = await pdfToNote(bytes, { template: this.templateFor(path), password });
         if (password) rememberPassword(await sha256(bytes), password);
-        this.add(doc, { kind: "pdf", path, title: name, files });
+        this.add(doc, { kind: "pdf", path, title: name, files, notice: notice ?? "", wasLocked: !!password });
         this.remember(path);
         return;
       } catch (e) {
@@ -277,7 +299,7 @@ export class Tabs {
   /** Writes the tab to its file. A new note goes to the default notes folder; only `as` asks where. */
   async save(tab: Tab, as = false): Promise<boolean> {
     if (!io.native) return false;
-    if (tab.kind === "pdf") return false; // PDF saving: phase 6a task 14
+    if (tab.kind === "pdf") return this.savePdf(tab, as);
     let path = tab.path;
     if (!path && !as) path = await io.newNotePath(tab.title, tab.folder);
     if (!path || as) {
@@ -299,7 +321,12 @@ export class Tabs {
   }
 
   private async autosave(tab: Tab) {
-    if (!this.list.includes(tab) || !tab.dirty || tab.kind === "pdf") return;
+    if (!this.list.includes(tab) || !tab.dirty) return;
+    if (tab.kind === "pdf") {
+      // Waits for the redaction answer; after Cancel only an explicit save asks again.
+      if (tab.autosave && tab.path && tab.redact !== "hold" && !tab.saving) await this.save(tab);
+      return;
+    }
     if (tab.saving) {
       // One write at a time, or a new note could claim two filenames.
       tab.timer = window.setTimeout(() => this.autosave(tab), AUTOSAVE_MS);
@@ -314,6 +341,90 @@ export class Tabs {
       await this.write(tab, tab.recovery, false);
       tab.dirty = true; // still not in a file of the user's
     }
+  }
+
+  /**
+   * A PDF tab: Save writes a Strata PDF over its file; Save a copy as… asks for a .pdf (and its
+   * mode) or a .strata note (the tab becomes that note). Universal and redacted copies never
+   * replace the open file.
+   */
+  private async savePdf(tab: Tab, as: boolean): Promise<boolean> {
+    if (!as && tab.path) return (await this.redactCheck(tab)) && this.writePdf(tab, tab.path, { mode: "strata", dpi: 300 });
+    const path = await saveDialog({ defaultPath: `${tab.title} copy.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }, ...FILTERS] });
+    if (!path) return false;
+    if (/\.strata$/i.test(path)) {
+      if (!(await this.write(tab, path, true))) return false;
+      Object.assign(tab, { kind: "note", path, title: io.titleFromPath(path) });
+      this.persist();
+      this.remember(path);
+      return true;
+    }
+    const choice = await this.choosePdf(tab.doc.hasRedaction() ? "redact" : "strata");
+    if (!choice) return false;
+    if (choice.mode !== "strata" && path === tab.path) {
+      tab.error = "A Universal or redacted copy can't replace the PDF you're editing. Choose another name.";
+      return false;
+    }
+    if (choice.mode === "strata" && !(await this.redactCheck(tab))) return false;
+    return this.writePdf(tab, path, choice);
+  }
+
+  /** Asks for a PDF mode and resolution. */
+  choosePdf(mode: PdfMode): Promise<PdfChoice | null> {
+    return new Promise((resolve) => (this.pdfAsk = { mode, resolve: (c) => ((this.pdfAsk = null), resolve(c)) }));
+  }
+
+  private async writePdf(tab: Tab, path: string, c: PdfChoice): Promise<boolean> {
+    const rev = tab.rev;
+    tab.saving = true;
+    try {
+      const { buildPdf } = await import("../export/pdf");
+      await io.writeBytes(path, await buildPdf(tab.doc, tab.files, c.mode, { title: tab.title, dpi: c.dpi }));
+    } catch (e) {
+      tab.error = `Couldn't save ${tab.title}: ${e}`;
+      return false;
+    } finally {
+      tab.saving = false;
+    }
+    tab.error = "";
+    if (c.mode !== "strata") return true; // a copy: the tab stays on its file
+    if (path !== tab.path) {
+      tab.path = path;
+      tab.title = io.titleFromPath(path);
+      this.persist();
+      this.remember(path);
+    }
+    if (rev === tab.rev) tab.dirty = false;
+    if (tab.wasLocked) {
+      tab.wasLocked = false;
+      tab.notice = PASSWORD_NOTICE;
+    }
+    return true;
+  }
+
+  /**
+   * Redaction marks in a Strata PDF only hide what's under them. Asks once per tab session;
+   * "Save a redacted copy…" goes on to the save-copy chooser, which picks Flatten & redact.
+   */
+  private async redactCheck(tab: Tab): Promise<boolean> {
+    if (tab.redact === true || !tab.doc.hasRedaction()) return true;
+    if (this.ask) return false; // already asking
+    const answer = await new Promise<string | null>((resolve) => {
+      this.ask = {
+        title: "Redaction marks only cover the content",
+        body: "It's still in the file underneath.",
+        confirm: "Save anyway",
+        alt: "Save a redacted copy…",
+        resolve: (a) => ((this.ask = null), resolve(a)),
+      };
+    });
+    if (answer === "") {
+      tab.redact = true;
+      return true;
+    }
+    tab.redact = "hold";
+    if (answer === "alt") void this.save(tab, true);
+    return false;
   }
 
   private async write(tab: Tab, path: string, snapshot: boolean): Promise<boolean> {

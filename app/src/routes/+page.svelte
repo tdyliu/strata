@@ -19,6 +19,8 @@
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
   import PasswordDialog from "$lib/components/PasswordDialog.svelte";
+  import PdfSaveDialog from "$lib/components/PdfSaveDialog.svelte";
+  import AskDialog from "$lib/components/AskDialog.svelte";
   import { syncCacheCap } from "$lib/pdf/bg";
   import Library from "$lib/components/Library.svelte";
   import PageManager from "$lib/components/PageManager.svelte";
@@ -384,6 +386,8 @@
 <div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>
 <CloseDialog {tabs} />
 <PasswordDialog {tabs} />
+<PdfSaveDialog ask={tabs.pdfAsk} />
+<AskDialog ask={tabs.ask} />
 {#if showShortcuts}
   <ShortcutsPanel onclose={() => (showShortcuts = false)} />
 {/if}
