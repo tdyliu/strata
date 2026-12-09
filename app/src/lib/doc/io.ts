@@ -58,6 +58,35 @@ export async function writeNote(path: string, d: FileData): Promise<void> {
   await invoke("save_document", frame(d, path));
 }
 
+/** Any file's bytes: a PDF, an image. Paths or Android content URIs. */
+export async function readBytes(path: string): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>("read_bytes", { path }));
+}
+
+/** Writes a whole file (atomically for plain paths). Body: [u32 LE path length][path][bytes]. */
+export async function writeBytes(path: string, bytes: Uint8Array): Promise<void> {
+  const p = new TextEncoder().encode(path);
+  const out = new Uint8Array(4 + p.length + bytes.length);
+  new DataView(out.buffer).setUint32(0, p.length, true);
+  out.set(p, 4);
+  out.set(bytes, 4 + p.length);
+  await invoke("write_bytes", out);
+}
+
+/** Writes a zip of `[name, bytes, stored]` entries, in order (OpenRaster wants `mimetype` first and stored). */
+export async function writeZip(path: string, entries: [string, Uint8Array, boolean][]): Promise<void> {
+  const header = new TextEncoder().encode(JSON.stringify({ path, entries: entries.map(([n, b, s]) => [n, b.length, s]) }));
+  const out = new Uint8Array(4 + header.length + entries.reduce((n, [, b]) => n + b.length, 0));
+  new DataView(out.buffer).setUint32(0, header.length, true);
+  out.set(header, 4);
+  let at = 4 + header.length;
+  for (const [, b] of entries) {
+    out.set(b, at);
+    at += b.length;
+  }
+  await invoke("write_zip", out);
+}
+
 export const recoveryDir = () => invoke<string>("recovery_dir");
 export const listRecovery = () => invoke<string[]>("list_recovery");
 export const discardRecovery = (path: string) => invoke<void>("discard_recovery", { path });

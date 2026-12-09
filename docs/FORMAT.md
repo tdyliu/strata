@@ -1,6 +1,6 @@
 # `.strata` file format
 
-_Format version 3. Implemented in `crates/strata-format` (container) and `app/src/lib/doc/note.ts` (document model)._
+_Format version 4. Implemented in `crates/strata-format` (container) and `app/src/lib/doc/note.ts` (document model)._
 
 ## Container
 
@@ -21,7 +21,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 
 ```json
 {
-  "formatVersion": 3,
+  "formatVersion": 4,
   "appVersion": "0.2.0",
   "title": "Field notes",
   "pages": ["7f0c…", "…"],
@@ -38,6 +38,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 - Older manifests are migrated step by step in `strata_format::migrate` before parsing. Version 1 is the first.
 - Version 2 (v0.4) adds the `brushes` map and brush images. Version 1 needs no conversion: its brush ids `pen`, `pencil` and `marker` read as the legacy brushes.
 - Version 3 (v0.5) adds page layers and the stroke keys `layer`, `opacity` and `shape`. Version 2 needs no conversion: a page without `layers` has one implicit layer (`"base"`), and strokes without `layer` belong to it.
+- Version 4 (v0.6) adds page backgrounds (`bg`), per-page sizes (`w`, `h`), page rotation (`rotate`), form values (`fields`) and highlights (`marks`). Version 3 needs no conversion: all are optional.
 - Saving always writes the current version.
 
 ## Document model (`doc.yjs`)
@@ -52,9 +53,15 @@ setup: Y.Map                (absent before v0.3: read as an infinite canvas)
   color: "#RRGGBB"          paper colour
   template: string          template id for new pages
 brushes: Y.Map<string>    brush key -> brush definition JSON (see "Brushes")
+fields: Y.Map             PDF form field name -> value (string, or boolean for checkboxes)
 pages: Y.Array<Y.Map>
   id: string (UUID)
   template: string          "blank" | "lined" | "grid" | "dots" | "cornell" | "music" | a plugin's id; absent = blank
+  bg?: { kind: "pdf", asset, index } | { kind: "image", asset }
+                            page background; asset is the sha-256 of `assets/<sha>.pdf|png|jpg`, index the PDF page (0-based)
+  w?, h?: number            the page's own size (world units), unrotated; absent = from setup
+  rotate?: 0 | 90 | 180 | 270   clockwise; the shown size swaps w and h at 90 and 270
+  marks?: Y.Array<Y.Map>    text highlights: id, quads (8 numbers per quad, page-local, PDF QuadPoints order), color, text
   layers?: Y.Array<Y.Map>   bottom to top; absent = one implicit layer { id: "base", name: "Layer 1" }
     id: string, name: string, hidden: boolean, locked: boolean, opacity: number (0..1)
   strokes: Y.Array<Y.Map>   drawn layer by layer (bottom first), then in array order
