@@ -37,6 +37,8 @@ export interface BrushDef {
   buildup: boolean;
   blend: "normal" | "multiply";
   eraser: null | "stroke" | "partial";
+  /** Redaction marker: always black, opaque; its marks are burned in by "Flatten & redact". */
+  redact: boolean;
 }
 
 export const MAX_STAMPS_PER_STROKE = 200_000;
@@ -99,6 +101,7 @@ export function normalize(raw: unknown): BrushDef | null {
     buildup: r.buildup === true,
     blend: pick(r.blend, ["normal", "multiply"] as const, "normal"),
     eraser: pick(r.eraser, [null, "stroke", "partial"] as const, null),
+    redact: r.redact === true,
   };
 }
 
@@ -117,7 +120,9 @@ function canonical(v: unknown): string {
  * it only dedupes snapshots inside one note.
  */
 export function brushHash(def: BrushDef): string {
-  const s = canonical(def);
+  // `redact` joins the hash only when set, so brushes from before it keep their keys.
+  const { redact, ...rest } = def;
+  const s = canonical(redact ? def : rest);
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);

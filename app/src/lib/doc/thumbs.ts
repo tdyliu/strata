@@ -2,7 +2,9 @@ import { LEGACY } from "../brush/defaults";
 import { brushOf } from "./note";
 import type * as Y from "yjs";
 import { POINT_STRIDE } from "../ink/stroke";
-import { pageSize, type Setup } from "./paper";
+import { pageSizeOf, type Setup } from "./paper";
+import { readBg } from "./background";
+import { bgBitmapReady } from "../pdf/bg";
 import { ruleColor, template } from "./templates";
 import type { YStroke } from "./note";
 
@@ -18,7 +20,7 @@ function points(m: YStroke): Float32Array {
 
 /** World rectangle a thumbnail shows: the page, or for unbounded paper the ink plus a margin. */
 export function thumbBounds(page: Y.Map<unknown>, setup: Setup): { x: number; y: number; w: number; h: number } {
-  const [pw, ph] = pageSize(setup);
+  const [pw, ph] = pageSizeOf(setup, page);
   // Paged notes show the page; an endless page shows its first screenful.
   if (setup.paper !== "infinite") return { x: 0, y: 0, w: pw, h: ph };
   let x0 = Infinity;
@@ -45,7 +47,7 @@ export function thumbBounds(page: Y.Map<unknown>, setup: Setup): { x: number; y:
 }
 
 /** Draws a page (paper, template ruling, ink) into ctx at `scale` CSS px per world unit. */
-export function drawPage(ctx: Ctx, page: Y.Map<unknown>, setup: Setup, scale: number) {
+export function drawPage(ctx: Ctx, page: Y.Map<unknown>, setup: Setup, scale: number, bg?: CanvasImageSource | null) {
   const b = thumbBounds(page, setup);
   const W = b.w * scale;
   const H = b.h * scale;
@@ -54,6 +56,10 @@ export function drawPage(ctx: Ctx, page: Y.Map<unknown>, setup: Setup, scale: nu
   ctx.fillRect(0, 0, W, H);
   ctx.scale(scale, scale);
   ctx.translate(-b.x, -b.y);
+  if (bg) {
+    const [pw, ph] = pageSizeOf(setup, page);
+    ctx.drawImage(bg, 0, 0, pw, ph);
+  }
   drawRuling(ctx, template(page.get("template") as string | undefined), setup, b, scale);
   ctx.lineCap = ctx.lineJoin = "round";
   for (const m of (page.get("strokes") as Y.Array<YStroke>).toArray()) {
@@ -135,13 +141,16 @@ export async function pageThumb(page: Y.Map<unknown>, setup: Setup): Promise<Uin
   const strokes = page.get("strokes") as Y.Array<YStroke> | undefined;
   if (!strokes) return new Uint8Array(); // page deleted while an earlier await was pending
   const last = strokes.length ? strokes.get(strokes.length - 1).get("id") : "";
-  const key = `${strokes.length}|${last}|${page.get("template")}|${JSON.stringify(setup)}`;
+  const bg = readBg(page);
+  const rotate = Number(page.get("rotate")) || 0;
+  const key = `${strokes.length}|${last}|${page.get("template")}|${JSON.stringify(setup)}|${JSON.stringify(bg)}|${rotate}`;
   const hit = cache.get(page);
   if (hit?.key === key) return hit.png;
   const b = thumbBounds(page, setup);
   const scale = (THUMB_W * 2) / b.w;
   const c = new OffscreenCanvas(Math.round(b.w * scale), Math.round(b.h * scale));
-  drawPage(c.getContext("2d")!, page, setup, scale);
+  const bmp = bg ? await bgBitmapReady({ ...bg, rotate }, c.width) : null;
+  drawPage(c.getContext("2d")!, page, setup, scale, bmp);
   const png = new Uint8Array(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
   cache.set(page, { key, png });
   return png;

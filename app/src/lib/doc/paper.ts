@@ -73,6 +73,36 @@ export function layout(s: Setup, count: number, bottom = 0): Rect[] {
   return Array.from({ length: count }, (_, i) => ({ x: 0, y: i * (h + GAP), w, h }));
 }
 
+/** A page's own size, valid range as for custom paper. */
+const ownSize = (v: unknown) => typeof v === "number" && v >= 50 && v <= 20000;
+
+/**
+ * The size a page shows at: its own `w`/`h` (pages with a background carry them), swapped when
+ * rotated a quarter turn; otherwise the setup's page size.
+ */
+export function pageSizeOf(s: Setup, page: { get(k: string): unknown }): [number, number] {
+  const w = page.get("w");
+  const h = page.get("h");
+  if (!ownSize(w) || !ownSize(h)) return pageSize(s);
+  const r = page.get("rotate");
+  return r === 90 || r === 270 ? [h as number, w as number] : [w as number, h as number];
+}
+
+/**
+ * Page rectangles for pages of their own sizes, stacked top to bottom and centred on one axis
+ * so narrow and wide pages line up. Infinite and endless paper are laid out as by `layout`.
+ */
+export function layoutPages(s: Setup, sizes: [number, number][], bottom = 0): Rect[] {
+  if (unbounded(s) || s.paper === "endless") return layout(s, sizes.length, bottom);
+  const widest = Math.max(0, ...sizes.map(([w]) => w));
+  let y = 0;
+  return sizes.map(([w, h]) => {
+    const r = { x: (widest - w) / 2, y, w, h };
+    y += h + GAP;
+    return r;
+  });
+}
+
 /** Index of the page containing (x, y), or -1 over the gap between pages. */
 export function pageAt(rects: Rect[], x: number, y: number): number {
   return rects.findIndex((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);

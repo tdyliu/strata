@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { brushHash, normalize } from "./def";
+import { REDACTION_MARKER } from "./defaults";
 
 describe("normalize drops junk", () => {
   it("rebuilds dynamics curves without unknown keys", () => {
@@ -62,5 +63,19 @@ describe("brushHash", () => {
     const ha = await brushHash(a);
     expect(ha).toMatch(/^[0-9a-f]{16}$/);
     expect(await brushHash(b)).not.toBe(ha);
+  });
+});
+
+describe("redact", () => {
+  it("normalize defaults redact to false and keeps true", () => {
+    expect(normalize({ v: 1, name: "x" })!.redact).toBe(false);
+    expect(normalize({ v: 1, name: "x", redact: true })!.redact).toBe(true);
+    expect(normalize({ v: 1, name: "x", redact: "yes" })!.redact).toBe(false);
+  });
+
+  it("redaction marker hash differs from the same brush without redact", () => {
+    const m = REDACTION_MARKER;
+    expect(m).toMatchObject({ redact: true, opacity: 1, blend: "normal", eraser: null });
+    expect(brushHash(m)).not.toBe(brushHash({ ...m, redact: false }));
   });
 });

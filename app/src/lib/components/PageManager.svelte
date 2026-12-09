@@ -4,7 +4,8 @@
   import type { InkEngine } from "$lib/ink/engine";
   import type { NoteDoc } from "$lib/doc/note";
   import { PAPER_COLORS, PAPER_LABELS, pageSize, type PaperKind, type Setup } from "$lib/doc/paper";
-  import { templates, type Template } from "$lib/doc/templates";
+  import TemplateCards from "./TemplateCards.svelte";
+  import PageStyle from "./PageStyle.svelte";
   import { drawPage, pageThumb } from "$lib/doc/thumbs";
   import type { LibNote } from "$lib/doc/io";
   import type { Tabs } from "$lib/doc/tabs.svelte";
@@ -14,12 +15,15 @@
     tabs,
     notes,
     onclose,
+    onexport,
   }: {
     engine: InkEngine;
     tabs: Tabs;
     /** Library notes, as targets for "Move to note". */
     notes: LibNote[];
     onclose: () => void;
+    /** Export the given pages. */
+    onexport?: (pages: number[]) => void;
   } = $props();
 
   // The sheet is re-created per tab ({#key} in +page), so it reads its note once.
@@ -30,9 +34,8 @@
   let thumbs: Record<string, string> = $state({});
   let selected: number[] = $state([]);
   let current = $state(untrack(() => engine.state.page));
-  let addTemplate = $state(doc.setup.template);
   let moving = $state(false);
-  let tab: "pages" | "setup" = $state("pages");
+  let tab: "pages" | "style" | "setup" = $state("pages");
   let drag: { from: number; to: number; x: number; y: number } | null = $state(null);
   let grid: HTMLUListElement | undefined = $state();
 
@@ -86,7 +89,7 @@
 
   function add() {
     const at = Math.max(...targets) + 1;
-    doc.addPage(at, addTemplate);
+    doc.addPage(at);
     current = at;
     selected = [];
   }
@@ -106,7 +109,7 @@
   async function moveTo(path: string) {
     moving = false;
     const pages = doc.exportPages(targets);
-    if (await tabs.appendPages(path, pages)) remove();
+    if (await tabs.appendPages(path, pages, tabs.active?.files)) remove();
   }
 
   // ---- drag to reorder: a mouse drags at once; touch and pen hold for 300 ms first ----
@@ -179,22 +182,6 @@
     doc.setSetup({ paper });
     requestAnimationFrame(() => engine.setView(engine.fitView(Math.min(current, doc.pages.length - 1))));
   }
-
-  /** A template preview: the ruling on a small blank page, as a 2x crop of its corner. */
-  function preview(node: HTMLCanvasElement, args: { t: Template; color: string; paper: PaperKind }) {
-    const render = ({ t, color, paper }: typeof args) => {
-      const s: Setup = { ...setup, paper: paper === "infinite" || paper === "endless" ? "a4" : paper, color, template: t.id };
-      // The top-left corner at twice a whole page's scale, so fine rulings stay visible.
-      const [w, h] = pageSize(s);
-      node.width = 112;
-      node.height = Math.round((112 * h) / w);
-      const scale = 224 / w;
-      const stub = { get: (k: string) => (k === "template" ? t.id : { toArray: () => [] }) };
-      drawPage(node.getContext("2d")!, stub as never, s, scale);
-    };
-    render(args);
-    return { update: render };
-  }
 </script>
 
 <svelte:window
@@ -211,6 +198,7 @@
     <header>
       <nav aria-label="Page views">
         <button aria-pressed={tab === "pages"} onclick={() => (tab = "pages")}>Pages</button>
+        <button aria-pressed={tab === "style"} onclick={() => (tab = "style")}>Page style</button>
         <button aria-pressed={tab === "setup"} onclick={() => (tab = "setup")}>Page setup</button>
       </nav>
       <button class="icon" aria-label="Close pages" onclick={onclose}>
@@ -252,28 +240,27 @@
       </ul>
       <footer>
         <span class="count">{selected.length ? `${selected.length} selected` : `Page ${current + 1} of ${ids.length}`}</span>
-        <label class="tpl">
-          <span class="sr">Template for the new page</span>
-          <select bind:value={addTemplate} disabled={!paged}>
-            {#each templates() as t (t.id)}<option value={t.id}>{t.label}</option>{/each}
-          </select>
-        </label>
         <button class="quiet" disabled={!paged} onclick={add}>Add page</button>
         <button class="quiet" disabled={!paged} onclick={duplicate}>Duplicate</button>
+        <button class="quiet" disabled={!paged} title="Rotate left" aria-label="Rotate left" onclick={() => doc.rotatePages(targets, -1)}>⟲</button>
+        <button class="quiet" disabled={!paged} title="Rotate right" aria-label="Rotate right" onclick={() => doc.rotatePages(targets, 1)}>⟳</button>
         <button class="quiet" disabled={!paged || targets.length >= ids.length} onclick={() => (moving = true)}>Move to note…</button>
+        {#if onexport}<button class="quiet" onclick={() => onexport(targets)}>Export…</button>{/if}
         <button class="quiet danger" disabled={targets.length >= ids.length} onclick={remove}>Delete</button>
       </footer>
+    {:else if tab === "style"}
+      <PageStyle {doc} files={tabs.active?.files ?? new Map()} pages={targets} {rev} />
     {:else}
       <div class="setup">
         <fieldset>
           <legend>Paper</legend>
           <div class="seg">
             {#each Object.entries(PAPER_LABELS) as [id, label] (id)}
-              {@const multi = ids.length > 1 && (id === "infinite" || id === "endless")}
+              {@const multi = (ids.length > 1 || doc.pages.toArray().some((p) => p.get("bg"))) && (id === "infinite" || id === "endless")}
               <button
                 aria-pressed={setup.paper === id}
                 disabled={multi}
-                title={multi ? "Only for notes with one page" : undefined}
+                title={multi ? "Only for notes with one page and no PDF or image pages" : undefined}
                 onclick={() => setPaper(id as PaperKind)}>{label}</button
               >
             {/each}
@@ -303,15 +290,8 @@
           </div>
         </fieldset>
         <fieldset>
-          <legend>Template, for every page</legend>
-          <div class="templates">
-            {#each templates() as t (t.id)}
-              <button class="tplcard" aria-pressed={setup.template === t.id} onclick={() => ((addTemplate = t.id), doc.setSetup({ template: t.id }, true))}>
-                {#key rev}<canvas use:preview={{ t, color: setup.color, paper: setup.paper }} aria-hidden="true"></canvas>{/key}
-                <span>{t.label}</span>
-              </button>
-            {/each}
-          </div>
+          <legend>Default template for new pages</legend>
+          <TemplateCards selected={setup.template} color={setup.color} onpick={(id) => id && doc.setSetup({ template: id })} />
         </fieldset>
       </div>
     {/if}
@@ -391,7 +371,6 @@
     cursor: pointer;
   }
   button:focus-visible,
-  select:focus-visible,
   input:focus-visible {
     outline: 2px solid var(--strata);
     outline-offset: 2px;
@@ -420,13 +399,6 @@
     margin: 4px 16px 12px;
     color: var(--slate);
     font-size: 12px;
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
 
   .pages {
@@ -547,15 +519,6 @@
   .danger {
     color: #a93a2a;
   }
-  select {
-    font: inherit;
-    min-height: 44px;
-    padding: 0 8px;
-    border: 1px solid var(--rule);
-    border-radius: 12px;
-    background: #fff;
-    color: var(--graphite);
-  }
 
   .setup {
     overflow-y: auto;
@@ -631,30 +594,6 @@
   .swatch[aria-pressed="true"] {
     box-shadow: 0 0 0 2px var(--strata);
   }
-  .templates {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-  .tplcard {
-    display: grid;
-    justify-items: center;
-    gap: 6px;
-    padding: 6px;
-    border: 1px solid transparent;
-    border-radius: 12px;
-    background: transparent;
-  }
-  .tplcard canvas {
-    width: 112px;
-    border: 1px solid var(--rule);
-    border-radius: 3px;
-  }
-  .tplcard[aria-pressed="true"] {
-    border-color: var(--strata);
-    font-weight: 600;
-  }
-
   .picker {
     position: fixed;
     z-index: 6;

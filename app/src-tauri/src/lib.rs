@@ -129,17 +129,21 @@ async fn save_document(app: AppHandle, request: Request<'_>) -> Result<(), Strin
     write_file(&app, &path, &bytes)
 }
 
+/// Writes `<name>.strata-tmp` beside the target, then renames it over the target,
+/// so a failed write never touches the original.
+fn write_atomic(p: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = p.with_extension("strata-tmp");
+    std::fs::write(&tmp, bytes).map_err(err)?;
+    std::fs::rename(&tmp, p).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        err(e)
+    })
+}
+
 /// Writes a picked file: plain paths atomically (temp file, then rename), URIs through the fs plugin.
 fn write_file(app: &AppHandle, path: &str, bytes: &[u8]) -> Result<(), String> {
     match FilePath::from_str(path).unwrap() {
-        FilePath::Path(p) => {
-            let tmp = p.with_extension("strata-tmp");
-            std::fs::write(&tmp, bytes).map_err(err)?;
-            std::fs::rename(&tmp, &p).map_err(|e| {
-                let _ = std::fs::remove_file(&tmp);
-                err(e)
-            })
-        }
+        FilePath::Path(p) => write_atomic(&p, bytes),
         uri => {
             let mut opts = OpenOptions::new();
             opts.write(true).truncate(true).create(true);
@@ -147,6 +151,64 @@ fn write_file(app: &AppHandle, path: &str, bytes: &[u8]) -> Result<(), String> {
             std::io::Write::write_all(&mut f, bytes).map_err(err)
         }
     }
+}
+
+/// `[u32 LE path length][path UTF-8][bytes]`, the body of `write_bytes`.
+fn unframe_bytes(b: &[u8]) -> Result<(String, &[u8]), String> {
+    let n = u32::from_le_bytes(b.get(..4).ok_or("short body")?.try_into().unwrap()) as usize;
+    let path = b.get(4..4 + n).ok_or("short body")?;
+    Ok((String::from_utf8(path.to_vec()).map_err(err)?, &b[4 + n..]))
+}
+
+/// Reads any file (a PDF, an image, an export's source): a path, or a `content://` URI on Android.
+#[tauri::command]
+async fn read_bytes(app: AppHandle, path: String) -> Result<Response, String> {
+    let bytes = app
+        .fs()
+        .read(FilePath::from_str(&path).unwrap())
+        .map_err(err)?;
+    Ok(Response::new(bytes))
+}
+
+/// Writes any file whole (a PDF, an export), atomically for plain paths.
+#[tauri::command]
+async fn write_bytes(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let body = body_bytes(request.body())?;
+    let (path, data) = unframe_bytes(&body)?;
+    write_file(&app, &path, data)
+}
+
+#[derive(Deserialize)]
+struct ZipHeader {
+    path: String,
+    /// Name, length and whether to store it uncompressed, in write order.
+    entries: Vec<(String, usize, bool)>,
+}
+
+/// Builds a zip from a framed body: `[u32 LE header length][header JSON][entry bytes in order]`.
+fn zip_from_frame(b: &[u8]) -> Result<(String, Vec<u8>), String> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let hlen = u32::from_le_bytes(b.get(..4).ok_or("short body")?.try_into().unwrap()) as usize;
+    let h: ZipHeader = serde_json::from_slice(b.get(4..4 + hlen).ok_or("short body")?).map_err(err)?;
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut at = 4 + hlen;
+    for (name, len, stored) in h.entries {
+        let data = b.get(at..at + len).ok_or("short body")?;
+        at += len;
+        let method = if stored { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
+        z.start_file(name, SimpleFileOptions::default().compression_method(method)).map_err(err)?;
+        z.write_all(data).map_err(err)?;
+    }
+    Ok((h.path, z.finish().map_err(err)?.into_inner()))
+}
+
+/// Writes a zip-based export (OpenRaster) from its entries.
+#[tauri::command]
+async fn write_zip(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let body = body_bytes(request.body())?;
+    let (path, zip) = zip_from_frame(&body)?;
+    write_file(&app, &path, &zip)
 }
 
 /// Untitled notes autosave here, so a crash or a closed window loses nothing.
@@ -343,6 +405,11 @@ fn library_set_color(app: AppHandle, path: String, color: Option<String>) -> Res
 }
 
 #[tauri::command]
+fn library_set_template(app: AppHandle, path: String, template: Option<String>) -> Result<(), String> {
+    library::set_folder_template(&notes_dir(&app)?, &path, template)
+}
+
+#[tauri::command]
 fn library_trash(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
     library::trash(&notes_dir(&app)?, &paths)
 }
@@ -403,6 +470,9 @@ pub fn run() {
             format_info,
             open_document,
             save_document,
+            read_bytes,
+            write_bytes,
+            write_zip,
             recovery_dir,
             list_recovery,
             discard_recovery,
@@ -422,6 +492,7 @@ pub fn run() {
             library_move,
             library_set_note,
             library_set_color,
+            library_set_template,
             library_trash,
             library_bin,
             library_restore,
@@ -451,6 +522,54 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bytes_frame(path: &str, data: &[u8]) -> Vec<u8> {
+        let mut b = (path.len() as u32).to_le_bytes().to_vec();
+        b.extend_from_slice(path.as_bytes());
+        b.extend_from_slice(data);
+        b
+    }
+
+    #[test]
+    fn write_bytes_frame_round_trips() {
+        let b = bytes_frame("C:/a/b.pdf", b"%PDF-1.7");
+        let (p, d) = unframe_bytes(&b).unwrap();
+        assert_eq!((p.as_str(), d), ("C:/a/b.pdf", &b"%PDF-1.7"[..]));
+        assert!(unframe_bytes(&[9, 0, 0, 0, b'a']).is_err());
+    }
+
+    #[test]
+    fn atomic_write_keeps_original_on_failure() {
+        let dir = std::env::temp_dir().join(format!("strata-atomic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("doc.pdf");
+        std::fs::write(&target, b"original").unwrap();
+        // A directory where the temp file should go makes the temp write fail.
+        std::fs::create_dir_all(dir.join("doc.strata-tmp")).unwrap();
+        assert!(write_atomic(&target, b"new").is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        std::fs::remove_dir(dir.join("doc.strata-tmp")).unwrap();
+        write_atomic(&target, b"new").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn zip_frame_writes_entries_in_order() {
+        let header = br#"{"path":"x.ora","entries":[["mimetype",16,true],["stack.xml",3,false]]}"#;
+        let mut b = (header.len() as u32).to_le_bytes().to_vec();
+        b.extend_from_slice(header);
+        b.extend_from_slice(b"image/openraster");
+        b.extend_from_slice(b"<a>");
+        let (path, zip) = zip_from_frame(&b).unwrap();
+        assert_eq!(path, "x.ora");
+        let mut z = zip::ZipArchive::new(Cursor::new(zip)).unwrap();
+        let first = z.by_index(0).unwrap();
+        assert_eq!(&*first.name().unwrap(), "mimetype");
+        assert_eq!(first.compression(), zip::CompressionMethod::Stored);
+        drop(first);
+        assert_eq!(&*z.by_index(1).unwrap().name().unwrap(), "stack.xml");
+    }
 
     #[test]
     fn pack_size_is_checked_before_reading() {

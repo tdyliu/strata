@@ -5,8 +5,23 @@ import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
 import { loadAsset, putAsset } from "../brush/assets";
 import * as io from "./io";
 import { pageThumb } from "./thumbs";
+import { DEFAULT_SETUP } from "./paper";
+import { pdfToNote } from "../pdf/import";
+import { PdfPasswordError } from "../pdf/pdfjs";
+import { addSource, rememberPassword } from "../pdf/bg";
+import { sha256 } from "../brush/assets";
+import type { Ask } from "../components/AskDialog.svelte";
+import type { PdfMode } from "../export/pdf";
+import { pageFileNames, type Exporter } from "../export/registry";
 
-const APP_VERSION = "0.3.0";
+/** A PDF save choice from the mode chooser. */
+export interface PdfChoice {
+  mode: PdfMode;
+  dpi: 150 | 300 | 600;
+}
+export const PASSWORD_NOTICE = "Saved without the password. Strata can't write password-protected PDFs yet.";
+
+import { version as APP_VERSION } from "../../../package.json";
 const AUTOSAVE_MS = 2000;
 /** A revision marker at most this often during autosave; explicit saves always add one. */
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
@@ -17,9 +32,18 @@ const AUTOSAVE_KEY = "strata.autosave";
 /** Paths of the tabs open at the end of the last session, for the "resume" start option. */
 const SESSION_KEY = "strata.session";
 const FILTERS = [{ name: "Strata note", extensions: ["strata"] }];
+const OPEN_FILTERS = [{ name: "Notes and PDFs", extensions: ["strata", "pdf"] }, ...FILTERS, { name: "PDF", extensions: ["pdf"] }];
+
+/** A PDF by name, or (for content URIs, which have none) by its first bytes. */
+export function isPdf(path: string, head?: Uint8Array): boolean {
+  if (/\.pdf$/i.test(path)) return true;
+  return !!head && head.length >= 5 && new TextDecoder().decode(head.subarray(0, 5)) === "%PDF-";
+}
 
 export interface Tab {
   id: string;
+  /** "pdf": opened from a PDF, and saved back to it. */
+  kind: "note" | "pdf";
   doc: NoteDoc;
   title: string;
   /** The user's file, or null while untitled. */
@@ -43,6 +67,12 @@ export interface Tab {
   lastSnapshot: number;
   timer: number;
   error: string;
+  /** A one-time note for the save-status menu (how a file opened or saved). */
+  notice: string;
+  /** Opened with a password: the first save says it isn't kept. */
+  wasLocked: boolean;
+  /** Redaction answered "Save anyway" (true), or Cancel, which pauses autosave ("hold"). */
+  redact: false | true | "hold";
 }
 
 export type CloseChoice = "save" | "discard" | "cancel";
@@ -53,6 +83,14 @@ export class Tabs {
   recent: string[] = $state(loadRecent());
   /** Set while the close dialog is open; the dialog calls `resolve` with the user's choice. */
   confirming: { tab: Tab; resolve: (c: CloseChoice) => void } | null = $state(null);
+  /** Set while a PDF's password is asked for; null resolves as Cancel. */
+  passwordAsk: { name: string; wrong: boolean; resolve: (pw: string | null) => void } | null = $state(null);
+  /** The save-status menu asks for the Export sheet. */
+  exportAsk = $state(false);
+  /** A question for the AskDialog (the redaction warning). */
+  ask: Ask | null = $state(null);
+  /** Set while the PDF save mode is chosen; null resolves as Cancel. */
+  pdfAsk: { mode: PdfMode; resolve: (c: PdfChoice | null) => void } | null = $state(null);
   /** Called when the active tab changes, so the engine can show it and the old tab keep its view. */
   onActivate: (next: Tab, prev: Tab | undefined) => void = () => {};
   /** Called when the last tab closes (the page shows the library). */
@@ -66,6 +104,7 @@ export class Tabs {
     const untitled = this.list.filter((t) => !t.path && t.title.startsWith("Untitled")).length;
     return {
       id: crypto.randomUUID(),
+      kind: "note",
       title: untitled ? `Untitled ${untitled + 1}` : "Untitled",
       path: null,
       folder: null,
@@ -79,6 +118,9 @@ export class Tabs {
       lastSnapshot: 0,
       timer: 0,
       error: "",
+      notice: "",
+      wasLocked: false,
+      redact: false,
     };
   }
 
@@ -91,6 +133,7 @@ export class Tabs {
     }
     this.list.push(raw);
     const tab = this.list.at(-1)!; // the reactive proxy
+    this.unsource.set(tab.id, addSource(() => tab.files));
     doc.ydoc.on("update", (_u: Uint8Array, origin: unknown) => {
       if (origin === LOAD) return;
       tab.dirty = true;
@@ -152,7 +195,7 @@ export class Tabs {
   }
 
   newNote(folder: string | null = null): Tab {
-    return this.add(NoteDoc.create(), { folder });
+    return this.add(NoteDoc.create({ template: this.templateFor(folder) }), { folder });
   }
 
   /** Opens files as tabs; a file that is already open just comes to the front. */
@@ -164,6 +207,11 @@ export class Tabs {
         continue;
       }
       try {
+        const bytes = isPdf(path) || path.startsWith("content:") ? await io.readBytes(path) : null;
+        if (bytes && isPdf(path, bytes)) {
+          await this.openPdf(path, bytes);
+          continue;
+        }
         const f = await io.readNote(path);
         const title = path.startsWith("content:") && f.manifest.title ? f.manifest.title : io.titleFromPath(path);
         this.add(NoteDoc.load(f.doc), { path, title, files: f.files });
@@ -177,19 +225,51 @@ export class Tabs {
     }
   }
 
+  /** Opens PDF bytes as a tab, asking for a password as often as needed. Cancel opens nothing. */
+  async openPdf(path: string, bytes: Uint8Array) {
+    const name = io.titleFromPath(path);
+    let password: string | undefined;
+    for (;;) {
+      try {
+        const { doc, files, notice } = await pdfToNote(bytes, { template: this.templateFor(path), password });
+        if (password) rememberPassword(await sha256(bytes), password);
+        this.add(doc, { kind: "pdf", path, title: name, files, notice: notice ?? "", wasLocked: !!password });
+        this.remember(path);
+        return;
+      } catch (e) {
+        if (!(e instanceof PdfPasswordError)) throw e;
+        const pw = await new Promise<string | null>((resolve) => (this.passwordAsk = { name, wrong: e.wrong, resolve }));
+        this.passwordAsk = null;
+        if (pw === null) return;
+        password = pw;
+      }
+    }
+  }
+
+  /** Template for new notes and opened PDFs at `path`; the library sets this to its folder defaults. */
+  templateFor: (path: string | null) => string = () => DEFAULT_SETUP.template;
+
   /**
    * Appends pages (from `NoteDoc.exportPages`) to the note at `path`: through its tab if open
    * (autosave writes it), otherwise by loading, appending and writing the file directly.
    */
-  async appendPages(path: string, pages: PageExport): Promise<boolean> {
+  async appendPages(path: string, pages: PageExport, from: Map<string, Uint8Array> = new Map()): Promise<boolean> {
+    const carry = (files: Map<string, Uint8Array>) => {
+      for (const name of pages.assets) {
+        const b = from.get(name);
+        if (b && !files.has(name)) files.set(name, b);
+      }
+    };
     const open = this.list.find((t) => t.path === path);
     if (open) {
+      carry(open.files);
       open.doc.insertPages(open.doc.pages.length, pages);
       return true;
     }
     try {
       const f = await io.readNote(path);
       const doc = NoteDoc.load(f.doc);
+      carry(f.files);
       doc.insertPages(doc.pages.length, pages);
       const temp: Tab = { ...this.blank(), doc, path, title: io.titleFromPath(path), files: f.files };
       const ok = await this.write(temp, path, true);
@@ -203,7 +283,7 @@ export class Tabs {
   }
 
   async openWithDialog() {
-    const picked = await openDialog({ multiple: true, filters: FILTERS });
+    const picked = await openDialog({ multiple: true, filters: OPEN_FILTERS });
     if (picked) await this.openPaths(picked);
   }
 
@@ -222,6 +302,7 @@ export class Tabs {
   /** Writes the tab to its file. A new note goes to the default notes folder; only `as` asks where. */
   async save(tab: Tab, as = false): Promise<boolean> {
     if (!io.native) return false;
+    if (tab.kind === "pdf") return this.savePdf(tab, as);
     let path = tab.path;
     if (!path && !as) path = await io.newNotePath(tab.title, tab.folder);
     if (!path || as) {
@@ -244,6 +325,11 @@ export class Tabs {
 
   private async autosave(tab: Tab) {
     if (!this.list.includes(tab) || !tab.dirty) return;
+    if (tab.kind === "pdf") {
+      // Waits for the redaction answer; after Cancel only an explicit save asks again.
+      if (tab.autosave && tab.path && tab.redact !== "hold" && !tab.saving) await this.save(tab);
+      return;
+    }
     if (tab.saving) {
       // One write at a time, or a new note could claim two filenames.
       tab.timer = window.setTimeout(() => this.autosave(tab), AUTOSAVE_MS);
@@ -260,7 +346,121 @@ export class Tabs {
     }
   }
 
-  private async write(tab: Tab, path: string, snapshot: boolean): Promise<boolean> {
+  /**
+   * A PDF tab: Save writes a Strata PDF over its file; Save a copy as… asks for a .pdf (and its
+   * mode) or a .strata note (the tab becomes that note). Universal and redacted copies never
+   * replace the open file.
+   */
+  private async savePdf(tab: Tab, as: boolean): Promise<boolean> {
+    if (!as && tab.path) return (await this.redactCheck(tab)) && this.writePdf(tab, tab.path, { mode: "strata", dpi: 300 });
+    const path = await saveDialog({ defaultPath: `${tab.title} copy.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }, ...FILTERS] });
+    if (!path) return false;
+    if (/\.strata$/i.test(path)) {
+      if (!(await this.write(tab, path, true))) return false;
+      Object.assign(tab, { kind: "note", path, title: io.titleFromPath(path) });
+      this.persist();
+      this.remember(path);
+      return true;
+    }
+    const choice = await this.choosePdf(tab.doc.hasRedaction() ? "redact" : "strata");
+    if (!choice) return false;
+    if (choice.mode !== "strata" && path === tab.path) {
+      tab.error = "A Universal or redacted copy can't replace the PDF you're editing. Choose another name.";
+      return false;
+    }
+    if (choice.mode === "strata" && !(await this.redactCheck(tab))) return false;
+    return this.writePdf(tab, path, choice);
+  }
+
+  /** Asks for a PDF mode and resolution. */
+  choosePdf(mode: PdfMode): Promise<PdfChoice | null> {
+    return new Promise((resolve) => (this.pdfAsk = { mode, resolve: (c) => ((this.pdfAsk = null), resolve(c)) }));
+  }
+
+  private async writePdf(tab: Tab, path: string, c: PdfChoice): Promise<boolean> {
+    const rev = tab.rev;
+    tab.saving = true;
+    try {
+      const { buildPdf } = await import("../export/pdf");
+      await io.writeBytes(path, await buildPdf(tab.doc, tab.files, c.mode, { title: tab.title, dpi: c.dpi }));
+    } catch (e) {
+      tab.error = `Couldn't save ${tab.title}: ${e}`;
+      return false;
+    } finally {
+      tab.saving = false;
+    }
+    tab.error = "";
+    if (c.mode !== "strata") return true; // a copy: the tab stays on its file
+    if (path !== tab.path) {
+      tab.path = path;
+      tab.title = io.titleFromPath(path);
+      this.persist();
+      this.remember(path);
+    }
+    if (rev === tab.rev) tab.dirty = false;
+    if (tab.wasLocked) {
+      tab.wasLocked = false;
+      tab.notice = PASSWORD_NOTICE;
+    }
+    return true;
+  }
+
+  /**
+   * Redaction marks in a Strata PDF only hide what's under them. Asks once per tab session;
+   * "Save a redacted copy…" goes on to the save-copy chooser, which picks Flatten & redact.
+   */
+  private async redactCheck(tab: Tab): Promise<boolean> {
+    if (tab.redact === true || !tab.doc.hasRedaction()) return true;
+    if (this.ask) return false; // already asking
+    const answer = await new Promise<string | null>((resolve) => {
+      this.ask = {
+        title: "Redaction marks only cover the content",
+        body: "It's still in the file underneath.",
+        confirm: "Save anyway",
+        alt: "Save a redacted copy…",
+        resolve: (a) => ((this.ask = null), resolve(a)),
+      };
+    });
+    if (answer === "") {
+      tab.redact = true;
+      return true;
+    }
+    tab.redact = "hold";
+    if (answer === "alt") void this.save(tab, true);
+    return false;
+  }
+
+  /** Writes the note as a .strata file at `path`; the tab stays on its own file. */
+  writeCopy(tab: Tab, path: string): Promise<boolean> {
+    return this.write(tab, path, false, true);
+  }
+
+  /**
+   * Runs an exporter over `pages` of the tab and writes what it makes: one file at `path`,
+   * or `<stem>-<n>.<ext>` beside it per page.
+   */
+  async exportTab(tab: Tab, e: Exporter, opts: Record<string, unknown>, pages: number[], path: string): Promise<boolean> {
+    tab.saving = true;
+    try {
+      const out = await e.run({ doc: tab.doc, files: tab.files, title: tab.title, pages }, opts);
+      const names = pageFileNames(path, out.length);
+      for (const [i, f] of out.entries()) {
+        if ("note" in f) {
+          if (!(await this.writeCopy(tab, names[i]))) return false;
+        } else if ("zip" in f) await io.writeZip(names[i], f.zip);
+        else await io.writeBytes(names[i], f.bytes);
+      }
+    } catch (err) {
+      tab.error = `Couldn't export ${tab.title}: ${err}`;
+      return false;
+    } finally {
+      tab.saving = false;
+    }
+    tab.error = "";
+    return true;
+  }
+
+  private async write(tab: Tab, path: string, snapshot: boolean, copy = false): Promise<boolean> {
     const rev = tab.rev;
     const files = new Map(tab.files);
     const now = Date.now();
@@ -284,7 +484,7 @@ export class Tabs {
       }
       await io.writeNote(path, {
         manifest: {
-          formatVersion: 3, // keep in step with strata_format::FORMAT_VERSION
+          formatVersion: 4, // keep in step with strata_format::FORMAT_VERSION
           appVersion: APP_VERSION,
           title: tab.title,
           pages: tab.doc.pageIds,
@@ -300,6 +500,7 @@ export class Tabs {
     } finally {
       tab.saving = false;
     }
+    if (copy) return true;
     if (snapshot) {
       tab.files = files;
       tab.lastSnapshot = now;
@@ -310,8 +511,13 @@ export class Tabs {
   }
 
   /** Removes a tab without asking anything; see `close` for the policy. */
+  /** Removes each tab's files from the background loader. */
+  private unsource = new Map<string, () => void>();
+
   private drop(tab: Tab) {
     clearTimeout(tab.timer);
+    this.unsource.get(tab.id)?.();
+    this.unsource.delete(tab.id);
     const i = this.list.indexOf(tab);
     this.list.splice(i, 1);
     if (this.activeId === tab.id) {

@@ -37,6 +37,9 @@ pub struct NoteMeta {
 struct Sidecar {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<String>,
+    /// Default template id for new notes here and in subfolders without their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template: Option<String>,
     /// File name -> library facts about that note.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     notes: BTreeMap<String, NoteMeta>,
@@ -49,6 +52,7 @@ pub struct Folder {
     pub parent: String,
     pub name: String,
     pub color: Option<String>,
+    pub template: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -189,7 +193,7 @@ fn read_sidecar(dir: &Path) -> Sidecar {
 
 fn write_sidecar(dir: &Path, sc: &Sidecar) -> Result<()> {
     let p = dir.join(SIDECAR);
-    if sc.color.is_none() && sc.notes.is_empty() {
+    if sc.color.is_none() && sc.template.is_none() && sc.notes.is_empty() {
         return match std::fs::remove_file(&p) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
             _ => Ok(()),
@@ -252,11 +256,13 @@ fn walk(dir: &Path, lib: &mut Library) -> Result<()> {
         let p = e.path();
         let Ok(md) = e.metadata() else { continue };
         if md.is_dir() {
+            let sc = read_sidecar(&p);
             lib.folders.push(Folder {
                 path: s(&p),
                 parent: s(dir),
                 name: file_name(&p),
-                color: read_sidecar(&p).color,
+                color: sc.color,
+                template: sc.template,
             });
             walk(&p, lib)?;
         } else if is_note(&p) {
@@ -410,6 +416,16 @@ pub fn set_folder_color(root: &Path, path: &str, color: Option<String>) -> Resul
     }
     let mut sc = read_sidecar(&p);
     sc.color = color;
+    write_sidecar(&p, &sc)
+}
+
+pub fn set_folder_template(root: &Path, path: &str, template: Option<String>) -> Result<()> {
+    let p = inside(root, path, false)?;
+    if !p.is_dir() {
+        return Err("not a folder".into());
+    }
+    let mut sc = read_sidecar(&p);
+    sc.template = template;
     write_sidecar(&p, &sc)
 }
 
@@ -579,6 +595,27 @@ mod tests {
             .into_inner();
         std::fs::write(&p, b).unwrap();
         s(&p)
+    }
+
+    #[test]
+    fn folder_template_round_trips_in_sidecar() {
+        let t = root();
+        let r = &t.0;
+        let sub = mkdir(r, &s(r), "Maths").unwrap();
+        set_folder_template(r, &sub, Some("grid".into())).unwrap();
+        let lib = scan(r).unwrap();
+        assert_eq!(lib.folders[0].template.as_deref(), Some("grid"));
+    }
+
+    #[test]
+    fn clearing_template_removes_key() {
+        let t = root();
+        let r = &t.0;
+        let sub = mkdir(r, &s(r), "Maths").unwrap();
+        set_folder_template(r, &sub, Some("grid".into())).unwrap();
+        set_folder_template(r, &sub, None).unwrap();
+        assert!(!Path::new(&sub).join(SIDECAR).exists());
+        assert_eq!(scan(r).unwrap().folders[0].template, None);
     }
 
     #[test]

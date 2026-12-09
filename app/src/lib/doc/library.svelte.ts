@@ -1,5 +1,6 @@
 import { arrange, type Sort } from "./arrange";
 import { migratePrefs } from "./prefs";
+import { folderTemplate } from "./folders";
 import { lib, native, type LibFolder, type LibNote, type Library, type Trashed } from "./io";
 
 export type Place = "folder" | "recent" | "bin";
@@ -26,7 +27,7 @@ interface Prefs {
   shapesEditable: boolean;
   /** The tool rail's window edge, and whether it is shrunk to the active brush. */
   rail: { edge: "left" | "right" | "top" | "bottom"; collapsed: boolean; scale?: number };
-  /** Size of every control and panel (not the ink), 0.8–1.5. */
+  /** Size of every control and panel (not the ink), 0.8–1.5. */
   uiScale: number;
   /** Ways to open the tool wheel. */
   wheelHold: boolean;
@@ -233,6 +234,16 @@ export class LibraryStore {
 
   async setTags(n: LibNote, tags: string[]) {
     await this.run(() => lib.setNote(n.path, { tags }), undefined);
+    await this.refresh();
+  }
+
+  /** The template new notes get at `path` (a folder, or a file in one). */
+  templateFor(path: string | null): string {
+    return folderTemplate(this.data?.folders ?? [], this.data?.root ?? "", path);
+  }
+
+  async setTemplate(f: LibFolder, template: string | null) {
+    await this.run(() => lib.setTemplate(f.path, template), undefined);
     await this.refresh();
   }
 

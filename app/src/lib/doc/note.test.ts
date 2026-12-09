@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { brushHash, normalize } from "../brush/def";
-import { LEGACY } from "../brush/defaults";
+import { brushHash, normalize, type BrushDef } from "../brush/def";
+import { LEGACY, REDACTION_MARKER } from "../brush/defaults";
 import { DEFAULT_PRESSURE } from "../ink/pressure";
 import { STAMP_STRIDE } from "../brush/emitter";
 import { buildStroke, type Stroke } from "../ink/stroke";
@@ -358,5 +358,131 @@ describe("group", () => {
     expect(d.strokes(0).length).toBe(1);
     expect(d.strokes(1).length).toBe(0);
     expect(fromY(d.strokes(0).get(0)).points[0]).toBeCloseTo(stroke("a").points[0]);
+  });
+});
+
+describe("NoteDoc.create", () => {
+  it("takes a template for the note and its first page", () => {
+    const d = NoteDoc.create({ template: "grid" });
+    expect(d.setup.template).toBe("grid");
+    expect(d.pages.get(0).get("template")).toBe("grid");
+    expect(d.undo.canUndo()).toBe(false);
+  });
+});
+
+describe("page backgrounds", () => {
+  const bg = { kind: "pdf" as const, asset: "a".repeat(64), index: 0 };
+
+  it("addPage after a sized page copies its size not its bg", () => {
+    const d = NoteDoc.create();
+    d.setPageBg([0], bg, [612, 792]);
+    d.addPage(1);
+    const p = d.pages.get(1);
+    expect([p.get("w"), p.get("h"), p.get("bg")]).toEqual([612, 792, undefined]);
+  });
+
+  it("setPageBg is one undo step", () => {
+    const d = NoteDoc.create();
+    d.setPageBg([0], bg, [612, 792]);
+    expect(d.pages.get(0).get("bg")).toEqual(bg);
+    d.undo.undo();
+    expect(d.pages.get(0).get("bg")).toBeUndefined();
+    expect(d.pages.get(0).get("w")).toBeUndefined();
+  });
+
+  it("addPagesWithBg inserts sized background pages", () => {
+    const d = NoteDoc.create();
+    d.addPagesWithBg(1, [
+      { bg, size: [612, 792] },
+      { bg: { ...bg, index: 1 }, size: [792, 612] },
+    ]);
+    expect(d.pages.length).toBe(3);
+    expect(d.pages.get(2).get("bg")).toEqual({ ...bg, index: 1 });
+    expect(d.pages.get(2).get("w")).toBe(792);
+  });
+});
+
+describe("addStrokes and redaction", () => {
+  const mk = (def: BrushDef) => buildStroke({ id: "x", brush: "", def, color: "#000000", size: 4, pressure: DEFAULT_PRESSURE, points: [0, 0, 0.5, 0, 0, 0, 10, 10, 0.5, 0, 0, 8] });
+
+  it("addStrokes is one undo step and returns ids", () => {
+    const d = NoteDoc.create();
+    const ids = d.addStrokes(0, [mk(LEGACY.pen), mk(LEGACY.pen)]);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(d.strokes(0).toArray().map((m) => m.get("id"))).toEqual(ids);
+    d.undo.undo();
+    expect(d.strokes(0).length).toBe(0);
+  });
+
+  it("hasRedaction", () => {
+    const d = NoteDoc.create();
+    d.addPage(1);
+    d.addStrokes(0, [mk(LEGACY.pen)]);
+    expect(d.hasRedaction()).toBe(false);
+    d.addStrokes(1, [mk(REDACTION_MARKER)]);
+    expect(d.hasRedaction()).toBe(true);
+  });
+});
+
+describe("moving pages between notes", () => {
+  const bg = { kind: "pdf" as const, asset: "d".repeat(64), index: 3 };
+
+  it("exportPages lists bg asset names", () => {
+    const d = NoteDoc.create(undefined, [{ bg, size: [816, 1056] }]);
+    d.addPage(1);
+    expect(d.exportPages([0, 1]).assets).toEqual([`assets/${"d".repeat(64)}.pdf`]);
+  });
+
+  it("insertPages keeps bg, size and rotate", () => {
+    const a = NoteDoc.create(undefined, [{ bg, size: [816, 1056], rotate: 90 }]);
+    const b = NoteDoc.create();
+    b.insertPages(1, a.exportPages([0]));
+    const p = b.pages.get(1);
+    expect([p.get("bg"), p.get("w"), p.get("h"), p.get("rotate")]).toEqual([bg, 816, 1056, 90]);
+  });
+});
+
+describe("rotatePages", () => {
+  function sized(w: number, h: number) {
+    const d = NoteDoc.create();
+    d.setPageBg([0], { kind: "image", asset: "b".repeat(64) }, [w, h]);
+    return d;
+  }
+  const pts = (d: NoteDoc) => Array.from(new Float32Array((d.strokes().get(0).get("points") as Uint8Array).slice().buffer));
+
+  it("rotate clockwise moves (10, 20) on 100x200 to (180, 10)", () => {
+    const d = sized(100, 200);
+    add(d, buildStroke({ id: "s", brush: "pen", def: LEGACY.pen, color: "#000000", size: 4, pressure: DEFAULT_PRESSURE, points: [10, 20, 0.5, 0, 0, 0] }));
+    d.rotatePages([0], 1);
+    expect(pts(d).slice(0, 2)).toEqual([180, 10]);
+    expect(d.pages.get(0).get("rotate")).toBe(90);
+  });
+
+  it("four clockwise turns restore points within float32 precision", () => {
+    const d = sized(612, 792);
+    add(d, stroke("a"));
+    const before = pts(d);
+    for (let i = 0; i < 4; i++) d.rotatePages([0], 1);
+    pts(d).forEach((v, i) => expect(Math.abs(v - before[i])).toBeLessThan(1e-3));
+    expect(d.pages.get(0).get("rotate")).toBe(0);
+  });
+
+  it("is one undo step and undo restores rotate and points", () => {
+    const d = sized(100, 200);
+    add(d, stroke("a"));
+    const before = pts(d);
+    d.undo.stopCapturing();
+    d.rotatePages([0], -1);
+    expect(d.pages.get(0).get("rotate")).toBe(270);
+    d.undo.undo();
+    expect(d.pages.get(0).get("rotate") ?? 0).toBe(0);
+    expect(pts(d)).toEqual(before);
+  });
+
+  it("pins the size of an unsized page", () => {
+    const d = NoteDoc.create();
+    d.rotatePages([0], 1);
+    expect([d.pages.get(0).get("w"), d.pages.get(0).get("h")]).toEqual([794, 1123]);
   });
 });

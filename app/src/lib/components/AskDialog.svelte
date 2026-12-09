@@ -7,6 +7,8 @@
     label?: string;
     value?: string;
     confirm: string;
+    /** A second answer beside Cancel and confirm; resolves as "alt". */
+    alt?: string;
     danger?: boolean;
     resolve: (answer: string | null) => void;
   }
@@ -52,6 +54,7 @@
       {/if}
       <div class="actions">
         <button type="button" class="quiet" onclick={() => done(null)}>Cancel</button>
+        {#if ask.alt}<button type="button" class="quiet" onclick={() => done("alt")}>{ask.alt}</button>{/if}
         <button type="submit" class="primary" class:danger={ask.danger} disabled={ask.label !== undefined && !value.trim()}>
           {ask.confirm}
         </button>

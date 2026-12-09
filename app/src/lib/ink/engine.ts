@@ -1,5 +1,5 @@
 import type { BrushDef } from "../brush/def";
-import { LEGACY } from "../brush/defaults";
+import { LEGACY, REDACTION_MARKER } from "../brush/defaults";
 import { StampEmitter } from "../brush/emitter";
 import { arcTo, cutStroke } from "../brush/erase";
 import { IDENTITY, pan, pinch, rotateAt, screenBounds, toWorld, zoomAt, type Vec, type View } from "./camera";
@@ -16,14 +16,21 @@ import {
   type Affine, type Box, type Handle,
 } from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
+import { readBg } from "../doc/background";
+import { readMarks as pageMarks } from "../doc/marks";
+import { bgBitmap, bgCache, onBgReady } from "../pdf/bg";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
-import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
+import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
 import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } from "../doc/layers";
 
 type Curve = (p: number) => number;
 /** Until the brush library (phase 4, task 10), tools are the three v0.3 brushes. */
-export type Tool = keyof typeof LEGACY | "eraser" | "lasso";
+/** "text": selecting PDF text in the overlay; on the canvas itself it pans. */
+export type Tool = keyof typeof LEGACY | "eraser" | "lasso" | "text" | "redact";
+
+/** The tool draws with the chosen brush (not the lasso, text select or redaction marker). */
+export const brushTool = (t: Tool) => t !== "lasso" && t !== "text" && t !== "redact";
 
 /** Selected strokes on one page, their page-local bounds, and the transform being dragged. */
 export interface Selection {
@@ -151,7 +158,7 @@ export class InkEngine {
   penButton: "erase-cut" | "erase-whole" | "lasso" | "none" = "erase-cut";
   color = "#22282A";
   size = 4;
-  /** New strokes' opacity, 0.05–1; multiplies the brush's own. */
+  /** New strokes' opacity, 0.05–1; multiplies the brush's own. */
   opacity = 1;
   /** Treat as immutable: replace via set({ pressure }) so the compiled curve stays in step. */
   pressure: PressureSpec = DEFAULT_PRESSURE;
@@ -214,6 +221,7 @@ export class InkEngine {
   ) {
     this.renderer = new Renderer(canvas);
     this.renderer.onAsset = () => this.invalidate(); // an image tip or grain arrived
+    this.offBg = onBgReady(() => this.invalidate()); // a page background arrived
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
     const opts = { passive: false } as const;
@@ -277,7 +285,7 @@ export class InkEngine {
     const strokes = ys.map((p, i) => drawOrder((p.get("strokes") as Y.Array<YStroke>).map(this.derive), layers[i]));
     let bottom = 0;
     if (this.setup.paper === "endless") for (const s of strokes[0] ?? []) bottom = Math.max(bottom, s.bbox[3]);
-    const rects = layout(this.setup, ys.length, bottom);
+    const rects = layoutPages(this.setup, ys.map((p) => pageSizeOf(this.setup, p)), bottom);
     // Infinite and endless notes show one page; extra pages wait until the paper is paged again.
     this.pages = rects.map((rect, i) => ({
       id: String(ys[i].get("id")),
@@ -355,7 +363,10 @@ export class InkEngine {
     this.invalidate();
   };
 
+  private offBg: () => void;
+
   destroy() {
+    this.offBg();
     this.ro.disconnect();
     cancelAnimationFrame(this.frame);
     clearTimeout(this.settle);
@@ -501,9 +512,23 @@ export class InkEngine {
 
   private pageDraws(): PageDraw[] {
     const u = unbounded(this.setup);
+    bgCache.frame();
+    const px = this.view.scale * (devicePixelRatio || 1);
     return this.pages
       .filter((pg) => this.visible(pg))
-      .map((pg) => ({ rect: pg.rect, color: this.setup.color, template: pg.template, unbounded: u }));
+      .map((pg) => {
+        const bg = readBg(pg.y);
+        const rotate = Number(pg.y.get("rotate")) || 0;
+        const [ox, oy] = origin(pg.rect);
+        return {
+          rect: pg.rect,
+          color: this.setup.color,
+          template: pg.template,
+          unbounded: u,
+          bg: bg ? bgBitmap({ ...bg, rotate }, pg.rect.w * px) : null,
+          marks: pageMarks(pg.y).map((m) => ({ color: m.color, quads: m.quads.map((v, k) => v + (k % 2 ? oy : ox)) })),
+        };
+      });
   }
 
   render() {
@@ -590,6 +615,11 @@ export class InkEngine {
       return;
     }
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
+    if (this.tool === "text" && e.button === 0) {
+      this.canvas.setPointerCapture(e.pointerId);
+      this.panning = { pointerId: e.pointerId, last: p };
+      return;
+    }
     this.canvas.setPointerCapture(e.pointerId);
     // Eraser tool, the pen's eraser end (button 5 / buttons 32), or the barrel button held.
     // The pen's own erasers follow the penButton option at a fixed screen size; an eraser brush
@@ -632,25 +662,27 @@ export class InkEngine {
       return true; // the pen-down is spent: no stroke, no pan
     }
     const off = origin(page.rect);
-    const def = this.brush ?? LEGACY[this.tool as keyof typeof LEGACY];
+    const def = this.tool === "redact" ? REDACTION_MARKER : (this.brush ?? LEGACY[this.tool as keyof typeof LEGACY]);
     const id = crypto.randomUUID();
-    const emitter = new StampEmitter(def, this.size, this.curve, id);
+    // The marker never draws thinner than its own floor: a hairline redaction hides nothing.
+    const size = def.redact ? Math.max(this.size, def.size.min * 3) : this.size;
+    const emitter = new StampEmitter(def, size, this.curve, id);
     const stroke: Stroke = {
       id,
       brush: "", // keyed when committed (useBrush)
       def,
       ribbon: emitter.ribbon,
-      color: this.color,
-      size: this.size,
+      color: def.redact ? "#000000" : this.color,
+      size,
       pressure: this.pressure,
       points: [],
       layer: layer.id,
-      opacity: this.opacity < 1 ? this.opacity : undefined,
+      opacity: this.opacity < 1 && !def.redact ? this.opacity : undefined,
       stamps: emitter.stamps,
       count: 0,
       bbox: emitter.bbox,
     };
-    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, def, ribbon: emitter.ribbon, off, clip: page.rect, opacity: stroke.opacity };
+    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: stroke.color, def, ribbon: emitter.ribbon, off, clip: page.rect, opacity: stroke.opacity };
     this.active = {
       pointerId: e.pointerId,
       pointerType: e.pointerType,

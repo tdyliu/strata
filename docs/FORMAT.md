@@ -1,6 +1,6 @@
 # `.strata` file format
 
-_Format version 3. Implemented in `crates/strata-format` (container) and `app/src/lib/doc/note.ts` (document model)._
+_Format version 4. Implemented in `crates/strata-format` (container) and `app/src/lib/doc/note.ts` (document model)._
 
 ## Container
 
@@ -21,7 +21,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 
 ```json
 {
-  "formatVersion": 3,
+  "formatVersion": 4,
   "appVersion": "0.2.0",
   "title": "Field notes",
   "pages": ["7f0c…", "…"],
@@ -38,6 +38,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 - Older manifests are migrated step by step in `strata_format::migrate` before parsing. Version 1 is the first.
 - Version 2 (v0.4) adds the `brushes` map and brush images. Version 1 needs no conversion: its brush ids `pen`, `pencil` and `marker` read as the legacy brushes.
 - Version 3 (v0.5) adds page layers and the stroke keys `layer`, `opacity` and `shape`. Version 2 needs no conversion: a page without `layers` has one implicit layer (`"base"`), and strokes without `layer` belong to it.
+- Version 4 (v0.6) adds page backgrounds (`bg`), per-page sizes (`w`, `h`), page rotation (`rotate`), form values (`fields`) and highlights (`marks`). Version 3 needs no conversion: all are optional.
 - Saving always writes the current version.
 
 ## Document model (`doc.yjs`)
@@ -55,6 +56,12 @@ brushes: Y.Map<string>    brush key -> brush definition JSON (see "Brushes")
 pages: Y.Array<Y.Map>
   id: string (UUID)
   template: string          "blank" | "lined" | "grid" | "dots" | "cornell" | "music" | a plugin's id; absent = blank
+  bg?: { kind: "pdf", asset, index } | { kind: "image", asset }
+                            page background; asset is the sha-256 of `assets/<sha>.pdf|png|jpg`, index the PDF page (0-based)
+  w?, h?: number            the page's own size (world units), unrotated; absent = from setup
+  rotate?: 0 | 90 | 180 | 270   clockwise; the shown size swaps w and h at 90 and 270
+  fields?: Y.Map            PDF form values on this page: field name -> string (text, choice, radio export value) or boolean (checkbox); per page, so copies of a page fill separately
+  marks?: Y.Array<Y.Map>    text highlights: id, quads (8 numbers per quad, page-local, PDF QuadPoints order), color, text
   layers?: Y.Array<Y.Map>   bottom to top; absent = one implicit layer { id: "base", name: "Layer 1" }
     id: string, name: string, hidden: boolean, locked: boolean, opacity: number (0..1)
   strokes: Y.Array<Y.Map>   drawn layer by layer (bottom first), then in array order
@@ -78,13 +85,23 @@ Render data (stamps) is derived from `points` and never stored.
 
 ### Brushes
 
-A stroke's brush key is a hash of the brush definition's canonical JSON (keys sorted), so a brush used by many strokes is stored once. The definition is a snapshot: editing the brush in the library changes new strokes only. A definition has `v: 1` and these fields: `name`, `tip` (`image`, `hardness`, `roundness`), `angle` (`mode`: fixed, follow or tilt; `deg`), `spacing`, `scatter`, `jitter` (`size`, `opacity`, `hue`, `angle`), `grain` (`image`, `strength`, `scale`, `mode`: moving or stamped), `dynamics` (`size`, `opacity`, `flow`, `hue`, each `{input, curve, min}` with input none, pressure, tilt or velocity), `tiltWiden`, `stabilizer` (`streamline`, `lag`), `taper` (`in`, `out`), `size` (`min`, `max`, `default`), `opacity`, `flow`, `buildup`, `blend` (normal or multiply) and `eraser` (null, stroke or partial). Readers pass it through `normalize`, which fills missing fields and clamps values; an unreadable definition draws as the legacy pen. `image` fields are sha-256 names of PNGs in `assets/`. A missing image falls back to the procedural tip, or to no grain.
+A stroke's brush key is a hash of the brush definition's canonical JSON (keys sorted), so a brush used by many strokes is stored once. The definition is a snapshot: editing the brush in the library changes new strokes only. A definition has `v: 1` and these fields: `name`, `tip` (`image`, `hardness`, `roundness`), `angle` (`mode`: fixed, follow or tilt; `deg`), `spacing`, `scatter`, `jitter` (`size`, `opacity`, `hue`, `angle`), `grain` (`image`, `strength`, `scale`, `mode`: moving or stamped), `dynamics` (`size`, `opacity`, `flow`, `hue`, each `{input, curve, min}` with input none, pressure, tilt or velocity), `tiltWiden`, `stabilizer` (`streamline`, `lag`), `taper` (`in`, `out`), `size` (`min`, `max`, `default`), `opacity`, `flow`, `buildup`, `blend` (normal or multiply), `eraser` (null, stroke or partial) and `redact` (true only for the redaction marker; absent otherwise, so older brush hashes are unchanged). Readers pass it through `normalize`, which fills missing fields and clamps values; an unreadable definition draws as the legacy pen. `image` fields are sha-256 names of PNGs in `assets/`. A missing image falls back to the procedural tip, or to no grain.
 
 Brush packs (`.strata-brushes`) use the same definitions: a zip of `pack.json` (`{v: 1, sets: [{id, name, brushes: [{id, base, def}]}]}`) and `assets/<sha-256>.png`. Brush, colour and size are separate map keys so they can be edited later and merge independently.
 
 ## Revisions
 
 `doc.yjs` already holds the whole history. A `.ysnap` file is a small state vector plus delete set. Combined with `doc.yjs` it rebuilds the document as it was at that moment (`Y.createDocFromSnapshot`). Strata adds one on every explicit save, and at most every 5 minutes during autosave. The revision browser (phase 7) lists them.
+
+## Strata PDF
+
+A PDF tab saves as a Strata PDF: an ordinary PDF that any viewer shows with the ink, plus what Strata needs to reopen it editable.
+
+- Ink is drawn as annotations: `/Ink` with an appearance stream for ribbon brushes, `/Stamp` with a picture for textured ones. Highlights are `/Highlight` annotations. Every annotation Strata writes has `/NM strata:<id>` (`strata:mark:<id>` for highlights).
+- Form values are written into the form fields.
+- Embedded files: `strata.yjs` (the note's Yjs document), `strata.json` (`{v: 1, pages, app: "Strata"}`) and `strata-assets/<sha>.png` (brush images).
+- On open, if `strata.json` and `strata.yjs` are present and `pages` equals the PDF's page count, the note is loaded from `strata.yjs`. The background becomes the PDF with every `strata:` annotation and `strata*` attachment removed, and each page's `bg` points at its page in it. If the counts differ, another app changed the pages: the PDF opens as a plain PDF, with Strata's ink as part of the page, and a notice says so.
+- Universal PDF draws everything into the page content and flattens the form. Flatten & redact writes a new PDF with one JPEG per page and only `Producer` set. Neither replaces the PDF that is open.
 
 ## Saving
 

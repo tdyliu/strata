@@ -3,8 +3,9 @@ import { MAX_STAMPS_PER_STROKE, brushHash, normalize, type BrushDef } from "../b
 import { LEGACY } from "../brush/defaults";
 import { isPressureSpec, type PressureSpec } from "../ink/pressure";
 import { POINT_STRIDE, buildStroke, type ShapeSpec, type Stroke } from "../ink/stroke";
+import { assetName, readBg, type Bg } from "./background";
 import { BASE_LAYER, layerMap, layerOf, readLayers, type Layer } from "./layers";
-import { DEFAULT_SETUP, readSetup, type Setup } from "./paper";
+import { DEFAULT_SETUP, pageSize, pageSizeOf, readSetup, type Setup } from "./paper";
 
 /** Transaction origin for edits made on this device; only these are undoable. */
 export const LOCAL = Symbol("local");
@@ -51,8 +52,72 @@ export class NoteDoc {
     });
   }
 
+  /** Adds a page; it takes the size (not the background) of the page before it, if that has its own. */
   addPage(at: number, template = this.setup.template) {
-    this.step(() => this.pages.insert(at, [newPage(template)]));
+    this.step(() => {
+      const p = newPage(template);
+      const prev = at > 0 ? this.pages.get(at - 1) : undefined;
+      if (prev?.get("w") !== undefined) {
+        p.set("w", prev.get("w"));
+        p.set("h", prev.get("h"));
+      }
+      this.pages.insert(at, [p]);
+    });
+  }
+
+  /** Sets (or with null clears) the background of pages, optionally with their own size. One undo step. */
+  setPageBg(indices: number[], bg: Bg | null, size?: [number, number]) {
+    this.step(() => {
+      for (const i of indices) {
+        const p = this.pages.get(i);
+        if (!p) continue;
+        if (bg) p.set("bg", { ...bg });
+        else p.delete("bg");
+        if (size) {
+          p.set("w", size[0]);
+          p.set("h", size[1]);
+        }
+      }
+    });
+  }
+
+  /**
+   * Turns pages a quarter turn (1 clockwise, -1 counter-clockwise) with their ink, in one undo step.
+   * Page-local points are rewritten so ink keeps its place on the paper; a snapped shape loses its
+   * handles, which no longer match.
+   */
+  rotatePages(indices: number[], quarter: 1 | -1) {
+    this.step(() => {
+      for (const i of indices) {
+        const p = this.pages.get(i);
+        if (!p) continue;
+        if (p.get("w") === undefined) {
+          const [w, h] = pageSize(this.setup);
+          p.set("w", w);
+          p.set("h", h);
+        }
+        const [W, H] = pageSizeOf(this.setup, p);
+        const turn = (x: number, y: number): [number, number] => (quarter === 1 ? [H - y, x] : [y, W - x]);
+        for (const m of (p.get("strokes") as Y.Array<YStroke>).toArray()) {
+          const pts = new Float32Array((m.get("points") as Uint8Array).slice().buffer);
+          for (let k = 0; k + 1 < pts.length; k += POINT_STRIDE) [pts[k], pts[k + 1]] = turn(pts[k], pts[k + 1]);
+          m.set("points", new Uint8Array(pts.buffer));
+          if (m.has("shape")) m.delete("shape");
+        }
+        rotateMarks(p, turn);
+        p.set("rotate", (((Number(p.get("rotate")) || 0) + 90 * quarter) % 360 + 360) % 360);
+      }
+    });
+  }
+
+  /** Inserts pages with backgrounds at `at` (PDF pages, images), in one undo step. */
+  addPagesWithBg(at: number, items: { bg: Bg; size: [number, number]; rotate?: number }[]) {
+    this.step(() =>
+      this.pages.insert(
+        at,
+        items.map((it) => bgPage(it)),
+      ),
+    );
   }
 
   duplicatePage(i: number) {
@@ -87,7 +152,8 @@ export class NoteDoc {
         const json = map.get(key);
         if (typeof json === "string") used[key] = json;
       }
-    return { pages, brushes: used };
+    const assets = [...new Set(indices.flatMap((i) => (readBg(this.pages.get(i)) ? [assetName(readBg(this.pages.get(i))!)] : [])))];
+    return { pages, brushes: used, assets };
   }
 
   insertPages(at: number, exp: PageExport) {
@@ -96,6 +162,23 @@ export class NoteDoc {
       for (const [key, json] of Object.entries(exp.brushes)) if (!map.has(key)) map.set(key, json);
       this.pages.insert(at, exp.pages.map(withNewId));
     });
+  }
+
+  /** Adds finished strokes (a placed signature, say) to a page as one undo step; returns their new ids. */
+  addStrokes(page: number, strokes: Stroke[]): string[] {
+    const ids = strokes.map(() => crypto.randomUUID());
+    this.step(() => {
+      const ys = strokes.map((s, i) => toY({ ...s, id: ids[i], brush: useBrush(this.ydoc, s.def) }));
+      this.strokes(page).push(ys);
+    });
+    return ids;
+  }
+
+  /** Some stroke uses a redaction marker: saving over the PDF would only hide, not remove, what's under it. */
+  hasRedaction(): boolean {
+    for (const p of this.pages)
+      for (const m of (p.get("strokes") as Y.Array<YStroke> | undefined) ?? []) if (brushOf(this.ydoc, String(m.get("brush"))).redact) return true;
+    return false;
   }
 
   /** Runs several edits as one undo step (nested steps join it). */
@@ -109,8 +192,22 @@ export class NoteDoc {
     this.undo.stopCapturing();
   }
 
-  static create(): NoteDoc {
-    return new NoteDoc();
+  /**
+   * A new note. `setup` overrides the defaults (a folder's default template, say); `pages`
+   * replaces the first blank page with background pages (an opened PDF). Neither is undoable.
+   */
+  static create(setup?: Partial<Setup>, pages?: { bg: Bg; size: [number, number]; rotate?: number }[]): NoteDoc {
+    const d = new NoteDoc();
+    if (!setup && !pages) return d;
+    d.ydoc.transact(() => {
+      Object.entries(setup ?? {}).forEach(([k, v]) => d.setupMap.set(k, v));
+      if (setup?.template) d.pages.get(0).set("template", setup.template);
+      if (pages?.length) {
+        d.pages.delete(0, d.pages.length);
+        d.pages.insert(0, pages.map((it) => bgPage(it)));
+      }
+    }, LOAD);
+    return d;
   }
 
   static load(update: Uint8Array): NoteDoc {
@@ -290,6 +387,26 @@ export class NoteDoc {
   }
 }
 
+/** Turns highlight quads with their page (marks are added in phase 6a). */
+function rotateMarks(p: Y.Map<unknown>, turn: (x: number, y: number) => [number, number]) {
+  const marks = p.get("marks") as Y.Array<Y.Map<unknown>> | undefined;
+  marks?.forEach((m) => {
+    const q = (m.get("quads") as number[]).slice();
+    for (let k = 0; k + 1 < q.length; k += 2) [q[k], q[k + 1]] = turn(q[k], q[k + 1]);
+    m.set("quads", q);
+  });
+}
+
+/** A page showing a PDF page or image; no ruling over it. */
+function bgPage({ bg, size, rotate }: { bg: Bg; size: [number, number]; rotate?: number }) {
+  const p = newPage("blank");
+  p.set("bg", { ...bg });
+  p.set("w", size[0]);
+  p.set("h", size[1]);
+  if (rotate) p.set("rotate", rotate);
+  return p;
+}
+
 function newPage(template: string): Y.Map<unknown> {
   const p = new Y.Map<unknown>();
   p.set("id", crypto.randomUUID());
@@ -371,13 +488,15 @@ export function fromY(m: YStroke): Stroke {
   });
 }
 
-/** Brush snapshots: hash → BrushDef JSON. Not undo-tracked: a snapshot outliving its strokes is harmless. */
+/** Brush snapshots: hash → BrushDef JSON. Not undo-tracked: a snapshot outliving its strokes is harmless. */
 const brushes = (doc: Y.Doc) => doc.getMap<string>("brushes");
 
 /** Pages copied out of a note with the brush snapshots they need. */
 export interface PageExport {
   pages: Y.Map<unknown>[];
   brushes: Record<string, string>;
+  /** Container entries (PDFs, images) the pages' backgrounds need. */
+  assets: string[];
 }
 
 /** Images (sha-256 names) used by the note's brush snapshots: what a saved note must carry. */
@@ -390,7 +509,7 @@ export function noteAssets(doc: Y.Doc): string[] {
   return [...out];
 }
 
-/** Resolves a stroke's brush key: v0.3 id → legacy brush; hash → its snapshot; missing or corrupt → legacy pen. */
+/** Resolves a stroke's brush key: v0.3 id → legacy brush; hash → its snapshot; missing or corrupt → legacy pen. */
 export function brushOf(doc: Y.Doc, key: string): BrushDef {
   if (Object.hasOwn(LEGACY, key)) return LEGACY[key as keyof typeof LEGACY];
   const json = brushes(doc).get(key);

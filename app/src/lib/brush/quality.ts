@@ -12,6 +12,10 @@ export function setImageQuality(q: ImageQuality): void {
   quality = q in MAX ? q : "standard";
 }
 
+export function imageQuality(): ImageQuality {
+  return quality;
+}
+
 /** Largest side kept: when importing a tip or grain, and when uploading any brush image to the GPU. */
 export function imageMax(kind: "tip" | "grain" | "gpu"): number {
   return MAX[quality][kind];

@@ -1,7 +1,18 @@
 # Changelog
 
-## Unreleased
-- Settings open over a note (the sliders button by undo, or Ctrl+,) so changes show on the page as you make them. Interface size is now a 80–150% slider; it and the toolbar size preview live while dragged and save on release.
+## v0.6.0 — Phase 6a: PDFs (2026-12-08)
+- Open PDFs (also with "Open with" on Windows, macOS, Linux and Android) and write on them. Password-protected PDFs ask for the password.
+- Select and copy a PDF's text, and highlight it. Fill in PDF forms.
+- Signatures: draw and keep up to 8, then place one on the page and move it with the lasso.
+- Redaction marker: solid black ink, for covering content in a flattened copy.
+- Add pages to a PDF to finish a worksheet: blank pages use the default template, and the page style menu changes any page to another template, a clean copy of a page, a page from another PDF, or an image.
+- Each folder can have its own default template for new notes and pages; subfolders inherit it.
+- PDFs save in place as Strata PDFs: they look right in any PDF viewer, and reopen in Strata with the ink, layers and highlights still editable. If redaction marks are present, Strata warns that the content is still underneath and offers a redacted copy.
+- Save a copy as Strata PDF, Universal PDF (everything drawn into the page, forms flattened) or Flatten & redact (every page a picture; nothing survives under your marks), or as a `.strata` note.
+- Export (Ctrl+E, the save menu, or the page manager for selected pages): PDF in all three kinds, PNG (optionally transparent), JPEG, SVG, Photoshop (PSD) and OpenRaster with layers, and a `.strata` copy.
+- Files opened from the system now show over the library instead of behind it.
+- Settings open over a note (the sliders button by undo, or Ctrl+,) so changes show on the page as you make them. Interface size is now a 80–150% slider; it and the toolbar size preview live while dragged and save on release.
+- Notes are now format 4. Notes from v0.5 and earlier open unchanged.
 
 ## v0.5.0 — Phase 5 (2026-12-08)
 - Layers on every page: add, hide, lock, rename, set opacity, drag to reorder, and delete. Drawing on a locked or hidden layer shows a lock or eye on the layers button instead of drawing.
@@ -10,7 +21,7 @@
 - Touch gestures: two-finger tap undoes, three-finger tap redoes, two fingers held then dragged sideways scrub through undo. Rotation snaps to right angles. A resting palm is ignored. Fingers can draw, navigate, or draw until you use a pen.
 - Tool wheel: your quick brushes as live samples around the active one, with size and opacity arcs, recent colours, and undo and redo. Open it by holding a finger, right-clicking, pressing Tab, or pressing the pen's side button while hovering (on Android, and on desktops whose pens report it). It can also stay pinned in a corner.
 - Colour picker with HSL, RGB and hex, the last 12 colours you drew with, and your own palettes. Brush opacity.
-- The toolbar docks to any edge, collapses, and resizes: drag the tab on its edge (70–130%, default sized like Samsung Notes). Interface size (Compact, Standard, Large, Larger) scales every control and panel, not the ink.
+- The toolbar docks to any edge, collapses, and resizes: drag the tab on its edge (70–130%, default sized like Samsung Notes). Interface size (Compact, Standard, Large, Larger) scales every control and panel, not the ink.
 - The toolbar docks to any edge of the window and collapses to the active brush.
 - Keyboard shortcuts for every tool and action, all remappable in Library options.
 - The pen's side button can erase by cutting, erase whole strokes, lasso, or do nothing.
@@ -43,12 +54,12 @@
 - Start option: when Strata opens, reopen the notes you had open, show the library, or start a new note. Closing the last tab shows the library.
 - Files from v0.2 open as an infinite canvas, as they were drawn.
 
-## v0.2.0 — Phase 2 (2026-12-07)
+## v0.2.0 — Phase 2 (2026-12-07)
 - Notes save as `.strata` files: a zip with a manifest, the Yjs document and revision snapshots. The format is documented in `docs/FORMAT.md`.
 - Tabs: several notes open at once, each with its own undo and view. Drag to reorder, middle-click or Ctrl+W to close, Ctrl+Tab to switch. A dot marks unsaved work.
 - Ctrl+N, Ctrl+O, Ctrl+S and Ctrl+Shift+S, plus an Open menu with recent files.
 - Autosave: saved notes write themselves 2 s after an edit. Untitled notes are kept in a recovery folder and come back after a crash.
-- A save-status cloud next to the tabs shows Saved, Saving…, Unsaved changes, Not saved to a file yet, or Couldn't save. Its menu has the autosave switch and Save now.
+- A save-status cloud next to the tabs shows Saved, Saving…, Unsaved changes, Not saved to a file yet, or Couldn't save. Its menu has the autosave switch and Save now.
 - Notes save to `Documents/Strata` without asking where. New notes autosave there after the first stroke. "Save a copy as" picks another place.
 - Closing a tab or the window with unsaved work asks: Save and close, Don't save, or Cancel. Cancel when closing the window keeps every tab open.
 - Double-click or "Open with" on a `.strata` file opens it, in a new tab if Strata is already running. On Android, Strata takes "Open with" and "Share to".

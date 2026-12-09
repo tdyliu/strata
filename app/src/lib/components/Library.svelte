@@ -6,6 +6,7 @@
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import type { Sort } from "$lib/doc/arrange";
   import AskDialog, { type Ask } from "./AskDialog.svelte";
+  import TemplateCards from "./TemplateCards.svelte";
 
   let {
     store,
@@ -27,6 +28,8 @@
 
   type Menu = { x: number; y: number; note?: LibNote; folder?: LibFolder };
   let menu: Menu | null = $state(null);
+  /** Folder whose default template is being chosen. */
+  let tplFolder: LibFolder | null = $state(null);
   let ask: Ask | null = $state(null);
   let picking: string[] | null = $state(null); // paths being moved
   let selecting = $state(false);
@@ -406,6 +409,7 @@
             <button class="swatch" style:--ink={hex} aria-label={name} aria-pressed={f.color === hex} onclick={() => ((menu = null), store.color(f, hex))}></button>
           {/each}
         </div>
+        <button role="menuitem" onclick={() => ((menu = null), (tplFolder = f))}>Default template…</button>
         <button role="menuitem" onclick={() => ((menu = null), (picking = [f.path]))}>Move to…</button>
         <button role="menuitem" class="danger" onclick={() => remove([f.path], `the folder “${f.name}” and its notes`)}>Delete</button>
       {/if}
@@ -423,6 +427,27 @@
           {/each}
         </ul>
         <div class="actions"><button class="quiet" onclick={() => (picking = null)}>Cancel</button></div>
+      </div>
+    </div>
+  {/if}
+
+  {#if tplFolder}
+    {@const f = tplFolder}
+    <div class="picker-wrap" role="presentation" onclick={(e) => e.target === e.currentTarget && (tplFolder = null)}>
+      <div class="picker wide" role="dialog" aria-modal="true" aria-labelledby="tpl-title">
+        <h2 id="tpl-title">Default template for “{f.name}”</h2>
+        <p class="hint">New notes in this folder and its subfolders start with it. A subfolder can choose its own.</p>
+        <div class="tpl-scroll">
+          <TemplateCards
+            selected={f.template}
+            none="Same as the folder above"
+            onpick={(id) => {
+              tplFolder = null;
+              store.setTemplate(f, id);
+            }}
+          />
+        </div>
+        <div class="actions"><button class="quiet" onclick={() => (tplFolder = null)}>Cancel</button></div>
       </div>
     </div>
   {/if}
@@ -912,6 +937,13 @@
   .picker h2 {
     margin: 0 0 10px;
     font-size: 19px;
+  }
+  .picker.wide {
+    width: min(560px, calc(var(--vw, 100vw) - 32px));
+  }
+  .tpl-scroll {
+    overflow-y: auto;
+    margin: 8px 0;
   }
   .picker ul {
     overflow-y: auto;
