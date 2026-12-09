@@ -27,6 +27,7 @@
   import SelectionOverlay from "$lib/components/SelectionOverlay.svelte";
   import TextLayer from "$lib/components/TextLayer.svelte";
   import FormLayer from "$lib/components/FormLayer.svelte";
+  import SignaturePad from "$lib/components/SignaturePad.svelte";
   import { readBg } from "$lib/doc/background";
   import { LibraryStore } from "$lib/doc/library.svelte";
   import { NoteDoc } from "$lib/doc/note";
@@ -36,7 +37,7 @@
   import { Tabs } from "$lib/doc/tabs.svelte";
   import { library as brushes } from "$lib/brush/library.svelte";
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
-  import { InkEngine, type EngineState } from "$lib/ink/engine";
+  import { InkEngine, brushTool, type EngineState } from "$lib/ink/engine";
 
   const PRESSURE_KEY = "strata.pressure";
 
@@ -64,7 +65,8 @@
   let canvas: HTMLCanvasElement;
   let engine: InkEngine | undefined = $state();
   let s: EngineState | undefined = $state();
-  /** Some page shows a PDF: offer text selection. */
+  let showSignature = $state(false);
+  /** Some page shows a PDF: offer text selection, signing and redaction. */
   const hasPdf = $derived((void s?.pages, !!engine?.pages.some((p) => readBg(p.y)?.kind === "pdf")));
   let error = $state("");
   let hud = $state(new URLSearchParams(location.search).has("hud"));
@@ -189,7 +191,7 @@
   });
 
   function tapSlot(id: string) {
-    if (s?.tool === "lasso") {
+    if (s && !brushTool(s.tool)) {
       engine?.set({ tool: "pen" });
       if (brushes.active === id) return;
     }
@@ -408,7 +410,7 @@
       {#if rail.collapsed}
         {@const b = brushes.find(brushes.active)}
         {#if b}
-          <button class="tool" aria-pressed={s.tool !== "lasso"} aria-label={b.def.name} title={b.def.name} onclick={() => tapSlot(b.id)}>
+          <button class="tool" aria-pressed={brushTool(s.tool)} aria-label={b.def.name} title={b.def.name} onclick={() => tapSlot(b.id)}>
             <BrushSample def={b.def} color={s.color} size={s.size} pressure={s.pressure} />
           </button>
         {/if}
@@ -420,7 +422,7 @@
         {#each slots as b (b.id)}
           <button
             class="tool"
-            aria-pressed={brushes.active === b.id && s.tool !== "lasso"}
+            aria-pressed={brushes.active === b.id && brushTool(s.tool)}
             aria-expanded={brushes.active === b.id ? showBrushes : undefined}
             aria-label={b.def.name}
             title={brushes.active === b.id ? `${b.def.name}: tap again for all brushes` : b.def.name}
@@ -447,6 +449,18 @@
             onclick={() => engine?.set({ tool: s?.tool === "text" ? "pen" : "text" })}
           >
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 6h10M10 6v12M17 5v14M15 5h4M15 19h4" /></svg>
+          </button>
+          <button class="tool" aria-label="Signature" title="Sign: place a saved signature or make one" onclick={() => (showSignature = true)}>
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 16c2-6 4-9 5-7s-3 8-1 8 3-5 5-5-1 4 1 4 3-2 4-3M3 20h18" /></svg>
+          </button>
+          <button
+            class="tool"
+            aria-pressed={s.tool === "redact"}
+            aria-label="Redaction marker"
+            title="Redaction marker: black out, then save with Flatten & redact"
+            onclick={() => engine?.set({ tool: s?.tool === "redact" ? "pen" : "redact" })}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9h16v6H4z" fill="currentColor" /><path d="M4 5h9M4 19h12" /></svg>
           </button>
         {/if}
       </div>
@@ -601,6 +615,7 @@
   <SelectionOverlay {engine} {s} color={s.color} brush={brushes.def ?? null} />
   <FormLayer {engine} {s} />
   <TextLayer {engine} {s} />
+  {#if showSignature}<SignaturePad {engine} color={s.color} onclose={() => (showSignature = false)} />{/if}
 {/if}
 
 <div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>

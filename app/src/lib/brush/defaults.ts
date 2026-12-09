@@ -98,6 +98,12 @@ const DEFAULTS: [string, object][] = [
   ["eraser", { name: "Eraser", eraser: "partial", size: { min: 2, max: 80, default: 10 } }],
 ];
 
+/**
+ * Covers what's under it in black; "Flatten & redact" burns it into the page image. A tool of
+ * its own (not in the brush set), so it can't be edited into something that doesn't cover.
+ */
+export const REDACTION_MARKER = normalize({ v: 1, name: "Redaction marker", spacing: 0.05, tip: { hardness: 1 }, redact: true, size: { min: 4, max: 120, default: 18 } })!;
+
 registerBrushSet({
   id: DEFAULT_SET_ID,
   name: "Strata",

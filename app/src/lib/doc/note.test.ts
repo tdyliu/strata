@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { brushHash, normalize } from "../brush/def";
-import { LEGACY } from "../brush/defaults";
+import { brushHash, normalize, type BrushDef } from "../brush/def";
+import { LEGACY, REDACTION_MARKER } from "../brush/defaults";
 import { DEFAULT_PRESSURE } from "../ink/pressure";
 import { STAMP_STRIDE } from "../brush/emitter";
 import { buildStroke, type Stroke } from "../ink/stroke";
@@ -399,6 +399,29 @@ describe("page backgrounds", () => {
     expect(d.pages.length).toBe(3);
     expect(d.pages.get(2).get("bg")).toEqual({ ...bg, index: 1 });
     expect(d.pages.get(2).get("w")).toBe(792);
+  });
+});
+
+describe("addStrokes and redaction", () => {
+  const mk = (def: BrushDef) => buildStroke({ id: "x", brush: "", def, color: "#000000", size: 4, pressure: DEFAULT_PRESSURE, points: [0, 0, 0.5, 0, 0, 0, 10, 10, 0.5, 0, 0, 8] });
+
+  it("addStrokes is one undo step and returns ids", () => {
+    const d = NoteDoc.create();
+    const ids = d.addStrokes(0, [mk(LEGACY.pen), mk(LEGACY.pen)]);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(d.strokes(0).toArray().map((m) => m.get("id"))).toEqual(ids);
+    d.undo.undo();
+    expect(d.strokes(0).length).toBe(0);
+  });
+
+  it("hasRedaction", () => {
+    const d = NoteDoc.create();
+    d.addPage(1);
+    d.addStrokes(0, [mk(LEGACY.pen)]);
+    expect(d.hasRedaction()).toBe(false);
+    d.addStrokes(1, [mk(REDACTION_MARKER)]);
+    expect(d.hasRedaction()).toBe(true);
   });
 });
 

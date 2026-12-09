@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { BrushLibrary } from "$lib/brush/library.svelte";
   import type { ColorStore } from "$lib/color.svelte";
-  import type { EngineState, InkEngine } from "$lib/ink/engine";
+  import { brushTool, type EngineState, type InkEngine } from "$lib/ink/engine";
   import BrushSample from "./BrushSample.svelte";
   import { arcValue, segmentAt, segmentCentre } from "./wheel";
 
@@ -59,9 +59,9 @@
   const ring = $derived([
     ...Array.from({ length: 6 }, (_, i) => {
       const b = brushes.find(brushes.quick[i]);
-      return { key: `slot-${i}`, label: b ? b.def.name : `Quick slot ${i + 1} (empty)`, brush: b, on: !!b && brushes.active === b.id && s.tool !== "lasso" };
+      return { key: `slot-${i}`, label: b ? b.def.name : `Quick slot ${i + 1} (empty)`, brush: b, on: !!b && brushes.active === b.id && brushTool(s.tool) };
     }),
-    { key: "eraser", label: "Eraser", brush: undefined, on: !!brushes.def?.eraser && s.tool !== "lasso" },
+    { key: "eraser", label: "Eraser", brush: undefined, on: !!brushes.def?.eraser && brushTool(s.tool) },
     { key: "lasso", label: "Lasso", brush: undefined, on: s.tool === "lasso" },
   ]);
 

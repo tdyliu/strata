@@ -1,5 +1,5 @@
 import type { BrushDef } from "../brush/def";
-import { LEGACY } from "../brush/defaults";
+import { LEGACY, REDACTION_MARKER } from "../brush/defaults";
 import { StampEmitter } from "../brush/emitter";
 import { arcTo, cutStroke } from "../brush/erase";
 import { IDENTITY, pan, pinch, rotateAt, screenBounds, toWorld, zoomAt, type Vec, type View } from "./camera";
@@ -27,7 +27,10 @@ import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } f
 type Curve = (p: number) => number;
 /** Until the brush library (phase 4, task 10), tools are the three v0.3 brushes. */
 /** "text": selecting PDF text in the overlay; on the canvas itself it pans. */
-export type Tool = keyof typeof LEGACY | "eraser" | "lasso" | "text";
+export type Tool = keyof typeof LEGACY | "eraser" | "lasso" | "text" | "redact";
+
+/** The tool draws with the chosen brush (not the lasso, text select or redaction marker). */
+export const brushTool = (t: Tool) => t !== "lasso" && t !== "text" && t !== "redact";
 
 /** Selected strokes on one page, their page-local bounds, and the transform being dragged. */
 export interface Selection {
@@ -659,25 +662,27 @@ export class InkEngine {
       return true; // the pen-down is spent: no stroke, no pan
     }
     const off = origin(page.rect);
-    const def = this.brush ?? LEGACY[this.tool as keyof typeof LEGACY];
+    const def = this.tool === "redact" ? REDACTION_MARKER : (this.brush ?? LEGACY[this.tool as keyof typeof LEGACY]);
     const id = crypto.randomUUID();
-    const emitter = new StampEmitter(def, this.size, this.curve, id);
+    // The marker never draws thinner than its own floor: a hairline redaction hides nothing.
+    const size = def.redact ? Math.max(this.size, def.size.min * 3) : this.size;
+    const emitter = new StampEmitter(def, size, this.curve, id);
     const stroke: Stroke = {
       id,
       brush: "", // keyed when committed (useBrush)
       def,
       ribbon: emitter.ribbon,
-      color: this.color,
-      size: this.size,
+      color: def.redact ? "#000000" : this.color,
+      size,
       pressure: this.pressure,
       points: [],
       layer: layer.id,
-      opacity: this.opacity < 1 ? this.opacity : undefined,
+      opacity: this.opacity < 1 && !def.redact ? this.opacity : undefined,
       stamps: emitter.stamps,
       count: 0,
       bbox: emitter.bbox,
     };
-    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: this.color, def, ribbon: emitter.ribbon, off, clip: page.rect, opacity: stroke.opacity };
+    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: stroke.color, def, ribbon: emitter.ribbon, off, clip: page.rect, opacity: stroke.opacity };
     this.active = {
       pointerId: e.pointerId,
       pointerType: e.pointerType,

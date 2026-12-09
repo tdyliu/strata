@@ -164,6 +164,23 @@ export class NoteDoc {
     });
   }
 
+  /** Adds finished strokes (a placed signature, say) to a page as one undo step; returns their new ids. */
+  addStrokes(page: number, strokes: Stroke[]): string[] {
+    const ids = strokes.map(() => crypto.randomUUID());
+    this.step(() => {
+      const ys = strokes.map((s, i) => toY({ ...s, id: ids[i], brush: useBrush(this.ydoc, s.def) }));
+      this.strokes(page).push(ys);
+    });
+    return ids;
+  }
+
+  /** Some stroke uses a redaction marker: saving over the PDF would only hide, not remove, what's under it. */
+  hasRedaction(): boolean {
+    for (const p of this.pages)
+      for (const m of (p.get("strokes") as Y.Array<YStroke> | undefined) ?? []) if (brushOf(this.ydoc, String(m.get("brush"))).redact) return true;
+    return false;
+  }
+
   /** Runs several edits as one undo step (nested steps join it). */
   group(fn: () => void) {
     this.step(fn);
