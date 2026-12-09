@@ -83,3 +83,4 @@ Newest last. Each entry gives the date, the decision and the reason.
 - **2026-12-08: Add page uses the note's default template at once; the page style menu changes a page's look later.** Each folder can set a default template, and subfolders inherit it.
 - **2026-12-08: PDF page pictures live in an LRU cache capped at 96 MB (Standard quality) or 256 MB (High).** It follows the brush image quality option, for low-end devices.
 - **2026-12-08: PDF and image pages carry no ruling**, whatever the note's template.
+- **2026-12-09: Text boxes use bundled IBM Plex Sans, Serif and Mono (OFL), named "Strata Sans/Serif/Mono".** Twelve woff2 files, 768 KB, in `app/static/fonts/`. They cover Latin, Cyrillic and (Sans, Serif) Greek. Other scripts use the system font on screen; a PDF export draws such a box as a picture, since the font it would embed lacks the glyphs. Plex's woff2 files parse in `@pdf-lib/fontkit`, so the same files serve the screen and PDF embedding.
