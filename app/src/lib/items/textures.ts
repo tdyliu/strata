@@ -4,8 +4,8 @@
  */
 import type { Item } from "../doc/items";
 import type { ItemBackend } from "./backend";
-import { fontsReady } from "./fonts";
-import { kindOf, shownSize, type PaintEnv } from "./kinds";
+import type { PaintEnv } from "./kinds";
+import { paintItem } from "./paint";
 
 export type Quality = "standard" | "high";
 const MAX_BUCKET: Record<Quality, number> = { standard: 2, high: 4 };
@@ -62,16 +62,7 @@ export class ItemTextures {
 
   private async paint(it: Item, bucket: number, key: string) {
     try {
-      await fontsReady();
-      const [w, h] = shownSize(it);
-      const scale = Math.min(bucket, MAX_SIDE[this.quality] / Math.max(w, h, 1));
-      const cw = Math.max(1, Math.ceil(w * scale));
-      const ch = Math.max(1, Math.ceil(h * scale));
-      const canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(cw, ch) : Object.assign(document.createElement("canvas"), { width: cw, height: ch });
-      const ctx = canvas.getContext("2d") as CanvasRenderingContext2D;
-      ctx.scale(cw / Math.max(w, 1e-6), ch / Math.max(h, 1e-6));
-      await kindOf(it).paint(it, ctx, { ...this.env, scale });
-      this.backend.texture(key, canvas);
+      this.backend.texture(key, await paintItem(it, bucket, this.env, MAX_SIDE[this.quality]));
       this.keys.add(key);
       this.onReady();
     } finally {

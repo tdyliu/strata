@@ -18,13 +18,14 @@ import {
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { readBg } from "../doc/background";
 import { readMarks as pageMarks } from "../doc/marks";
-import { assetBytes, bgBitmap, bgCache, onBgReady } from "../pdf/bg";
+import { bgBitmap, bgCache, onBgReady } from "../pdf/bg";
 import { hitItem, readItem, type ImageItem, type Item, type StickyItem, type TextItem, type TextStyle } from "../doc/items";
 import { DEFAULT_TEXT_WIDTH, canvasMeasure, commitEdit, defaultTextStyle, type Draft } from "../items/editing";
 import { kindOf, shownSize } from "../items/kinds";
 import { isStickyTap, newSticky, stickyHit, toggleSticky } from "../items/sticky";
 import { itemEdits } from "../items/transform";
 import { applyCrop, uncropped, type Edges } from "../items/crop";
+import { decodeAsset } from "../items/paint";
 import { strokesToImage } from "../items/toimage";
 import { defaultDeps } from "../export/pdf";
 import { objectDraws } from "../items/draws";
@@ -1648,12 +1649,3 @@ function coalesced(e: PointerEvent): PointerEvent[] {
 }
 
 /** Decodes a note asset (`assets/<sha>.<ext>`) from the open notes' files. */
-async function decodeAsset(name: string): Promise<ImageBitmap | null> {
-  const b = assetBytes(name);
-  if (!b) return null;
-  try {
-    return await createImageBitmap(new Blob([b as BlobPart]));
-  } catch {
-    return null;
-  }
-}

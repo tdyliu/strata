@@ -7,6 +7,27 @@ import { readBg } from "./background";
 import { bgBitmapReady } from "../pdf/bg";
 import { ruleColor, template } from "./templates";
 import type { YStroke } from "./note";
+import { readItem, type Item } from "./items";
+import { kindOf, shownSize } from "../items/kinds";
+import { decodeAsset, paintItem } from "../items/paint";
+import "../items/builtins";
+
+/** The page's objects (none on an older page). */
+function pageItems(page: Y.Map<unknown>): Item[] {
+  const arr = page.get("items") as Y.Array<Y.Map<unknown>> | undefined;
+  return arr ? arr.toArray().map(readItem) : [];
+}
+
+function drawItem(ctx: Ctx, it: Item, src: CanvasImageSource | undefined) {
+  if (!src) return;
+  const [w, h] = shownSize(it);
+  ctx.save();
+  ctx.globalAlpha = it.opacity;
+  ctx.translate(it.x, it.y);
+  ctx.rotate((it.rot * Math.PI) / 180);
+  ctx.drawImage(src, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
 
 /** Thumbnails are this many CSS px wide; tall enough for a library card at 2x. */
 export const THUMB_W = 240;
@@ -46,8 +67,8 @@ export function thumbBounds(page: Y.Map<unknown>, setup: Setup): { x: number; y:
   return { x: (x0 + x1) / 2 - w / 2, y: (y0 + y1) / 2 - h / 2, w, h };
 }
 
-/** Draws a page (paper, template ruling, ink) into ctx at `scale` CSS px per world unit. */
-export function drawPage(ctx: Ctx, page: Y.Map<unknown>, setup: Setup, scale: number, bg?: CanvasImageSource | null) {
+/** Draws a page (paper, template ruling, objects, ink, sticky notes) into ctx at `scale` CSS px per world unit. `pictures`: each object's painted picture, by id. */
+export function drawPage(ctx: Ctx, page: Y.Map<unknown>, setup: Setup, scale: number, bg?: CanvasImageSource | null, pictures?: Map<string, CanvasImageSource>) {
   const b = thumbBounds(page, setup);
   const W = b.w * scale;
   const H = b.h * scale;
@@ -61,6 +82,8 @@ export function drawPage(ctx: Ctx, page: Y.Map<unknown>, setup: Setup, scale: nu
     ctx.drawImage(bg, 0, 0, pw, ph);
   }
   drawRuling(ctx, template(page.get("template") as string | undefined), setup, b, scale);
+  const items = pictures ? pageItems(page) : [];
+  for (const it of items) if (kindOf(it).onLayer) drawItem(ctx, it, pictures!.get(it.id));
   ctx.lineCap = ctx.lineJoin = "round";
   for (const m of (page.get("strokes") as Y.Array<YStroke>).toArray()) {
     const p = points(m);
@@ -84,6 +107,7 @@ export function drawPage(ctx: Ctx, page: Y.Map<unknown>, setup: Setup, scale: nu
     if (p.length === POINT_STRIDE) ctx.lineTo(p[0] + 0.01, p[1]);
     ctx.stroke();
   }
+  for (const it of items) if (!kindOf(it).onLayer) drawItem(ctx, it, pictures!.get(it.id));
   ctx.restore();
 }
 
@@ -143,14 +167,17 @@ export async function pageThumb(page: Y.Map<unknown>, setup: Setup): Promise<Uin
   const last = strokes.length ? strokes.get(strokes.length - 1).get("id") : "";
   const bg = readBg(page);
   const rotate = Number(page.get("rotate")) || 0;
-  const key = `${strokes.length}|${last}|${page.get("template")}|${JSON.stringify(setup)}|${JSON.stringify(bg)}|${rotate}`;
+  const items = pageItems(page);
+  const key = `${strokes.length}|${last}|${JSON.stringify(items)}|${page.get("template")}|${JSON.stringify(setup)}|${JSON.stringify(bg)}|${rotate}`;
   const hit = cache.get(page);
   if (hit?.key === key) return hit.png;
   const b = thumbBounds(page, setup);
   const scale = (THUMB_W * 2) / b.w;
   const c = new OffscreenCanvas(Math.round(b.w * scale), Math.round(b.h * scale));
   const bmp = bg ? await bgBitmapReady({ ...bg, rotate }, c.width) : null;
-  drawPage(c.getContext("2d")!, page, setup, scale, bmp);
+  const pictures = new Map<string, CanvasImageSource>();
+  for (const it of items) pictures.set(it.id, await paintItem(it, scale, { bitmap: decodeAsset }));
+  drawPage(c.getContext("2d")!, page, setup, scale, bmp, pictures);
   const png = new Uint8Array(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
   cache.set(page, { key, png });
   return png;

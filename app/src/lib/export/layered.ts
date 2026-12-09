@@ -1,11 +1,12 @@
 /**
  * Layered pictures for painting apps: PSD and OpenRaster, one file per page. The bottom layer
  * is "Page" (paper, template or PDF, highlights); above it each Strata layer, ink only, with its
- * opacity and visibility kept as layer properties rather than baked in.
+ * opacity and visibility kept as layer properties rather than baked in, with its objects; sticky
+ * notes go on a top layer of their own.
  */
 import { writePsd } from "ag-psd";
 import type { NoteDoc } from "../doc/note";
-import { renderPage } from "./raster";
+import { objectsFor, renderPage, type RenderOpts } from "./raster";
 
 type Pixels = { width: number; height: number; data: Uint8ClampedArray };
 
@@ -26,13 +27,27 @@ async function png(c: HTMLCanvasElement): Promise<Uint8Array> {
 
 const pixels = (c: HTMLCanvasElement): Pixels => c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
 
-/** Bottom first: "Page", then each layer of the page. */
+/** One picture of a layered export: its name, how to draw it, and its layer properties. */
+export interface LayerPlan {
+  name: string;
+  opts: Omit<RenderOpts, "dpi">;
+  opacity: number;
+  hidden: boolean;
+}
+
+/** Bottom first: "Page", each layer of the page (ink and its objects), then "Sticky notes" if there are any. */
+export function layerPlan(doc: NoteDoc, page: number): LayerPlan[] {
+  const plan: LayerPlan[] = [{ name: "Page", opts: { background: true, strokes: () => false }, opacity: 1, hidden: false }];
+  for (const l of doc.layers(page)) plan.push({ name: l.name, opts: { background: false, layers: [l.id], layerOpacity: false, stickies: false }, opacity: l.opacity, hidden: l.hidden });
+  if (objectsFor(doc, page, { layers: [] , stickies: true }).top.length) plan.push({ name: "Sticky notes", opts: { background: false, layers: [], stickies: true }, opacity: 1, hidden: false });
+  return plan;
+}
+
 export async function layerPictures(doc: NoteDoc, files: Map<string, Uint8Array>, page: number, dpi: number): Promise<LayerPicture[]> {
-  const bg = await renderPage(doc, files, page, { dpi, background: true, strokes: () => false });
-  const out: LayerPicture[] = [{ name: "Page", image: pixels(bg), png: await png(bg), opacity: 1, hidden: false }];
-  for (const l of doc.layers(page)) {
-    const c = await renderPage(doc, files, page, { dpi, background: false, layers: [l.id], layerOpacity: false });
-    out.push({ name: l.name, image: pixels(c), png: await png(c), opacity: l.opacity, hidden: l.hidden });
+  const out: LayerPicture[] = [];
+  for (const p of layerPlan(doc, page)) {
+    const c = await renderPage(doc, files, page, { ...p.opts, dpi });
+    out.push({ name: p.name, image: pixels(c), png: await png(c), opacity: p.opacity, hidden: p.hidden });
   }
   return out;
 }

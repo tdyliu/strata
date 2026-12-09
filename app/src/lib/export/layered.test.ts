@@ -1,6 +1,11 @@
 import { readPsd } from "ag-psd";
 import { describe, expect, it } from "vitest";
-import { oraEntries, psdBytes, type LayerPicture } from "./layered";
+import { layerPlan, oraEntries, psdBytes, type LayerPicture } from "./layered";
+import { objectsFor } from "./raster";
+import { objectsFixture } from "../doc/fixtures";
+import { NoteDoc } from "../doc/note";
+import { readItem } from "../doc/items";
+import "../items/builtins";
 
 const px = (w: number, h: number, v: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(v) });
 const pics: LayerPicture[] = [
@@ -40,5 +45,34 @@ describe("PSD", () => {
       ["Ink", 0.5, false],
       ["Notes & <draft>", 1, true],
     ]);
+  });
+});
+
+describe("layerPlan", () => {
+  it('layerPictures adds a "Sticky notes" layer when the page has stickies', () => {
+    const { doc } = objectsFixture();
+    expect(layerPlan(doc, 0).map((p) => p.name)).toEqual(["Page", ...doc.layers(0).map((l) => l.name), "Sticky notes"]);
+    expect(layerPlan(NoteDoc.create(), 0).map((p) => p.name)).not.toContain("Sticky notes");
+  });
+
+  it("layer pictures list objects with their layer (fixture)", () => {
+    const { doc, layers } = objectsFixture();
+    const kinds = (opts: Parameters<typeof objectsFor>[2]) => {
+      const o = objectsFor(doc, 0, opts);
+      return { byLayer: Object.fromEntries([...o.byLayer].map(([l, its]) => [l, its.map((i) => i.kind)])), top: o.top.map((i) => i.kind) };
+    };
+    const plan = layerPlan(doc, 0);
+    expect(kinds(plan[0].opts)).toEqual({ byLayer: {}, top: [] });
+    expect(kinds(plan[1].opts)).toEqual({ byLayer: { [layers[0]]: ["image"] }, top: [] });
+    expect(kinds(plan[2].opts)).toEqual({ byLayer: { [layers[1]]: ["text"] }, top: [] });
+    expect(kinds(plan[3].opts)).toEqual({ byLayer: {}, top: ["sticky"] });
+    // A flat picture of the page has everything.
+    expect(kinds({})).toEqual({ byLayer: { [layers[0]]: ["image"], [layers[1]]: ["text"] }, top: ["sticky"] });
+    expect(doc.items(0).toArray().map(readItem)).toHaveLength(3);
+  });
+
+  it("a picture of chosen strokes has no objects", () => {
+    const { doc } = objectsFixture();
+    expect(objectsFor(doc, 0, { strokes: () => true })).toEqual({ byLayer: new Map(), top: [] });
   });
 });
