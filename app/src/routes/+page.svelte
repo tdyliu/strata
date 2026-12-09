@@ -6,6 +6,7 @@
   import LayersPanel from "$lib/components/LayersPanel.svelte";
   import InsertMenu from "$lib/components/InsertMenu.svelte";
   import TextEditor from "$lib/components/TextEditor.svelte";
+  import CropHandles from "$lib/components/CropHandles.svelte";
   import { clipboardImages, insertImages } from "$lib/items/insert";
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
   import { ColorStore, INKS } from "$lib/color.svelte";
@@ -767,6 +768,9 @@
     {#key `${s.editing.page}:${s.editing.id ?? "new"}:${s.editing.box.x},${s.editing.box.y}`}
       <TextEditor {engine} editing={s.editing} view={s.view} color={s.color} />
     {/key}
+  {/if}
+  {#if s?.cropping && engine}
+    <CropHandles {engine} page={s.cropping.page} item={s.cropping.item} view={s.view} />
   {/if}
   {#if showInsert && s}
     <InsertMenu

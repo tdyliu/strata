@@ -24,6 +24,7 @@ import { DEFAULT_TEXT_WIDTH, canvasMeasure, commitEdit, defaultTextStyle, type D
 import { kindOf, shownSize } from "../items/kinds";
 import { isStickyTap, newSticky, stickyHit, toggleSticky } from "../items/sticky";
 import { itemEdits } from "../items/transform";
+import { applyCrop, uncropped, type Edges } from "../items/crop";
 import { objectDraws } from "../items/draws";
 import { ItemTextures, zoomBucket } from "../items/textures";
 import type { ObjectDraw } from "../items/backend";
@@ -59,7 +60,8 @@ export type SelectionAction =
   | { kind: "duplicate" }
   | { kind: "delete" }
   | { kind: "layer"; layer: string }
-  | { kind: "editText" };
+  | { kind: "editText" }
+  | { kind: "crop" };
 
 const wh = ([w, h]: [number, number]) => ({ w, h });
 
@@ -111,6 +113,8 @@ export interface EngineState {
   shape: ShapeEdit | null;
   /** The text box or sticky being typed into. */
   editing: Editing | null;
+  /** The image being cropped. */
+  cropping: { page: number; item: ImageItem } | null;
   /** The lasso being drawn (screen px), and the current selection. */
   lasso: [number, number][] | null;
   selection: Selection | null;
@@ -249,6 +253,7 @@ export class InkEngine {
   /** Stored strokes left out of the layer while a live copy stands in for them (shape handles, selection). */
   private excluded = new Set<string>();
   private editing: Editing | null = null;
+  private cropping: { page: number; id: string } | null = null;
   /** A pointer that went down on a sticky: if it lifts as a tap, the sticky opens or closes. */
   private stickyTap: { pointerId: number; page: number; id: string; x: number; y: number; t: number } | null = null;
   private boxing: { pointerId: number; start: Vec; page: number; at: [number, number] } | null = null;
@@ -370,6 +375,34 @@ export class InkEngine {
     if (!sel || !pg || !sel.items.length) return [];
     const want = new Set(sel.items);
     return pg.items.filter((it) => want.has(it.id));
+  }
+
+  // ---- cropping --------------------------------------------------------------
+
+  private cropTarget(): { page: number; item: ImageItem } | null {
+    const c = this.cropping;
+    const it = c && this.pages[c.page]?.items.find((x) => x.id === c.id);
+    return c && it?.kind === "image" ? { page: c.page, item: it as ImageItem } : null;
+  }
+
+  /** Moves the cropped image's edges (page units inward); one undo step. */
+  crop(edges: Edges) {
+    const t = this.cropTarget();
+    if (t) applyCrop(this.doc, t.page, t.item, edges);
+  }
+
+  /** Shows the whole image again; one undo step. */
+  resetCrop() {
+    const t = this.cropTarget();
+    if (t?.item.crop) this.doc.updateItems(t.page, [{ id: t.item.id, patch: uncropped(t.item) }]);
+  }
+
+  /** Leaves cropping with the image selected. */
+  endCrop() {
+    const c = this.cropping;
+    this.cropping = null;
+    if (c) this.select({ page: c.page, ids: [], items: [c.id] });
+    this.changed();
   }
 
   // ---- typing ----------------------------------------------------------------
@@ -565,6 +598,7 @@ export class InkEngine {
       scrub: this.scrub,
       shape: this.shapeEdit,
       editing: this.editing,
+      cropping: this.cropTarget(),
       lasso: this.lassoing ? this.lassoing.screen : null,
       selection: this.sel,
       selectedItems: this.selectedItems(),
@@ -805,6 +839,10 @@ export class InkEngine {
       return;
     }
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
+    if (this.cropping && e.button === 0) {
+      this.endCrop(); // a tap outside the crop handles finishes cropping
+      return;
+    }
     if (this.editing && e.button === 0) {
       this.onEditEnd?.(); // a tap outside the editor ends typing (the editor commits)
       return;
@@ -1278,6 +1316,13 @@ export class InkEngine {
           if (items.length) this.doc.itemsToLayer(page, items, a.layer);
         });
         this.select({ page, ids, items });
+        break;
+      case "crop":
+        if (!ids.length && items.length === 1 && objs[0]?.kind === "image") {
+          this.select(null);
+          this.cropping = { page, id: items[0] };
+          this.changed();
+        }
         break;
       case "editText":
         if (!ids.length && items.length === 1) {

@@ -50,6 +50,11 @@
     <button title="Use the current colour" aria-label="Recolour" onclick={() => engine.selectionAction({ kind: "color", color })}>
       <span class="swatch" style:--ink={color}></span>
     </button>
+    {#if s.selection.ids.length === 0 && s.selectedItems.length === 1 && s.selectedItems[0].kind === "image"}
+      <button title="Crop" aria-label="Crop" onclick={() => engine.selectionAction({ kind: "crop" })}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M7 3v14h14M3 7h14v14" /></svg>
+      </button>
+    {/if}
     {#if editText}
       <button title="Edit text" aria-label="Edit text" onclick={() => engine.selectionAction({ kind: "editText" })}>
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 7V5h11v2M10.5 5v14M8 19h5M15 19l5-5-2-2-5 5v2z" /></svg>

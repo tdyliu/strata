@@ -562,3 +562,45 @@ test("lasso tap on a text box offers Edit text", async ({ page }) => {
   await page.getByRole("button", { name: "Edit text" }).click();
   await expect(page.getByRole("textbox", { name: "Text box" })).toHaveValue("Tap me");
 });
+
+test("crop an image from its left edge", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const b64 = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 400;
+    c.height = 200;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#c33";
+    g.fillRect(0, 0, 400, 200);
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  await page.getByRole("button", { name: "Insert" }).click();
+  await page.locator('input[type="file"]').setInputFiles({ name: "red.png", mimeType: "image/png", buffer: Buffer.from(b64, "base64") });
+  type E = { page: { items: { kind: string; x: number; y: number; w: number; crop?: number[] }[] }; view: { x: number; y: number; scale: number } };
+  await page.waitForFunction(() => (window as unknown as { __strata: E }).__strata.page.items.length === 1);
+  const at = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    const it = e.page.items[0];
+    return { x: e.view.x + it.x * e.view.scale, y: e.view.y + it.y * e.view.scale, w0: it.w, x0: it.x, s: e.view.scale };
+  });
+  const box = await page.locator("canvas").first().boundingBox();
+  await page.getByRole("button", { name: "Lasso", exact: true }).click();
+  await page.mouse.click(box!.x + at.x, box!.y + at.y);
+  await page.getByRole("button", { name: "Crop" }).click();
+  const edge = page.getByRole("button", { name: "Crop left edge" });
+  const eb = (await edge.boundingBox())!;
+  const dx = (at.w0 / 4) * at.s;
+  await page.mouse.move(eb.x + eb.width / 2, eb.y + eb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(eb.x + eb.width / 2 + dx, eb.y + eb.height / 2, { steps: 5 });
+  await page.mouse.up();
+  const it = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.items[0]);
+  expect(it.crop?.[0]).toBeCloseTo(0.25, 2);
+  expect(it.w).toBeCloseTo(at.w0 * 0.75, 0);
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  const back = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.items[0]);
+  expect(back.crop).toBeUndefined();
+  expect(back.w).toBeCloseTo(at.w0, 3);
+});
