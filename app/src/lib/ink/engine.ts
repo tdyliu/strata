@@ -17,6 +17,7 @@ import {
 } from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { readBg } from "../doc/background";
+import { readMarks as pageMarks } from "../doc/marks";
 import { bgBitmap, bgCache, onBgReady } from "../pdf/bg";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
@@ -25,7 +26,8 @@ import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } f
 
 type Curve = (p: number) => number;
 /** Until the brush library (phase 4, task 10), tools are the three v0.3 brushes. */
-export type Tool = keyof typeof LEGACY | "eraser" | "lasso";
+/** "text": selecting PDF text in the overlay; on the canvas itself it pans. */
+export type Tool = keyof typeof LEGACY | "eraser" | "lasso" | "text";
 
 /** Selected strokes on one page, their page-local bounds, and the transform being dragged. */
 export interface Selection {
@@ -514,12 +516,14 @@ export class InkEngine {
       .map((pg) => {
         const bg = readBg(pg.y);
         const rotate = Number(pg.y.get("rotate")) || 0;
+        const [ox, oy] = origin(pg.rect);
         return {
           rect: pg.rect,
           color: this.setup.color,
           template: pg.template,
           unbounded: u,
           bg: bg ? bgBitmap({ ...bg, rotate }, pg.rect.w * px) : null,
+          marks: pageMarks(pg.y).map((m) => ({ color: m.color, quads: m.quads.map((v, k) => v + (k % 2 ? oy : ox)) })),
         };
       });
   }
@@ -608,6 +612,11 @@ export class InkEngine {
       return;
     }
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
+    if (this.tool === "text" && e.button === 0) {
+      this.canvas.setPointerCapture(e.pointerId);
+      this.panning = { pointerId: e.pointerId, last: p };
+      return;
+    }
     this.canvas.setPointerCapture(e.pointerId);
     // Eraser tool, the pen's eraser end (button 5 / buttons 32), or the barrel button held.
     // The pen's own erasers follow the penButton option at a fixed screen size; an eraser brush

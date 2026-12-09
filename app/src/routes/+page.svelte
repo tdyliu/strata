@@ -25,6 +25,8 @@
   import ShapeHandles from "$lib/components/ShapeHandles.svelte";
   import PageGaps from "$lib/components/PageGaps.svelte";
   import SelectionOverlay from "$lib/components/SelectionOverlay.svelte";
+  import TextLayer from "$lib/components/TextLayer.svelte";
+  import { readBg } from "$lib/doc/background";
   import { LibraryStore } from "$lib/doc/library.svelte";
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
@@ -61,6 +63,8 @@
   let canvas: HTMLCanvasElement;
   let engine: InkEngine | undefined = $state();
   let s: EngineState | undefined = $state();
+  /** Some page shows a PDF: offer text selection. */
+  const hasPdf = $derived((void s?.pages, !!engine?.pages.some((p) => readBg(p.y)?.kind === "pdf")));
   let error = $state("");
   let hud = $state(new URLSearchParams(location.search).has("hud"));
   let lat = $state({ n: 0, p50: 0, p95: 0, max: 0 });
@@ -260,6 +264,7 @@
       })),
       { id: "eraser", label: "Eraser", keys: ["E"], when: canvas, run: toggleEraser },
       { id: "lasso", label: "Lasso", keys: ["L"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "lasso" ? "pen" : "lasso" }) },
+      { id: "text", label: "Select text", keys: ["T"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "text" ? "pen" : "text" }) },
       { id: "size-down", label: "Smaller brush", keys: ["["], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size - 1) }) },
       { id: "size-up", label: "Bigger brush", keys: ["]"], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size + 1) }) },
       { id: "settings", label: "Settings", keys: ["Ctrl+,"], run: () => (showSettings = !showSettings) },
@@ -432,6 +437,17 @@
         >
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5c-5 0-8 2.2-8 5s3 5 8 5 8-2.2 8-5-3-5-8-5Z" stroke-dasharray="3 2.5" /><path d="M8 14.5c-1 1.5-1 3 .5 4.5" /></svg>
         </button>
+        {#if hasPdf}
+          <button
+            class="tool"
+            aria-pressed={s.tool === "text"}
+            aria-label="Select text"
+            title="Select text: copy or highlight{hint('text')}"
+            onclick={() => engine?.set({ tool: s?.tool === "text" ? "pen" : "text" })}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 6h10M10 6v12M17 5v14M15 5h4M15 19h4" /></svg>
+          </button>
+        {/if}
       </div>
 
       <div class="swatches" role="group" aria-label="Ink colour">
@@ -582,6 +598,7 @@
   <ShapeHandles {engine} {s} />
   <PageGaps {engine} {s} />
   <SelectionOverlay {engine} {s} color={s.color} brush={brushes.def ?? null} />
+  <TextLayer {engine} {s} />
 {/if}
 
 <div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>

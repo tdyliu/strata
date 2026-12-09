@@ -41,7 +41,12 @@ export interface PageDraw {
   unbounded: boolean;
   /** A PDF page or image under the ruling, already turned to the page's rotation. */
   bg?: ImageBitmap | null;
+  /** Text highlights: world-space quads (8 numbers each), multiplied over the page. */
+  marks?: { quads: number[]; color: string }[];
 }
+
+/** Highlight opacity: strong enough to see, light enough to read through. */
+const MARK_ALPHA = 0.35;
 
 /** Around and between pages. */
 const DESK = [0xe3 / 255, 0xe7 / 255, 0xe4 / 255];
@@ -220,6 +225,22 @@ void main() {
   gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
 }`;
 
+// A highlight quad: corners top-left, top-right, bottom-left, bottom-right (PDF QuadPoints order).
+const MARK_VS = `#version 300 es
+uniform vec2 uQ[4];
+uniform mat3 uView;
+uniform vec2 uSize;
+void main() {
+  vec2 p = (uView * vec3(uQ[gl_VertexID], 1.0)).xy;
+  gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
+}`;
+
+const MARK_FS = `#version 300 es
+precision mediump float;
+uniform vec4 uColor;
+out vec4 o;
+void main() { o = vec4(mix(vec3(1.0), uColor.rgb, uColor.a), 1.0); }`;
+
 // Template ruling, all in page-local world units; see templates.ts for the features.
 const PAGE_FS = `#version 300 es
 precision highp float;
@@ -367,6 +388,7 @@ export class Renderer {
       "uRule", "uGrid", "uDots", "uMargin", "uFooter", "uStaff", "uBg", "uHasBg",
     ]);
     this.bgTex = new Map();
+    this.mark = program(gl, MARK_VS, MARK_FS, ["uQ", "uView", "uSize", "uColor"]);
     this.composite = program(gl, FULL_VS, COMPOSITE_FS, ["uCov", "uOpacity"]);
     this.blit = program(gl, FULL_VS, BLIT_FS, ["uTex", "uM", "uSize", "uOutside"]);
     this.vao = gl.createVertexArray()!;
@@ -492,6 +514,30 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, bg);
     gl.uniform1i(u.uBg, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (pg.marks?.length) this.drawMarks(pg.marks);
+  }
+
+  private mark!: Prog;
+
+  /** Highlights multiply over the page (the layer is opaque here), so text stays dark. */
+  private drawMarks(marks: { quads: number[]; color: string }[]) {
+    const gl = this.gl;
+    const u = this.mark.u;
+    gl.useProgram(this.mark.p);
+    gl.uniformMatrix3fv(u.uView, false, this.mat);
+    gl.uniform2f(u.uSize, this.w, this.h);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.DST_COLOR, gl.ZERO);
+    for (const m of marks) {
+      const [r, g, b] = this.rgb(m.color);
+      gl.uniform4f(u.uColor, r, g, b, MARK_ALPHA);
+      for (let k = 0; k + 7 < m.quads.length; k += 8) {
+        gl.uniform2fv(u.uQ, m.quads.slice(k, k + 8));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+    }
+    gl.disable(gl.BLEND);
   }
 
   /** Page background textures, one per bitmap; the bitmap cache owns (and closes) the bitmaps. */
