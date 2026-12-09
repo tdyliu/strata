@@ -559,7 +559,7 @@ export class Tabs {
 
   /** Makes a tab safe to close: true once its work is saved or the user chose to drop it. */
   private async settle(tab: Tab): Promise<boolean> {
-    const empty = !tab.path && tab.doc.pageIds.every((_, i) => tab.doc.strokes(i).length === 0);
+    const empty = !tab.path && tab.doc.pageIds.every((_, i) => tab.doc.strokes(i).length === 0 && tab.doc.items(i).length === 0);
     if (!tab.dirty || empty) return true;
     // Autosaving: finish the pending write instead of asking.
     if (tab.autosave && io.native && (await this.save(tab))) return true;

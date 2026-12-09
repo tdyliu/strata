@@ -85,6 +85,14 @@ test("tabs keep separate documents", async ({ page }) => {
   await page.getByRole("button", { name: "New note" }).click();
   await page.getByRole("button", { name: "Close Untitled 2" }).click();
   await expect(page.getByRole("tab")).toHaveCount(1);
+
+  // A note with only a text box in it is not empty: closing asks.
+  await page.getByRole("button", { name: "New note" }).click();
+  await page.evaluate(() => (window as unknown as { __strata: { addTextBox(t: string): void } }).__strata.addTextBox("Keep me"));
+  await page.getByRole("button", { name: "Close Untitled 2" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Don't save" }).click();
+  await expect(page.getByRole("tab")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 
