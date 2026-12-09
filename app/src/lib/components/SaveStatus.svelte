@@ -61,6 +61,7 @@
       {#if native}
         <button onclick={() => ((open = false), tabs.save(tab, true))}>Save a copy as…</button>
       {/if}
+      <button onclick={() => ((open = false), (tabs.exportAsk = true))}>Export…</button>
     </div>
   {/if}
 </div>

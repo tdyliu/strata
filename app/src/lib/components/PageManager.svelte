@@ -15,12 +15,15 @@
     tabs,
     notes,
     onclose,
+    onexport,
   }: {
     engine: InkEngine;
     tabs: Tabs;
     /** Library notes, as targets for "Move to note". */
     notes: LibNote[];
     onclose: () => void;
+    /** Export the given pages. */
+    onexport?: (pages: number[]) => void;
   } = $props();
 
   // The sheet is re-created per tab ({#key} in +page), so it reads its note once.
@@ -242,6 +245,7 @@
         <button class="quiet" disabled={!paged} title="Rotate left" aria-label="Rotate left" onclick={() => doc.rotatePages(targets, -1)}>⟲</button>
         <button class="quiet" disabled={!paged} title="Rotate right" aria-label="Rotate right" onclick={() => doc.rotatePages(targets, 1)}>⟳</button>
         <button class="quiet" disabled={!paged || targets.length >= ids.length} onclick={() => (moving = true)}>Move to note…</button>
+        {#if onexport}<button class="quiet" onclick={() => onexport(targets)}>Export…</button>{/if}
         <button class="quiet danger" disabled={targets.length >= ids.length} onclick={remove}>Delete</button>
       </footer>
     {:else if tab === "style"}

@@ -12,6 +12,7 @@ import { addSource, rememberPassword } from "../pdf/bg";
 import { sha256 } from "../brush/assets";
 import type { Ask } from "../components/AskDialog.svelte";
 import type { PdfMode } from "../export/pdf";
+import { pageFileNames, type Exporter } from "../export/registry";
 
 /** A PDF save choice from the mode chooser. */
 export interface PdfChoice {
@@ -84,6 +85,8 @@ export class Tabs {
   confirming: { tab: Tab; resolve: (c: CloseChoice) => void } | null = $state(null);
   /** Set while a PDF's password is asked for; null resolves as Cancel. */
   passwordAsk: { name: string; wrong: boolean; resolve: (pw: string | null) => void } | null = $state(null);
+  /** The save-status menu asks for the Export sheet. */
+  exportAsk = $state(false);
   /** A question for the AskDialog (the redaction warning). */
   ask: Ask | null = $state(null);
   /** Set while the PDF save mode is chosen; null resolves as Cancel. */
@@ -427,7 +430,37 @@ export class Tabs {
     return false;
   }
 
-  private async write(tab: Tab, path: string, snapshot: boolean): Promise<boolean> {
+  /** Writes the note as a .strata file at `path`; the tab stays on its own file. */
+  writeCopy(tab: Tab, path: string): Promise<boolean> {
+    return this.write(tab, path, false, true);
+  }
+
+  /**
+   * Runs an exporter over `pages` of the tab and writes what it makes: one file at `path`,
+   * or `<stem>-<n>.<ext>` beside it per page.
+   */
+  async exportTab(tab: Tab, e: Exporter, opts: Record<string, unknown>, pages: number[], path: string): Promise<boolean> {
+    tab.saving = true;
+    try {
+      const out = await e.run({ doc: tab.doc, files: tab.files, title: tab.title, pages }, opts);
+      const names = pageFileNames(path, out.length);
+      for (const [i, f] of out.entries()) {
+        if ("note" in f) {
+          if (!(await this.writeCopy(tab, names[i]))) return false;
+        } else if ("zip" in f) await io.writeZip(names[i], f.zip);
+        else await io.writeBytes(names[i], f.bytes);
+      }
+    } catch (err) {
+      tab.error = `Couldn't export ${tab.title}: ${err}`;
+      return false;
+    } finally {
+      tab.saving = false;
+    }
+    tab.error = "";
+    return true;
+  }
+
+  private async write(tab: Tab, path: string, snapshot: boolean, copy = false): Promise<boolean> {
     const rev = tab.rev;
     const files = new Map(tab.files);
     const now = Date.now();
@@ -467,6 +500,7 @@ export class Tabs {
     } finally {
       tab.saving = false;
     }
+    if (copy) return true;
     if (snapshot) {
       tab.files = files;
       tab.lastSnapshot = now;

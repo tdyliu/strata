@@ -52,6 +52,8 @@ export interface PictureReq {
   background: boolean;
   /** Only this stroke. */
   only?: string;
+  /** Highlights in the picture (with `background`); default true. */
+  marks?: boolean;
   /** Crop to this page-local box. */
   clip?: [number, number, number, number];
   kind: "png" | "jpg";
@@ -231,7 +233,7 @@ async function encrypted(bytes: Uint8Array): Promise<boolean> {
 }
 
 /** Template ruling as SVG paths in page-local world units (the page shader's features). */
-function ruling(t: Template, w: number, h: number, paper: string): JobPage["ruling"] {
+export function ruling(t: Template, w: number, h: number, paper: string): JobPage["ruling"] {
   let lines = "";
   let dots = "";
   const hl = (y: number, x0 = 0, x1 = w) => (lines += `M${x0} ${y}L${x1} ${y}`);
@@ -516,10 +518,10 @@ function drawFields(page: PDFPage, font: PDFFont, fields: JobField[], H: number)
 }
 
 /** Default pictures: the page renderer (browser only). */
-const defaultDeps: PdfDeps = {
+export const defaultDeps: PdfDeps = {
   async picture(r) {
     const { renderPage } = await import("./raster");
-    const c = await renderPage(r.doc, r.files, r.page, { dpi: r.dpi, background: r.background, strokes: r.only !== undefined ? (s) => s.id === r.only : undefined });
+    const c = await renderPage(r.doc, r.files, r.page, { dpi: r.dpi, background: r.background, marks: r.marks, strokes: r.only !== undefined ? (s) => s.id === r.only : undefined });
     let src: HTMLCanvasElement = c;
     if (r.clip) {
       const k = c.width / pageSizeOf(r.doc.setup, r.doc.pages.get(r.page))[0];

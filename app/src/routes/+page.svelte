@@ -20,6 +20,7 @@
   import CloseDialog from "$lib/components/CloseDialog.svelte";
   import PasswordDialog from "$lib/components/PasswordDialog.svelte";
   import PdfSaveDialog from "$lib/components/PdfSaveDialog.svelte";
+  import ExportSheet from "$lib/components/ExportSheet.svelte";
   import AskDialog from "$lib/components/AskDialog.svelte";
   import { syncCacheCap } from "$lib/pdf/bg";
   import Library from "$lib/components/Library.svelte";
@@ -78,6 +79,14 @@
   tabs.templateFor = (path) => library.templateFor(path);
   let showLibrary = $state(false);
   let showPages = $state(false);
+  /** Export sheet open, with the page manager's selection (if it opened it). */
+  let exporting: number[] | null = $state(null);
+  $effect(() => {
+    if (tabs.exportAsk) {
+      tabs.exportAsk = false;
+      exporting = [];
+    }
+  });
   let showBrushes = $state(false);
   let showLayers = $state(false);
   let showShortcuts = $state(false);
@@ -273,6 +282,7 @@
       { id: "size-down", label: "Smaller brush", keys: ["["], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size - 1) }) },
       { id: "size-up", label: "Bigger brush", keys: ["]"], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size + 1) }) },
       { id: "settings", label: "Settings", keys: ["Ctrl+,"], run: () => (showSettings = !showSettings) },
+      { id: "export", label: "Export…", keys: ["Ctrl+E"], when: () => !!tabs.active, run: () => (exporting = []) },
       { id: "layers", label: "Layers", keys: ["Ctrl+Shift+L"], when: canvas, run: () => ((showLayers = !showLayers), (showBrushes = false)) },
       { id: "delete-selection", label: "Delete selection", keys: ["Delete", "Backspace"], when: sel, run: () => engine!.selectionAction({ kind: "delete" }) },
       { id: "duplicate-selection", label: "Duplicate selection", keys: ["Ctrl+D"], when: sel, run: () => engine!.selectionAction({ kind: "duplicate" }) },
@@ -387,6 +397,9 @@
 <CloseDialog {tabs} />
 <PasswordDialog {tabs} />
 <PdfSaveDialog ask={tabs.pdfAsk} />
+{#if exporting && tabs.active && engine}
+  <ExportSheet {tabs} tab={tabs.active} current={engine.state.page} selection={exporting} onclose={() => (exporting = null)} />
+{/if}
 <AskDialog ask={tabs.ask} />
 {#if showShortcuts}
   <ShortcutsPanel onclose={() => (showShortcuts = false)} />
@@ -693,7 +706,13 @@
 
   {#if showPages && tabs.active}
     {#key tabs.active.id}
-      <PageManager {engine} {tabs} notes={library.data?.notes ?? []} onclose={() => (showPages = false)} />
+      <PageManager
+        {engine}
+        {tabs}
+        notes={library.data?.notes ?? []}
+        onclose={() => (showPages = false)}
+        onexport={(p) => ((showPages = false), (exporting = p))}
+      />
     {/key}
   {/if}
 
