@@ -444,8 +444,8 @@ test("open a PDF, draw, export a Universal PDF", async ({ page }) => {
   const [download] = await Promise.all([page.waitForEvent("download"), sheet.getByRole("button", { name: "Export…" }).click()]);
   expect(download.suggestedFilename()).toBe("Worksheet.pdf");
   const out = await (await download.createReadStream()).toArray();
-  const pdf = Buffer.concat(out);
+  const pdf = new Uint8Array(out.flatMap((c: Uint8Array) => [...c]));
   expect(pdf.length).toBeGreaterThan(500);
-  expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+  expect(new TextDecoder().decode(pdf.subarray(0, 5))).toBe("%PDF-");
   expect(errors).toEqual([]);
 });

@@ -1,6 +1,6 @@
 [package]
 name = "strata"
-version = "0.5.0"
+version = "0.6.0"
 description = "Strata pen notes app"
 authors = ["Strata contributors"]
 license = "GPL-3.0-only"

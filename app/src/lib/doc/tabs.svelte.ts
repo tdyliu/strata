@@ -21,7 +21,7 @@ export interface PdfChoice {
 }
 export const PASSWORD_NOTICE = "Saved without the password. Strata can't write password-protected PDFs yet.";
 
-const APP_VERSION = "0.3.0";
+import { version as APP_VERSION } from "../../../package.json";
 const AUTOSAVE_MS = 2000;
 /** A revision marker at most this often during autosave; explicit saves always add one. */
 const SNAPSHOT_EVERY_MS = 5 * 60_000;

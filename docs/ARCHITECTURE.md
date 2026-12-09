@@ -110,3 +110,16 @@ The WebView adds about 1 ms. End-to-end pen latency on the Galaxy Book is theref
 ### Measured (phase 5, 2026-12-08)
 
 Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-lasso.mjs`: 1,000 fineliner strokes selected and dragged for 2 s. Frame median 8.3 ms, p95 8.4 ms (the display's own rate). The worst frame, 67 ms, is the first one, which draws the selection picture. Commit at pen-up (rewrite plus re-stamp, one undo step) took 25 ms. `app/scripts/check-phase5.mjs` passes with real CDP pen, mouse and touch input: drawing on the active layer, a lasso move undone bit for bit, right-click opening the wheel, and a two-finger tap undoing.
+
+## PDFs and export (phase 6a)
+
+- `pdf/pdfjs.ts` wraps pdf.js (worker, passwords). `pdf/import.ts` `pdfToNote` makes one page per PDF page, with `bg: {kind: "pdf", asset, index}` and the page's size and rotation; the PDF itself is an asset. A Strata PDF reopens from its `strata.yjs` attachment over the PDF with Strata's own annotations removed (`pdf/strip.ts`).
+- `pdf/bg.ts`: page pictures are rendered by pdf.js at the current zoom and kept in an LRU cache with a byte cap (96 MB, or 256 MB at High quality). The renderer draws them under the ruling and ink; while zooming, the old picture is scaled until a sharp one is ready.
+- Overlays over the canvas, each on the visible PDF pages only: `TextLayer` (pdf.js text for select, copy and highlight; highlights are `marks` in `doc/marks.ts`, drawn by the renderer with multiply blending), `FormLayer` (HTML inputs over form widgets; values in `page.fields`), `SignaturePad`.
+- `doc/pagestyle.ts`: the page style menu's sources (`registerPageStyle`): templates, clean copies of a page, pages from a PDF, images.
+- `export/`: `registry.ts` (`registerExporter`, used by the Export sheet), `builtins.ts` (the three PDF kinds, PNG, JPEG, SVG, `.strata`), `pdf.ts` (`buildPdf`: prepares pictures on the main thread, assembles with pdf-lib in a worker), `raster.ts` (`renderPage` with a hidden renderer), `outline.ts` (ribbon strokes as vector outlines), `svg.ts`, `layered.ts` (PSD with ag-psd, OpenRaster zips).
+- `Tabs.savePdf` saves PDF tabs as Strata PDFs (redaction warning, password notice); `Tabs.exportTab` writes an exporter's files.
+
+### Checked (phase 6a, 2026-12-08)
+
+`app/scripts/check-phase6a.mjs` passes natively over CDP: a PDF opened through the OS "open-paths" event, drawn on with a pen, saved as a Strata PDF and reopened with the stroke editable; all three PDF kinds and OpenRaster exported through the native writers; the redacted copy has no text; the OpenRaster zip starts with a stored `mimetype`. GIMP 3.2 opens the PSD and OpenRaster files with layers, opacity and visibility intact.
