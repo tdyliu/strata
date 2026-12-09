@@ -576,7 +576,7 @@ test("crop an image from its left edge", async ({ page }) => {
     return c.toDataURL("image/png").split(",")[1];
   });
   await page.getByRole("button", { name: "Insert" }).click();
-  await page.locator('input[type="file"]').setInputFiles({ name: "red.png", mimeType: "image/png", buffer: Buffer.from(b64, "base64") });
+  await page.locator('input[type="file"]').setInputFiles({ name: "red.png", mimeType: "image/png", buffer: (globalThis as unknown as { Buffer: { from(s: string, e: string): never } }).Buffer.from(b64, "base64") });
   type E = { page: { items: { kind: string; x: number; y: number; w: number; crop?: number[] }[] }; view: { x: number; y: number; scale: number } };
   await page.waitForFunction(() => (window as unknown as { __strata: E }).__strata.page.items.length === 1);
   const at = await page.evaluate(() => {
@@ -603,4 +603,35 @@ test("crop an image from its left edge", async ({ page }) => {
   const back = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.items[0]);
   expect(back.crop).toBeUndefined();
   expect(back.w).toBeCloseTo(at.w0, 3);
+});
+
+test("convert lassoed ink to an image", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const box = (await page.locator("canvas").first().boundingBox())!;
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await page.mouse.move(cx - 60, cy);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(cx - 60 + i * 12, cy + (i % 2) * 10);
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Lasso", exact: true }).click();
+  const ring: [number, number][] = [[-120, -60], [120, -60], [120, 60], [-120, 60], [-120, -60]];
+  await page.mouse.move(cx + ring[0][0], cy + ring[0][1]);
+  await page.mouse.down();
+  for (const [dx, dy] of ring.slice(1)) await page.mouse.move(cx + dx, cy + dy, { steps: 8 });
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Convert to image" }).click();
+  type E = { page: { items: { kind: string }[]; strokes: unknown[] } };
+  await page.waitForFunction(() => (window as unknown as { __strata: E }).__strata.page.items.length === 1);
+  const r = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    return { kinds: e.page.items.map((i) => i.kind), strokes: e.page.strokes.length };
+  });
+  expect(r).toEqual({ kinds: ["image"], strokes: 0 });
+  await page.getByRole("button", { name: "Undo" }).click();
+  const u = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    return { items: e.page.items.length, strokes: e.page.strokes.length };
+  });
+  expect(u).toEqual({ items: 0, strokes: 1 });
 });

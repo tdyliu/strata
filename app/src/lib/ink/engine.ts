@@ -25,6 +25,8 @@ import { kindOf, shownSize } from "../items/kinds";
 import { isStickyTap, newSticky, stickyHit, toggleSticky } from "../items/sticky";
 import { itemEdits } from "../items/transform";
 import { applyCrop, uncropped, type Edges } from "../items/crop";
+import { strokesToImage } from "../items/toimage";
+import { defaultDeps } from "../export/pdf";
 import { objectDraws } from "../items/draws";
 import { ItemTextures, zoomBucket } from "../items/textures";
 import type { ObjectDraw } from "../items/backend";
@@ -375,6 +377,16 @@ export class InkEngine {
     if (!sel || !pg || !sel.items.length) return [];
     const want = new Set(sel.items);
     return pg.items.filter((it) => want.has(it.id));
+  }
+
+  /** Selected ink becomes one picture object (200 dpi, 300 at High quality); the picture is then selected. */
+  async toImage(files: Map<string, Uint8Array>) {
+    const sel = this.sel;
+    if (!sel || !sel.ids.length || sel.items.length) return;
+    const { page, ids } = sel;
+    this.select(null);
+    const id = await strokesToImage(this.doc, files, page, ids, defaultDeps, imageQuality() === "high" ? 300 : 200);
+    this.select({ page, ids: [], items: [id] });
   }
 
   // ---- cropping --------------------------------------------------------------

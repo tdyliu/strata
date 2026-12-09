@@ -4,7 +4,7 @@
   import { handlePoints } from "$lib/ink/select";
   import { canEditText } from "$lib/items/transform";
 
-  let { engine, s, color, brush }: { engine: InkEngine; s: EngineState; color: string; brush: BrushDef | null } = $props();
+  let { engine, s, color, brush, ontoimage }: { engine: InkEngine; s: EngineState; color: string; brush: BrushDef | null; ontoimage?: () => void } = $props();
 
   let layerMenu = $state(false);
   const editText = $derived.by(() => {
@@ -63,6 +63,11 @@
     <button title="Use the current brush" aria-label="Change brush" disabled={!brush || !s.selection.ids.length} onclick={() => brush && engine.selectionAction({ kind: "brush", def: $state.snapshot(brush) })}>
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20c3 0 5-2 5-4.5S11 12 14 12M14 12l6-8M14 12l2 2" /></svg>
     </button>
+    {#if ontoimage && s.selection.ids.length && !s.selection.items.length}
+      <button title="Convert to image" aria-label="Convert to image" onclick={ontoimage}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 8.5h.01" /></svg>
+      </button>
+    {/if}
     <button title="Duplicate (Ctrl+D)" aria-label="Duplicate" onclick={() => engine.selectionAction({ kind: "duplicate" })}>
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8 8h11v11H8zM5 16V5h11" /></svg>
     </button>

@@ -693,7 +693,16 @@
 {#if s && engine}
   <ShapeHandles {engine} {s} />
   <PageGaps {engine} {s} />
-  <SelectionOverlay {engine} {s} color={s.color} brush={brushes.def ?? null} />
+  <SelectionOverlay
+    {engine}
+    {s}
+    color={s.color}
+    brush={brushes.def ?? null}
+    ontoimage={() => {
+      const tab = tabs.active;
+      if (tab) engine?.toImage(tab.files).catch((e) => (tab.error = `Couldn't convert to an image: ${e}`));
+    }}
+  />
   <FormLayer {engine} {s} />
   <TextLayer {engine} {s} />
   {#if showSignature}<SignaturePad {engine} color={s.color} onclose={() => (showSignature = false)} />{/if}

@@ -50,8 +50,8 @@ export interface PictureReq {
   dpi: number;
   /** Paper, background, form values and highlights under the ink. */
   background: boolean;
-  /** Only this stroke. */
-  only?: string;
+  /** Only these strokes (and no objects); undefined: everything. */
+  ids?: string[];
   /** Highlights in the picture (with `background`); default true. */
   marks?: boolean;
   /** Crop to this page-local box. */
@@ -157,7 +157,7 @@ export async function preparePdf(doc: NoteDoc, files: Map<string, Uint8Array>, m
       if (await encrypted(bytes)) {
         // pdf-lib can't copy encrypted pages: the page (and its form values) goes in as a picture.
         jp.image = { asset: `pic:${i}`, rotate: 0 };
-        const pic = await deps.picture({ doc, files, page: i, dpi: opts.dpi ?? 300, background: true, only: "", kind: "png" });
+        const pic = await deps.picture({ doc, files, page: i, dpi: opts.dpi ?? 300, background: true, ids: [], kind: "png" });
         job.images[jp.image.asset] = pic.bytes;
       } else {
         job.sources[bg.asset] = bytes;
@@ -206,7 +206,7 @@ export async function preparePdf(doc: NoteDoc, files: Map<string, Uint8Array>, m
         const pad = s.size;
         const b = s.bbox;
         const clip: [number, number, number, number] = [b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad];
-        js.picture = { ...(await deps.picture({ doc, files, page: i, dpi: STROKE_DPI, background: false, only: s.id, clip, kind: "png" })), rect: clip };
+        js.picture = { ...(await deps.picture({ doc, files, page: i, dpi: STROKE_DPI, background: false, ids: [s.id], clip, kind: "png" })), rect: clip };
         js.opacity = layer.opacity * (s.opacity ?? 1); // the picture already carries the brush's own opacity
       }
       jp.strokes.push(js);
@@ -521,7 +521,7 @@ function drawFields(page: PDFPage, font: PDFFont, fields: JobField[], H: number)
 export const defaultDeps: PdfDeps = {
   async picture(r) {
     const { renderPage } = await import("./raster");
-    const c = await renderPage(r.doc, r.files, r.page, { dpi: r.dpi, background: r.background, marks: r.marks, strokes: r.only !== undefined ? (s) => s.id === r.only : undefined });
+    const c = await renderPage(r.doc, r.files, r.page, { dpi: r.dpi, background: r.background, marks: r.marks, strokes: r.ids ? (s) => r.ids!.includes(s.id) : undefined });
     let src: HTMLCanvasElement = c;
     if (r.clip) {
       const k = c.width / pageSizeOf(r.doc.setup, r.doc.pages.get(r.page))[0];
