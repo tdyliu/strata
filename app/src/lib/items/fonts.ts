@@ -5,7 +5,7 @@
  */
 import type { TextStyle } from "../doc/items";
 
-type Font = TextStyle["font"];
+export type Font = TextStyle["font"];
 
 export const FONT_FAMILIES: Record<Font, string> = { sans: "Strata Sans", serif: "Strata Serif", mono: "Strata Mono" };
 export const GENERIC: Record<Font, string> = { sans: "sans-serif", serif: "serif", mono: "monospace" };
@@ -37,9 +37,11 @@ export function fontsReady(): Promise<void> {
 
 const bytes = new Map<string, Promise<Uint8Array>>();
 
-/** The face's file, for PDF embedding. */
+/** The face's file for PDF embedding: WOFF 1, since pdf-lib's subsetter mangles WOFF2 glyphs. */
+export const pdfFontFile = (font: Font, bold: boolean, italic: boolean) => fileName(font, bold, italic).replace("/fonts/", "/fonts/pdf/").replace(/\.woff2$/, ".woff");
+
 export function fontBytes(font: Font, bold: boolean, italic: boolean): Promise<Uint8Array> {
-  const name = fileName(font, bold, italic);
+  const name = pdfFontFile(font, bold, italic);
   let p = bytes.get(name);
   if (!p) {
     p = fetch(name).then(async (r) => new Uint8Array(await r.arrayBuffer()));

@@ -9,9 +9,10 @@ import { fromY, type NoteDoc } from "../doc/note";
 import { pageSizeOf } from "../doc/paper";
 import { template } from "../doc/templates";
 import { Renderer, type DrawItem, type PageDraw } from "../ink/renderer";
-import { itemCorners, readItem, type Item } from "../doc/items";
+import { itemCorners, type Item } from "../doc/items";
 import type { ObjectDraw } from "../items/backend";
-import { kindOf, shownSize } from "../items/kinds";
+import { shownSize } from "../items/kinds";
+import { objectsFor } from "./objects";
 import { decodeAsset, paintItem } from "../items/paint";
 import "../items/builtins";
 import type { Stroke } from "../ink/stroke";
@@ -35,28 +36,6 @@ export interface RenderOpts {
   stickies?: boolean;
 }
 
-/** The page's objects a picture shows: on its layers (under their ink) and stickies on top. None when strokes are picked. */
-export function objectsFor(doc: NoteDoc, page: number, opts: Pick<RenderOpts, "layers" | "strokes" | "stickies">): { byLayer: Map<string, Item[]>; top: Item[] } {
-  const byLayer = new Map<string, Item[]>();
-  const top: Item[] = [];
-  if (opts.strokes) return { byLayer, top };
-  const layers = doc.layers(page);
-  const want = new Set(opts.layers ?? layers.filter((l) => !l.hidden).map((l) => l.id));
-  const stickies = opts.stickies ?? opts.layers === undefined;
-  for (const it of doc.items(page).toArray().map(readItem)) {
-    if (!kindOf(it).onLayer) {
-      if (stickies) top.push(it);
-      continue;
-    }
-    const l = layerOf(it.layer, layers);
-    if (!want.has(l)) continue;
-    const list = byLayer.get(l);
-    if (list) list.push(it);
-    else byLayer.set(l, [it]);
-  }
-  return { byLayer, top };
-}
-
 /** Objects painted at the export scale, as quads in page units. */
 async function paintObjects(items: Item[], k: number, rect: { x: number; y: number; w: number; h: number }): Promise<ObjectDraw[]> {
   const out: ObjectDraw[] = [];
@@ -68,6 +47,8 @@ async function paintObjects(items: Item[], k: number, rect: { x: number; y: numb
   }
   return out;
 }
+
+export { objectsFor };
 
 export async function renderPage(doc: NoteDoc, files: Map<string, Uint8Array>, page: number, opts: RenderOpts): Promise<HTMLCanvasElement> {
   const y = doc.pages.get(page);

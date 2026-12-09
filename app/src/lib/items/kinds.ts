@@ -3,6 +3,7 @@
  * box, image and sticky note register here like any plugin would (see builtins.ts).
  */
 import type { Item, TextStyle } from "../doc/items";
+import type { Font } from "./fonts";
 
 export interface PaintEnv {
   /** Device pixels per world unit the picture is painted at. */
@@ -19,6 +20,19 @@ export interface SvgEnv {
   measure(text: string, style: TextStyle): number;
 }
 
+/** What an object's PDF form needs from the exporter. */
+export interface PdfEnv {
+  measure(text: string, style: TextStyle): number;
+  font(font: Font, bold: boolean, italic: boolean): Promise<Uint8Array>;
+  /** Whether the bundled family has every glyph of the text. */
+  covers(font: Font, text: string): Promise<boolean>;
+}
+
+/** An object's vector form for PDF (position, layer and opacity are filled in by the exporter). */
+export type PdfObject =
+  | { kind: "text"; lines: string[]; style: TextStyle; fontKey: string; font: Uint8Array }
+  | { kind: "image"; asset: string; ext: "png" | "jpg"; crop?: [number, number, number, number] };
+
 export interface ItemKind {
   kind: string;
   label: string;
@@ -34,6 +48,8 @@ export interface ItemKind {
   paint(it: Item, ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, env: PaintEnv): void | Promise<void>;
   /** SVG markup in the same local units; without it, exports embed the painted picture. */
   svg?(it: Item, env: SvgEnv): string;
+  /** Vector form for Universal PDF; null (or no method): a picture of `paint` is embedded. */
+  pdf?(it: Item, env: PdfEnv): Promise<PdfObject | null>;
 }
 
 const kinds = new Map<string, ItemKind>();

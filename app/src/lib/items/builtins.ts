@@ -59,6 +59,14 @@ registerItemKind({
     const t = it as TextItem;
     return svgText(t.text, t.style, 0, 0, t.w, env);
   },
+  async pdf(it, env) {
+    const t = it as TextItem;
+    // Text the bundled family can't show (CJK, emoji) goes in as a picture.
+    if (!(await env.covers(t.style.font, t.text))) return null;
+    const { font, bold, italic } = t.style;
+    const lines = layoutText(t.text, t.style, t.w, (s) => env.measure(s, t.style)).lines;
+    return { kind: "text", lines, style: t.style, fontKey: `${font}:${bold}:${italic}`, font: await env.font(font, bold, italic) };
+  },
 });
 
 registerItemKind({
@@ -80,6 +88,10 @@ registerItemKind({
     const [cx, cy, cw, ch] = im.crop ?? [0, 0, 1, 1];
     const W = im.w / cw, H = im.h / ch;
     return `<svg width="${r2(im.w)}" height="${r2(im.h)}" overflow="hidden"><image href="${href}" x="${r2(-cx * W)}" y="${r2(-cy * H)}" width="${r2(W)}" height="${r2(H)}" preserveAspectRatio="none"/></svg>`;
+  },
+  async pdf(it) {
+    const im = it as ImageItem;
+    return { kind: "image", asset: im.asset, ext: im.ext, crop: im.crop };
   },
 });
 
