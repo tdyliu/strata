@@ -106,7 +106,7 @@
   async function moveTo(path: string) {
     moving = false;
     const pages = doc.exportPages(targets);
-    if (await tabs.appendPages(path, pages)) remove();
+    if (await tabs.appendPages(path, pages, tabs.active?.files)) remove();
   }
 
   // ---- drag to reorder: a mouse drags at once; touch and pen hold for 300 ms first ----

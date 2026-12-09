@@ -402,6 +402,24 @@ describe("page backgrounds", () => {
   });
 });
 
+describe("moving pages between notes", () => {
+  const bg = { kind: "pdf" as const, asset: "d".repeat(64), index: 3 };
+
+  it("exportPages lists bg asset names", () => {
+    const d = NoteDoc.create(undefined, [{ bg, size: [816, 1056] }]);
+    d.addPage(1);
+    expect(d.exportPages([0, 1]).assets).toEqual([`assets/${"d".repeat(64)}.pdf`]);
+  });
+
+  it("insertPages keeps bg, size and rotate", () => {
+    const a = NoteDoc.create(undefined, [{ bg, size: [816, 1056], rotate: 90 }]);
+    const b = NoteDoc.create();
+    b.insertPages(1, a.exportPages([0]));
+    const p = b.pages.get(1);
+    expect([p.get("bg"), p.get("w"), p.get("h"), p.get("rotate")]).toEqual([bg, 816, 1056, 90]);
+  });
+});
+
 describe("rotatePages", () => {
   function sized(w: number, h: number) {
     const d = NoteDoc.create();

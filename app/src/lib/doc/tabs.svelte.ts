@@ -228,15 +228,23 @@ export class Tabs {
    * Appends pages (from `NoteDoc.exportPages`) to the note at `path`: through its tab if open
    * (autosave writes it), otherwise by loading, appending and writing the file directly.
    */
-  async appendPages(path: string, pages: PageExport): Promise<boolean> {
+  async appendPages(path: string, pages: PageExport, from: Map<string, Uint8Array> = new Map()): Promise<boolean> {
+    const carry = (files: Map<string, Uint8Array>) => {
+      for (const name of pages.assets) {
+        const b = from.get(name);
+        if (b && !files.has(name)) files.set(name, b);
+      }
+    };
     const open = this.list.find((t) => t.path === path);
     if (open) {
+      carry(open.files);
       open.doc.insertPages(open.doc.pages.length, pages);
       return true;
     }
     try {
       const f = await io.readNote(path);
       const doc = NoteDoc.load(f.doc);
+      carry(f.files);
       doc.insertPages(doc.pages.length, pages);
       const temp: Tab = { ...this.blank(), doc, path, title: io.titleFromPath(path), files: f.files };
       const ok = await this.write(temp, path, true);

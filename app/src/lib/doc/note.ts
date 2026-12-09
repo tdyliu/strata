@@ -3,7 +3,7 @@ import { MAX_STAMPS_PER_STROKE, brushHash, normalize, type BrushDef } from "../b
 import { LEGACY } from "../brush/defaults";
 import { isPressureSpec, type PressureSpec } from "../ink/pressure";
 import { POINT_STRIDE, buildStroke, type ShapeSpec, type Stroke } from "../ink/stroke";
-import type { Bg } from "./background";
+import { assetName, readBg, type Bg } from "./background";
 import { BASE_LAYER, layerMap, layerOf, readLayers, type Layer } from "./layers";
 import { DEFAULT_SETUP, pageSize, pageSizeOf, readSetup, type Setup } from "./paper";
 
@@ -152,7 +152,8 @@ export class NoteDoc {
         const json = map.get(key);
         if (typeof json === "string") used[key] = json;
       }
-    return { pages, brushes: used };
+    const assets = [...new Set(indices.flatMap((i) => (readBg(this.pages.get(i)) ? [assetName(readBg(this.pages.get(i))!)] : [])))];
+    return { pages, brushes: used, assets };
   }
 
   insertPages(at: number, exp: PageExport) {
@@ -477,6 +478,8 @@ const brushes = (doc: Y.Doc) => doc.getMap<string>("brushes");
 export interface PageExport {
   pages: Y.Map<unknown>[];
   brushes: Record<string, string>;
+  /** Container entries (PDFs, images) the pages' backgrounds need. */
+  assets: string[];
 }
 
 /** Images (sha-256 names) used by the note's brush snapshots: what a saved note must carry. */
