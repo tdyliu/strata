@@ -1,6 +1,7 @@
 /** The built-in object kinds: text box, image, sticky note. */
 import type { ImageItem, StickyItem, TextItem, TextStyle } from "../doc/items";
-import { registerItemKind } from "./kinds";
+import { registerItemKind, type SvgEnv } from "./kinds";
+import { FONT_FAMILIES, GENERIC } from "./fonts";
 import { LINE_HEIGHT, cssFont, layoutText } from "./textlayout";
 
 export const STICKY_COLORS = ["#FFE58A", "#FFB8C9", "#A8D8FF", "#B9F0B0"];
@@ -26,6 +27,20 @@ export function paintText(ctx: Ctx, text: string, style: TextStyle, left: number
   });
 }
 
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const r2 = (v: number) => +v.toFixed(2);
+
+/** Wrapped text as one <text> with a <tspan> per line, laid out as paintText does. */
+export function svgText(text: string, style: TextStyle, left: number, top: number, width: number, env: SvgEnv): string {
+  const { lines } = layoutText(text, style, width, (s) => env.measure(s, style));
+  if (!lines.some((l) => l)) return "";
+  const lh = LINE_HEIGHT * style.size;
+  const [anchor, x] = style.align === "center" ? ["middle", left + width / 2] : style.align === "right" ? ["end", left + width] : ["start", left];
+  const spans = lines.map((line, i) => `<tspan x="${r2(x)}" y="${r2(top + i * lh + (lh - style.size) / 2 + style.size * 0.8)}">${esc(line)}</tspan>`).join("");
+  const font = `'${FONT_FAMILIES[style.font]}', ${GENERIC[style.font]}`;
+  return `<text font-family="${font}" font-size="${r2(style.size)}" fill="${esc(style.color)}"${style.bold ? ` font-weight="700"` : ""}${style.italic ? ` font-style="italic"` : ""} text-anchor="${anchor}" xml:space="preserve">${spans}</text>`;
+}
+
 registerItemKind({
   kind: "text",
   label: "Text box",
@@ -39,6 +54,10 @@ registerItemKind({
   paint(it, ctx) {
     const t = it as TextItem;
     paintText(ctx, t.text, t.style, 0, 0, t.w);
+  },
+  svg(it, env) {
+    const t = it as TextItem;
+    return svgText(t.text, t.style, 0, 0, t.w, env);
   },
 });
 
@@ -54,7 +73,18 @@ registerItemKind({
     const [cx, cy, cw, ch] = im.crop ?? [0, 0, 1, 1];
     ctx.drawImage(bmp, cx * bmp.width, cy * bmp.height, cw * bmp.width, ch * bmp.height, 0, 0, im.w, im.h);
   },
+  svg(it, env) {
+    const im = it as ImageItem;
+    const href = env.href(`assets/${im.asset}.${im.ext}`);
+    if (!href) return "";
+    const [cx, cy, cw, ch] = im.crop ?? [0, 0, 1, 1];
+    const W = im.w / cw, H = im.h / ch;
+    return `<svg width="${r2(im.w)}" height="${r2(im.h)}" overflow="hidden"><image href="${href}" x="${r2(-cx * W)}" y="${r2(-cy * H)}" width="${r2(W)}" height="${r2(H)}" preserveAspectRatio="none"/></svg>`;
+  },
 });
+
+/** Sticky text is always the plain sans, left-aligned; only size and colour vary. */
+const stickyStyle = (s: StickyItem): TextStyle => ({ ...s.style, align: "left", font: "sans", bold: false, italic: false });
 
 registerItemKind({
   kind: "sticky",
@@ -82,6 +112,14 @@ registerItemKind({
     ctx.lineTo(w - fold, h);
     ctx.closePath();
     ctx.fill();
-    if (s.open) paintText(ctx, s.text, { ...s.style, align: "left", font: "sans", bold: false, italic: false }, STICKY_PAD, STICKY_PAD, w - 2 * STICKY_PAD);
+    if (s.open) paintText(ctx, s.text, stickyStyle(s), STICKY_PAD, STICKY_PAD, w - 2 * STICKY_PAD);
+  },
+  svg(it, env) {
+    const s = it as StickyItem;
+    const [w, h] = s.open ? [s.w, s.h] : [STICKY_ICON, STICKY_ICON];
+    const f = Math.min(w, h) * (s.open ? 0.12 : 0.3);
+    const paper = `<path d="M0 0H${r2(w)}V${r2(h - f)}L${r2(w - f)} ${r2(h)}H0Z" fill="${esc(s.color)}"/>`;
+    const curl = `<path d="M${r2(w)} ${r2(h - f)}H${r2(w - f)}V${r2(h)}Z" fill="#000" fill-opacity="0.12"/>`;
+    return paper + curl + (s.open ? svgText(s.text, stickyStyle(s), STICKY_PAD, STICKY_PAD, w - 2 * STICKY_PAD, env) : "");
   },
 });

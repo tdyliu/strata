@@ -8,6 +8,8 @@
  * `preparePdf` (main thread: pdf.js, WebGL pictures) produces a plain job; `assemblePdf`
  * (pdf-lib, run in a worker) turns it into bytes.
  */
+import type { Item, TextStyle } from "../doc/items";
+import { cssFont } from "../items/textlayout";
 import {
   BlendMode,
   PDFDocument,
@@ -64,7 +66,14 @@ export interface Picture {
 }
 export interface PdfDeps {
   picture(req: PictureReq): Promise<Picture>;
+  /** An object painted on its own (kinds with no vector form). */
+  itemPicture?(it: Item): Promise<Picture>;
+  /** Width of one line of text, world units. */
+  measure?(text: string, style: TextStyle): number;
 }
+
+/** Objects with no vector form are embedded at this many px per world unit. */
+export const ITEM_PICTURE_SCALE = 300 / 96;
 
 /** Highlight opacity, as on screen. */
 const MARK_ALPHA = 0.35;
@@ -517,8 +526,21 @@ function drawFields(page: PDFPage, font: PDFFont, fields: JobField[], H: number)
   }
 }
 
+let measurer: OffscreenCanvasRenderingContext2D | null = null;
+
 /** Default pictures: the page renderer (browser only). */
 export const defaultDeps: PdfDeps = {
+  async itemPicture(it) {
+    const { paintItem, decodeAsset } = await import("../items/paint");
+    const c = await paintItem(it, ITEM_PICTURE_SCALE, { bitmap: decodeAsset }, 4096);
+    const blob = c instanceof OffscreenCanvas ? await c.convertToBlob({ type: "image/png" }) : await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("picture failed"))), "image/png"));
+    return { kind: "png", bytes: new Uint8Array(await blob.arrayBuffer()) };
+  },
+  measure(text, style) {
+    measurer ??= new OffscreenCanvas(1, 1).getContext("2d")!;
+    measurer.font = cssFont(style);
+    return measurer.measureText(text).width;
+  },
   async picture(r) {
     const { renderPage } = await import("./raster");
     const c = await renderPage(r.doc, r.files, r.page, { dpi: r.dpi, background: r.background, marks: r.marks, strokes: r.ids ? (s) => r.ids!.includes(s.id) : undefined });

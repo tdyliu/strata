@@ -2,13 +2,21 @@
  * Object kinds: how each kind of page object measures, paints, edits and exports. The built-in text
  * box, image and sticky note register here like any plugin would (see builtins.ts).
  */
-import type { Item } from "../doc/items";
+import type { Item, TextStyle } from "../doc/items";
 
 export interface PaintEnv {
   /** Device pixels per world unit the picture is painted at. */
   scale: number;
   /** A decoded asset (`assets/<sha>.<ext>`), or null if it's missing. */
   bitmap(name: string): Promise<ImageBitmap | null>;
+}
+
+/** What an object's SVG needs from the exporter. */
+export interface SvgEnv {
+  /** A data URI for an asset (`assets/<sha>.<ext>`), or null if it's missing. */
+  href(name: string): string | null;
+  /** Width of one line of text in a style, world units. */
+  measure(text: string, style: TextStyle): number;
 }
 
 export interface ItemKind {
@@ -24,6 +32,8 @@ export interface ItemKind {
   shown?(it: Item): [number, number];
   /** Draws into local, unrotated units: (0, 0) to the shown size. The caller applies scale. */
   paint(it: Item, ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, env: PaintEnv): void | Promise<void>;
+  /** SVG markup in the same local units; without it, exports embed the painted picture. */
+  svg?(it: Item, env: SvgEnv): string;
 }
 
 const kinds = new Map<string, ItemKind>();
