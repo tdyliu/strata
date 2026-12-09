@@ -170,7 +170,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 40px;
+    min-height: 44px;
     cursor: pointer;
   }
   input[type="radio"],

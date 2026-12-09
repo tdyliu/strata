@@ -227,7 +227,7 @@
   type Bridge = { take(): string };
   const takeIntents = () => {
     const b = (window as unknown as { StrataIntent?: Bridge }).StrataIntent;
-    if (b) tabs.openPaths(JSON.parse(b.take()));
+    if (b) openNotes(JSON.parse(b.take()));
   };
 
   /** Recovered work and files the OS handed over always open; otherwise the start option decides. */
@@ -365,7 +365,7 @@
     const onKey = (e: KeyboardEvent) => void dispatch(e);
     window.addEventListener("keydown", onKey);
     window.addEventListener("strata-intent", takeIntents);
-    const unlisten = native ? listen<string[]>("open-paths", (e) => tabs.openPaths(e.payload)) : null;
+    const unlisten = native ? listen<string[]>("open-paths", (e) => openNotes(e.payload)) : null;
     // Closing the window settles each tab like closing it would; Cancel on any keeps the window.
     const unclose = native
       ? getCurrentWindow().onCloseRequested(async (e) => {
