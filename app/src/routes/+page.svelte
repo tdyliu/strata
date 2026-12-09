@@ -4,6 +4,8 @@
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
   import LayersPanel from "$lib/components/LayersPanel.svelte";
+  import InsertMenu from "$lib/components/InsertMenu.svelte";
+  import { clipboardImages, insertImages } from "$lib/items/insert";
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
   import { ColorStore, INKS } from "$lib/color.svelte";
   import { RAIL_MAX, RAIL_MIN, RAIL_SCALE, endPreview, holdZoom, liveSizes, previewSize } from "$lib/doc/library.svelte";
@@ -89,6 +91,32 @@
   });
   let showBrushes = $state(false);
   let showLayers = $state(false);
+  let showInsert = $state(false);
+  /** Pictures from the file picker, a paste or a drop, onto the active note. */
+  async function addImages(list: File[], screen?: [number, number]) {
+    const tab = tabs.active;
+    if (!engine || !tab || !list.length) return;
+    try {
+      await insertImages(engine, tab.files, list, screen);
+    } catch (e) {
+      tab.error = `Couldn't add the picture: ${e}`;
+    }
+  }
+  function onPaste(e: ClipboardEvent) {
+    const t = e.target as HTMLElement | null;
+    if (t?.closest("input, textarea, [contenteditable]")) return;
+    const imgs = clipboardImages(e.clipboardData);
+    if (!imgs.length) return;
+    e.preventDefault();
+    addImages(imgs);
+  }
+  function onDrop(e: DragEvent) {
+    const imgs = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (!imgs.length) return;
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    addImages(imgs, [e.clientX - r.left, e.clientY - r.top]);
+  }
   let showShortcuts = $state(false);
   let showSettings = $state(false);
   let showColors = $state(false);
@@ -96,7 +124,7 @@
   let wheel = $state<{ x: number; y: number; keyboard?: boolean } | null>(null);
   let lastPointer: { x: number; y: number } | null = null;
   const openWheel = (x: number, y: number, keyboard = false) => {
-    showBrushes = showLayers = showColors = false;
+    showBrushes = showLayers = showColors = showInsert = false;
     wheel = { x, y, keyboard };
   };
   const colors = new ColorStore();
@@ -194,7 +222,7 @@
   // Pen-down on the page closes the picker.
   $effect(() => {
     if (s?.drawing) {
-      showBrushes = showLayers = showColors = false;
+      showBrushes = showLayers = showColors = showInsert = false;
       wheel = null;
       const c = s.color;
       untrack(() => colors.pushRecent(c)); // recents are colours actually drawn with
@@ -391,7 +419,14 @@
   const degrees = $derived(s ? Math.round((s.view.angle * 180) / Math.PI) : 0);
 </script>
 
-<canvas bind:this={canvas} class="ink" data-testid="canvas"></canvas>
+<svelte:document onpaste={onPaste} />
+<canvas
+  bind:this={canvas}
+  class="ink"
+  data-testid="canvas"
+  ondragover={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}
+  ondrop={onDrop}
+></canvas>
 
 <div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>
 <CloseDialog {tabs} />
@@ -456,6 +491,18 @@
           onclick={() => engine?.set({ tool: s?.tool === "lasso" ? "pen" : "lasso" })}
         >
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5c-5 0-8 2.2-8 5s3 5 8 5 8-2.2 8-5-3-5-8-5Z" stroke-dasharray="3 2.5" /><path d="M8 14.5c-1 1.5-1 3 .5 4.5" /></svg>
+        </button>
+        <button
+          class="tool"
+          aria-expanded={showInsert}
+          aria-label="Insert"
+          title="Insert an image or a sticky note"
+          onclick={() => {
+            showInsert = !showInsert;
+            showBrushes = showLayers = showColors = false;
+          }}
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3ZM12 8v8M8 12h8" /></svg>
         </button>
         {#if hasPdf}
           <button
@@ -542,7 +589,7 @@
         title={s.blocked ? `That layer is ${s.blocked}` : "Layers"}
         onclick={() => {
           showLayers = !showLayers;
-          showBrushes = showColors = false;
+          showBrushes = showColors = showInsert = false;
         }}
       >
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -699,6 +746,12 @@
   {/if}
   {#if showLayers && s}
     <LayersPanel {engine} {s} onclose={() => (showLayers = false)} />
+  {/if}
+  {#if showInsert && s}
+    <InsertMenu
+      onimages={(files) => ((showInsert = false), addImages(files))}
+      onclose={() => (showInsert = false)}
+    />
   {/if}
   {#if editing && s}
     <BrushEditor lib={brushes} id={editing} color={s.color} pressure={s.pressure} onclose={() => (editing = null)} />

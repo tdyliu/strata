@@ -1,4 +1,5 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { referencedAssets } from "../items/intake";
 import type { View } from "../ink/camera";
 import type * as Y from "yjs";
 import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
@@ -476,6 +477,9 @@ export class Tabs {
         const png = files.has(name) ? null : await loadAsset(sha);
         if (png) files.set(name, png);
       }
+      // Pictures and PDFs no longer used anywhere in the note stay out of the file.
+      const keep = referencedAssets(tab.doc);
+      for (const k of [...files.keys()]) if (k.startsWith("assets/") && !keep.has(k)) files.delete(k);
       const setup = tab.doc.setup;
       for (const page of tab.doc.pages.toArray()) {
         const name = `thumbs/${page.get("id")}.png`;

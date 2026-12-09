@@ -309,6 +309,24 @@ export class InkEngine {
     }));
   }
 
+  /**
+   * Where a new object goes: the page under the screen point (canvas px; default the view centre,
+   * else the current page), the page-local point, and the area it should fit in (the page, or the
+   * visible area on an infinite canvas).
+   */
+  placement(sx?: number, sy?: number): { page: number; at: [number, number] | undefined; area: [number, number]; layer: string } {
+    const w = this.rect.width || innerWidth;
+    const h = this.rect.height || innerHeight;
+    const [wx, wy] = toWorld(this.view, sx ?? w / 2, sy ?? h / 2);
+    const hit = pageAt(this.pages.map((p) => p.rect), wx, wy);
+    const page = hit >= 0 ? hit : this.currentPage();
+    const r = this.pages[page].rect;
+    const [ox, oy] = origin(r);
+    const layer = this.layerFor(this.pages[page]).id;
+    if (unbounded(this.setup)) return { page, at: [wx - ox, wy - oy], area: [w / this.view.scale, h / this.view.scale], layer };
+    return { page, at: sx === undefined && hit < 0 ? undefined : [wx - ox, wy - oy], area: [r.w, r.h], layer };
+  }
+
   /** The first page, fitted to the window's width (at most 125%), top just under the tab strip. */
   fitView(page = 0): View {
     const r = this.pages[page]?.rect;
