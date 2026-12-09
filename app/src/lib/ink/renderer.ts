@@ -39,6 +39,8 @@ export interface PageDraw {
   template: Template;
   /** Infinite canvas: fill the screen, rule from the world origin, no margins. */
   unbounded: boolean;
+  /** A PDF page or image under the ruling, already turned to the page's rotation. */
+  bg?: ImageBitmap | null;
 }
 
 /** Around and between pages. */
@@ -233,6 +235,8 @@ uniform float uDots;
 uniform float uMargin;
 uniform float uFooter;
 uniform vec3 uStaff;   // gap, every, top
+uniform sampler2D uBg;
+uniform float uHasBg;
 out vec4 o;
 float line(float d, float w) { return clamp(w * uPx * 0.5 + 0.5 - abs(d) * uScale, 0.0, 1.0); }
 float near(float v, float every) { return v - every * floor(v / every + 0.5); }
@@ -258,7 +262,12 @@ void main() {
     float s = mod(p.y - uStaff.z, uStaff.y);
     if (s < 4.5 * uStaff.x) a = max(a, line(near(s, uStaff.x), 1.0) * fade(uStaff.x));
   }
-  o = vec4(mix(uPaper, uInk, a * 0.6), 1.0);
+  vec3 base = uPaper;
+  if (uHasBg > 0.0 && paged) {
+    vec4 t = texture(uBg, clamp(p / uRect.zw, 0.0, 1.0));
+    base = mix(uPaper, t.rgb, t.a);
+  }
+  o = vec4(mix(base, uInk, a * 0.6), 1.0);
 }`;
 
 const BLIT_FS = `#version 300 es
@@ -355,8 +364,9 @@ export class Renderer {
     this.textures = new Map();
     this.page = program(gl, PAGE_VS, PAGE_FS, [
       "uRect", "uView", "uInv", "uSize", "uPaper", "uInk", "uScale", "uPx",
-      "uRule", "uGrid", "uDots", "uMargin", "uFooter", "uStaff",
+      "uRule", "uGrid", "uDots", "uMargin", "uFooter", "uStaff", "uBg", "uHasBg",
     ]);
+    this.bgTex = new Map();
     this.composite = program(gl, FULL_VS, COMPOSITE_FS, ["uCov", "uOpacity"]);
     this.blit = program(gl, FULL_VS, BLIT_FS, ["uTex", "uM", "uSize", "uOutside"]);
     this.vao = gl.createVertexArray()!;
@@ -420,6 +430,7 @@ export class Renderer {
     gl.clearColor(this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.layerMat = this.mat.slice();
+    this.dropClosedBgs();
     for (const pg of pages) this.drawPage(pg);
     for (const g of groups) {
       if (g.opacity <= 0) continue;
@@ -475,7 +486,41 @@ export class Renderer {
     gl.uniform1f(u.uMargin, t.margin ?? 0);
     gl.uniform1f(u.uFooter, t.footer ?? 0);
     gl.uniform3f(u.uStaff, t.staff?.gap ?? 0, t.staff?.every ?? 1, t.staff?.top ?? 0);
+    const bg = pg.bg && pg.bg.width ? this.bgTexture(pg.bg) : null;
+    gl.uniform1f(u.uHasBg, bg ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, bg);
+    gl.uniform1i(u.uBg, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  /** Page background textures, one per bitmap; the bitmap cache owns (and closes) the bitmaps. */
+  private bgTex = new Map<ImageBitmap, WebGLTexture>();
+
+  private bgTexture(bmp: ImageBitmap): WebGLTexture {
+    let tex = this.bgTex.get(bmp);
+    if (tex) return tex;
+    const gl = this.gl;
+    tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.bgTex.set(bmp, tex);
+    return tex;
+  }
+
+  /** A closed ImageBitmap reports a zero size: its texture goes too. */
+  private dropClosedBgs() {
+    for (const [bmp, tex] of this.bgTex)
+      if (!bmp.width) {
+        this.gl.deleteTexture(tex);
+        this.bgTex.delete(bmp);
+      }
   }
 
   /**

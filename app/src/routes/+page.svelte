@@ -19,6 +19,7 @@
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
   import PasswordDialog from "$lib/components/PasswordDialog.svelte";
+  import { syncCacheCap } from "$lib/pdf/bg";
   import Library from "$lib/components/Library.svelte";
   import PageManager from "$lib/components/PageManager.svelte";
   import ShapeHandles from "$lib/components/ShapeHandles.svelte";
@@ -167,6 +168,7 @@
   // Drawing options from the library's options menu.
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
+    syncCacheCap();
     engine?.set({ penButton: library.prefs.penButton, maxFps: library.prefs.fps, fingerMode: library.prefs.finger, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
   });
   // Pen-down on the page closes the picker.

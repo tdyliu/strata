@@ -16,6 +16,8 @@ import {
   type Affine, type Box, type Handle,
 } from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
+import { readBg } from "../doc/background";
+import { bgBitmap, bgCache, onBgReady } from "../pdf/bg";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
@@ -214,6 +216,7 @@ export class InkEngine {
   ) {
     this.renderer = new Renderer(canvas);
     this.renderer.onAsset = () => this.invalidate(); // an image tip or grain arrived
+    this.offBg = onBgReady(() => this.invalidate()); // a page background arrived
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
     const opts = { passive: false } as const;
@@ -355,7 +358,10 @@ export class InkEngine {
     this.invalidate();
   };
 
+  private offBg: () => void;
+
   destroy() {
+    this.offBg();
     this.ro.disconnect();
     cancelAnimationFrame(this.frame);
     clearTimeout(this.settle);
@@ -501,9 +507,21 @@ export class InkEngine {
 
   private pageDraws(): PageDraw[] {
     const u = unbounded(this.setup);
+    bgCache.frame();
+    const px = this.view.scale * (devicePixelRatio || 1);
     return this.pages
       .filter((pg) => this.visible(pg))
-      .map((pg) => ({ rect: pg.rect, color: this.setup.color, template: pg.template, unbounded: u }));
+      .map((pg) => {
+        const bg = readBg(pg.y);
+        const rotate = Number(pg.y.get("rotate")) || 0;
+        return {
+          rect: pg.rect,
+          color: this.setup.color,
+          template: pg.template,
+          unbounded: u,
+          bg: bg ? bgBitmap({ ...bg, rotate }, pg.rect.w * px) : null,
+        };
+      });
   }
 
   render() {

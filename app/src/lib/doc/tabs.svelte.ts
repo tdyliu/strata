@@ -8,6 +8,8 @@ import { pageThumb } from "./thumbs";
 import { DEFAULT_SETUP } from "./paper";
 import { pdfToNote } from "../pdf/import";
 import { PdfPasswordError } from "../pdf/pdfjs";
+import { addSource, rememberPassword } from "../pdf/bg";
+import { sha256 } from "../brush/assets";
 
 const APP_VERSION = "0.3.0";
 const AUTOSAVE_MS = 2000;
@@ -106,6 +108,7 @@ export class Tabs {
     }
     this.list.push(raw);
     const tab = this.list.at(-1)!; // the reactive proxy
+    this.unsource.set(tab.id, addSource(() => tab.files));
     doc.ydoc.on("update", (_u: Uint8Array, origin: unknown) => {
       if (origin === LOAD) return;
       tab.dirty = true;
@@ -198,12 +201,13 @@ export class Tabs {
   }
 
   /** Opens PDF bytes as a tab, asking for a password as often as needed. Cancel opens nothing. */
-  private async openPdf(path: string, bytes: Uint8Array) {
+  async openPdf(path: string, bytes: Uint8Array) {
     const name = io.titleFromPath(path);
     let password: string | undefined;
     for (;;) {
       try {
         const { doc, files } = await pdfToNote(bytes, { template: this.templateFor(path), password });
+        if (password) rememberPassword(await sha256(bytes), password);
         this.add(doc, { kind: "pdf", path, title: name, files });
         this.remember(path);
         return;
@@ -354,8 +358,13 @@ export class Tabs {
   }
 
   /** Removes a tab without asking anything; see `close` for the policy. */
+  /** Removes each tab's files from the background loader. */
+  private unsource = new Map<string, () => void>();
+
   private drop(tab: Tab) {
     clearTimeout(tab.timer);
+    this.unsource.get(tab.id)?.();
+    this.unsource.delete(tab.id);
     const i = this.list.indexOf(tab);
     this.list.splice(i, 1);
     if (this.activeId === tab.id) {
