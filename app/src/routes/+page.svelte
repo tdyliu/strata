@@ -26,6 +26,7 @@
   import PageGaps from "$lib/components/PageGaps.svelte";
   import SelectionOverlay from "$lib/components/SelectionOverlay.svelte";
   import TextLayer from "$lib/components/TextLayer.svelte";
+  import FormLayer from "$lib/components/FormLayer.svelte";
   import { readBg } from "$lib/doc/background";
   import { LibraryStore } from "$lib/doc/library.svelte";
   import { NoteDoc } from "$lib/doc/note";
@@ -598,6 +599,7 @@
   <ShapeHandles {engine} {s} />
   <PageGaps {engine} {s} />
   <SelectionOverlay {engine} {s} color={s.color} brush={brushes.def ?? null} />
+  <FormLayer {engine} {s} />
   <TextLayer {engine} {s} />
 {/if}
 

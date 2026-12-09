@@ -53,7 +53,6 @@ setup: Y.Map                (absent before v0.3: read as an infinite canvas)
   color: "#RRGGBB"          paper colour
   template: string          template id for new pages
 brushes: Y.Map<string>    brush key -> brush definition JSON (see "Brushes")
-fields: Y.Map             PDF form field name -> value (string, or boolean for checkboxes)
 pages: Y.Array<Y.Map>
   id: string (UUID)
   template: string          "blank" | "lined" | "grid" | "dots" | "cornell" | "music" | a plugin's id; absent = blank
@@ -61,6 +60,7 @@ pages: Y.Array<Y.Map>
                             page background; asset is the sha-256 of `assets/<sha>.pdf|png|jpg`, index the PDF page (0-based)
   w?, h?: number            the page's own size (world units), unrotated; absent = from setup
   rotate?: 0 | 90 | 180 | 270   clockwise; the shown size swaps w and h at 90 and 270
+  fields?: Y.Map            PDF form values on this page: field name -> string (text, choice, radio export value) or boolean (checkbox); per page, so copies of a page fill separately
   marks?: Y.Array<Y.Map>    text highlights: id, quads (8 numbers per quad, page-local, PDF QuadPoints order), color, text
   layers?: Y.Array<Y.Map>   bottom to top; absent = one implicit layer { id: "base", name: "Layer 1" }
     id: string, name: string, hidden: boolean, locked: boolean, opacity: number (0..1)
