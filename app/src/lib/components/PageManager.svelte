@@ -5,6 +5,7 @@
   import type { NoteDoc } from "$lib/doc/note";
   import { PAPER_COLORS, PAPER_LABELS, pageSize, type PaperKind, type Setup } from "$lib/doc/paper";
   import TemplateCards from "./TemplateCards.svelte";
+  import PageStyle from "./PageStyle.svelte";
   import { drawPage, pageThumb } from "$lib/doc/thumbs";
   import type { LibNote } from "$lib/doc/io";
   import type { Tabs } from "$lib/doc/tabs.svelte";
@@ -31,7 +32,7 @@
   let selected: number[] = $state([]);
   let current = $state(untrack(() => engine.state.page));
   let moving = $state(false);
-  let tab: "pages" | "setup" = $state("pages");
+  let tab: "pages" | "style" | "setup" = $state("pages");
   let drag: { from: number; to: number; x: number; y: number } | null = $state(null);
   let grid: HTMLUListElement | undefined = $state();
 
@@ -194,6 +195,7 @@
     <header>
       <nav aria-label="Page views">
         <button aria-pressed={tab === "pages"} onclick={() => (tab = "pages")}>Pages</button>
+        <button aria-pressed={tab === "style"} onclick={() => (tab = "style")}>Page style</button>
         <button aria-pressed={tab === "setup"} onclick={() => (tab = "setup")}>Page setup</button>
       </nav>
       <button class="icon" aria-label="Close pages" onclick={onclose}>
@@ -242,6 +244,8 @@
         <button class="quiet" disabled={!paged || targets.length >= ids.length} onclick={() => (moving = true)}>Move to note…</button>
         <button class="quiet danger" disabled={targets.length >= ids.length} onclick={remove}>Delete</button>
       </footer>
+    {:else if tab === "style"}
+      <PageStyle {doc} files={tabs.active?.files ?? new Map()} pages={targets} {rev} />
     {:else}
       <div class="setup">
         <fieldset>
