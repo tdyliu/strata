@@ -62,7 +62,8 @@ export function pdfDoc(asset: string): Promise<PDFDocumentProxy> {
 }
 
 /** Renders a background `px` wide (in its shown orientation). */
-async function load(bg: ShownBg, px: number): Promise<ImageBitmap> {
+/** Renders a background at `px` wide, straight from the source (no cache): the cache and export use it. */
+export async function renderBg(bg: ShownBg, px: number): Promise<ImageBitmap> {
   const rotate = bg.rotate ?? 0;
   if (bg.kind === "pdf") {
     const page = await (await pdfDoc(bg.asset)).getPage(bg.index + 1);
@@ -94,7 +95,7 @@ async function load(bg: ShownBg, px: number): Promise<ImageBitmap> {
   return canvas.transferToImageBitmap();
 }
 
-export const bgCache = new BgCache(CACHE_CAP.standard, load);
+export const bgCache = new BgCache(CACHE_CAP.standard, renderBg);
 const ready = new Set<() => void>();
 bgCache.onReady = () => ready.forEach((f) => f());
 
