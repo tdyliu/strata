@@ -23,6 +23,7 @@
   import Library from "$lib/components/Library.svelte";
   import PageManager from "$lib/components/PageManager.svelte";
   import ShapeHandles from "$lib/components/ShapeHandles.svelte";
+  import PageGaps from "$lib/components/PageGaps.svelte";
   import SelectionOverlay from "$lib/components/SelectionOverlay.svelte";
   import { LibraryStore } from "$lib/doc/library.svelte";
   import { NoteDoc } from "$lib/doc/note";
@@ -65,6 +66,7 @@
   let lat = $state({ n: 0, p50: 0, p95: 0, max: 0 });
   const tabs = new Tabs();
   const library = new LibraryStore();
+  tabs.templateFor = (path) => library.templateFor(path);
   let showLibrary = $state(false);
   let showPages = $state(false);
   let showBrushes = $state(false);
@@ -578,6 +580,7 @@
 
 {#if s && engine}
   <ShapeHandles {engine} {s} />
+  <PageGaps {engine} {s} />
   <SelectionOverlay {engine} {s} color={s.color} brush={brushes.def ?? null} />
 {/if}
 

@@ -14,6 +14,11 @@ describe("pdfToNote", () => {
     expect(doc.setup.template).toBe("lined");
   });
 
+  it("PDF pages themselves carry no ruling", async () => {
+    const { doc } = await pdfToNote(await makePdf(), { template: "lined" });
+    expect(doc.pages.get(0).get("template")).toBe("blank");
+  });
+
   it("stores the PDF once under assets/<sha>.pdf", async () => {
     const bytes = await makePdf({ sizes: [[612, 792], [612, 792]] });
     const { doc, files } = await pdfToNote(bytes, { template: "blank" });

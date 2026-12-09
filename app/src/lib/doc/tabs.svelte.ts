@@ -170,7 +170,7 @@ export class Tabs {
   }
 
   newNote(folder: string | null = null): Tab {
-    return this.add(NoteDoc.create(), { folder });
+    return this.add(NoteDoc.create({ template: this.templateFor(folder) }), { folder });
   }
 
   /** Opens files as tabs; a file that is already open just comes to the front. */

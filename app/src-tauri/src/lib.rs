@@ -405,6 +405,11 @@ fn library_set_color(app: AppHandle, path: String, color: Option<String>) -> Res
 }
 
 #[tauri::command]
+fn library_set_template(app: AppHandle, path: String, template: Option<String>) -> Result<(), String> {
+    library::set_folder_template(&notes_dir(&app)?, &path, template)
+}
+
+#[tauri::command]
 fn library_trash(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
     library::trash(&notes_dir(&app)?, &paths)
 }
@@ -487,6 +492,7 @@ pub fn run() {
             library_move,
             library_set_note,
             library_set_color,
+            library_set_template,
             library_trash,
             library_bin,
             library_restore,

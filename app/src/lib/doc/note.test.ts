@@ -361,6 +361,15 @@ describe("group", () => {
   });
 });
 
+describe("NoteDoc.create", () => {
+  it("takes a template for the note and its first page", () => {
+    const d = NoteDoc.create({ template: "grid" });
+    expect(d.setup.template).toBe("grid");
+    expect(d.pages.get(0).get("template")).toBe("grid");
+    expect(d.undo.canUndo()).toBe(false);
+  });
+});
+
 describe("page backgrounds", () => {
   const bg = { kind: "pdf" as const, asset: "a".repeat(64), index: 0 };
 

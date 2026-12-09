@@ -1,5 +1,6 @@
 import { arrange, type Sort } from "./arrange";
 import { migratePrefs } from "./prefs";
+import { folderTemplate } from "./folders";
 import { lib, native, type LibFolder, type LibNote, type Library, type Trashed } from "./io";
 
 export type Place = "folder" | "recent" | "bin";
@@ -233,6 +234,16 @@ export class LibraryStore {
 
   async setTags(n: LibNote, tags: string[]) {
     await this.run(() => lib.setNote(n.path, { tags }), undefined);
+    await this.refresh();
+  }
+
+  /** The template new notes get at `path` (a folder, or a file in one). */
+  templateFor(path: string | null): string {
+    return folderTemplate(this.data?.folders ?? [], this.data?.root ?? "", path);
+  }
+
+  async setTemplate(f: LibFolder, template: string | null) {
+    await this.run(() => lib.setTemplate(f.path, template), undefined);
     await this.refresh();
   }
 

@@ -4,7 +4,7 @@
   import type { InkEngine } from "$lib/ink/engine";
   import type { NoteDoc } from "$lib/doc/note";
   import { PAPER_COLORS, PAPER_LABELS, pageSize, type PaperKind, type Setup } from "$lib/doc/paper";
-  import { templates, type Template } from "$lib/doc/templates";
+  import TemplateCards from "./TemplateCards.svelte";
   import { drawPage, pageThumb } from "$lib/doc/thumbs";
   import type { LibNote } from "$lib/doc/io";
   import type { Tabs } from "$lib/doc/tabs.svelte";
@@ -30,7 +30,6 @@
   let thumbs: Record<string, string> = $state({});
   let selected: number[] = $state([]);
   let current = $state(untrack(() => engine.state.page));
-  let addTemplate = $state(doc.setup.template);
   let moving = $state(false);
   let tab: "pages" | "setup" = $state("pages");
   let drag: { from: number; to: number; x: number; y: number } | null = $state(null);
@@ -86,7 +85,7 @@
 
   function add() {
     const at = Math.max(...targets) + 1;
-    doc.addPage(at, addTemplate);
+    doc.addPage(at);
     current = at;
     selected = [];
   }
@@ -179,22 +178,6 @@
     doc.setSetup({ paper });
     requestAnimationFrame(() => engine.setView(engine.fitView(Math.min(current, doc.pages.length - 1))));
   }
-
-  /** A template preview: the ruling on a small blank page, as a 2x crop of its corner. */
-  function preview(node: HTMLCanvasElement, args: { t: Template; color: string; paper: PaperKind }) {
-    const render = ({ t, color, paper }: typeof args) => {
-      const s: Setup = { ...setup, paper: paper === "infinite" || paper === "endless" ? "a4" : paper, color, template: t.id };
-      // The top-left corner at twice a whole page's scale, so fine rulings stay visible.
-      const [w, h] = pageSize(s);
-      node.width = 112;
-      node.height = Math.round((112 * h) / w);
-      const scale = 224 / w;
-      const stub = { get: (k: string) => (k === "template" ? t.id : { toArray: () => [] }) };
-      drawPage(node.getContext("2d")!, stub as never, s, scale);
-    };
-    render(args);
-    return { update: render };
-  }
 </script>
 
 <svelte:window
@@ -252,12 +235,6 @@
       </ul>
       <footer>
         <span class="count">{selected.length ? `${selected.length} selected` : `Page ${current + 1} of ${ids.length}`}</span>
-        <label class="tpl">
-          <span class="sr">Template for the new page</span>
-          <select bind:value={addTemplate} disabled={!paged}>
-            {#each templates() as t (t.id)}<option value={t.id}>{t.label}</option>{/each}
-          </select>
-        </label>
         <button class="quiet" disabled={!paged} onclick={add}>Add page</button>
         <button class="quiet" disabled={!paged} onclick={duplicate}>Duplicate</button>
         <button class="quiet" disabled={!paged} title="Rotate left" aria-label="Rotate left" onclick={() => doc.rotatePages(targets, -1)}>⟲</button>
@@ -305,15 +282,8 @@
           </div>
         </fieldset>
         <fieldset>
-          <legend>Template, for every page</legend>
-          <div class="templates">
-            {#each templates() as t (t.id)}
-              <button class="tplcard" aria-pressed={setup.template === t.id} onclick={() => ((addTemplate = t.id), doc.setSetup({ template: t.id }, true))}>
-                {#key rev}<canvas use:preview={{ t, color: setup.color, paper: setup.paper }} aria-hidden="true"></canvas>{/key}
-                <span>{t.label}</span>
-              </button>
-            {/each}
-          </div>
+          <legend>Default template for new pages</legend>
+          <TemplateCards selected={setup.template} color={setup.color} onpick={(id) => id && doc.setSetup({ template: id })} />
         </fieldset>
       </div>
     {/if}
@@ -393,7 +363,6 @@
     cursor: pointer;
   }
   button:focus-visible,
-  select:focus-visible,
   input:focus-visible {
     outline: 2px solid var(--strata);
     outline-offset: 2px;
@@ -422,13 +391,6 @@
     margin: 4px 16px 12px;
     color: var(--slate);
     font-size: 12px;
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
 
   .pages {
@@ -549,15 +511,6 @@
   .danger {
     color: #a93a2a;
   }
-  select {
-    font: inherit;
-    min-height: 44px;
-    padding: 0 8px;
-    border: 1px solid var(--rule);
-    border-radius: 12px;
-    background: #fff;
-    color: var(--graphite);
-  }
 
   .setup {
     overflow-y: auto;
@@ -633,30 +586,6 @@
   .swatch[aria-pressed="true"] {
     box-shadow: 0 0 0 2px var(--strata);
   }
-  .templates {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-  .tplcard {
-    display: grid;
-    justify-items: center;
-    gap: 6px;
-    padding: 6px;
-    border: 1px solid transparent;
-    border-radius: 12px;
-    background: transparent;
-  }
-  .tplcard canvas {
-    width: 112px;
-    border: 1px solid var(--rule);
-    border-radius: 3px;
-  }
-  .tplcard[aria-pressed="true"] {
-    border-color: var(--strata);
-    font-weight: 600;
-  }
-
   .picker {
     position: fixed;
     z-index: 6;

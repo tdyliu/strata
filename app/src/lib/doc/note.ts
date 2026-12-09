@@ -115,7 +115,7 @@ export class NoteDoc {
     this.step(() =>
       this.pages.insert(
         at,
-        items.map((it) => bgPage(it, this.setup.template)),
+        items.map((it) => bgPage(it)),
       ),
     );
   }
@@ -186,7 +186,7 @@ export class NoteDoc {
       if (setup?.template) d.pages.get(0).set("template", setup.template);
       if (pages?.length) {
         d.pages.delete(0, d.pages.length);
-        d.pages.insert(0, pages.map((it) => bgPage(it, d.setup.template)));
+        d.pages.insert(0, pages.map((it) => bgPage(it)));
       }
     }, LOAD);
     return d;
@@ -379,8 +379,9 @@ function rotateMarks(p: Y.Map<unknown>, turn: (x: number, y: number) => [number,
   });
 }
 
-function bgPage({ bg, size, rotate }: { bg: Bg; size: [number, number]; rotate?: number }, template: string) {
-  const p = newPage(template);
+/** A page showing a PDF page or image; no ruling over it. */
+function bgPage({ bg, size, rotate }: { bg: Bg; size: [number, number]; rotate?: number }) {
+  const p = newPage("blank");
   p.set("bg", { ...bg });
   p.set("w", size[0]);
   p.set("h", size[1]);

@@ -108,6 +108,8 @@ export interface LibFolder {
   parent: string;
   name: string;
   color: string | null;
+  /** Default template for new notes here and below; null inherits. */
+  template: string | null;
 }
 
 export interface LibNote {
@@ -146,6 +148,7 @@ export const lib = {
   move: (paths: string[], dest: string) => invoke<[string, string][]>("library_move", { paths, dest }),
   setNote: (path: string, patch: { pinned?: boolean; tags?: string[] }) => invoke<void>("library_set_note", { path, ...patch }),
   setColor: (path: string, color: string | null) => invoke<void>("library_set_color", { path, color }),
+  setTemplate: (path: string, template: string | null) => invoke<void>("library_set_template", { path, template }),
   trash: (paths: string[]) => invoke<void>("library_trash", { paths }),
   bin: () => invoke<Trashed[]>("library_bin"),
   restore: (ids: string[]) => invoke<string[]>("library_restore", { ids }),
