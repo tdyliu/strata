@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NoteDoc } from "./note";
-import { itemCorners, readItem, type Item, type TextStyle } from "./items";
+import { hitItem, itemCorners, readItem, type Item, type TextStyle } from "./items";
 import { objectsFixture } from "./fixtures";
 
 const style: TextStyle = { font: "sans", size: 16, color: "#112233", align: "left", bold: false, italic: true };
@@ -114,5 +114,14 @@ describe("items", () => {
     expect(kinds).toEqual(["image", "text", "sticky"]);
     expect(doc.pages.get(0).get("rotate")).toBe(90);
     expect([...files.keys()].some((k) => k.startsWith("assets/"))).toBe(true);
+  });
+});
+
+describe("hitItem", () => {
+  it("tests the rotated box", () => {
+    const it = { x: 0, y: 0, w: 40, h: 10, rot: 90 };
+    expect(hitItem(it, 0, 18)).toBe(true);
+    expect(hitItem(it, 18, 0)).toBe(false);
+    expect(hitItem(it, 10, 0, [28, 28])).toBe(true);
   });
 });

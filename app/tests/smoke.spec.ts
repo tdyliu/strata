@@ -478,3 +478,20 @@ test("objects draw under ink", async ({ page }) => {
   expect(crossed[0]).toBeLessThan(200); // the (pencil) ink darkens the text: it is on top
   expect((await rgb(450, 350))[0]).toBeGreaterThan(180); // text stays where there's no ink
 });
+
+test("type a text box", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  await page.getByRole("button", { name: "Text box", exact: true }).click();
+  await page.mouse.click(500, 300);
+  const box = page.getByRole("textbox", { name: "Text box" });
+  await expect(box).toBeFocused();
+  await page.keyboard.type("Hello");
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  type E = { page: { items: { kind: string; text: string }[] }; undo(): void };
+  const items = () => page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.items.map((i) => ({ kind: i.kind, text: i.text })));
+  expect(await items()).toEqual([{ kind: "text", text: "Hello" }]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  expect(await items()).toEqual([]);
+});

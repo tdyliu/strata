@@ -19,7 +19,9 @@ import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { readBg } from "../doc/background";
 import { readMarks as pageMarks } from "../doc/marks";
 import { assetBytes, bgBitmap, bgCache, onBgReady } from "../pdf/bg";
-import { readItem, type ImageItem, type Item } from "../doc/items";
+import { hitItem, readItem, type ImageItem, type Item, type TextStyle } from "../doc/items";
+import { DEFAULT_TEXT_WIDTH, canvasMeasure, commitEdit, defaultTextStyle, type Draft } from "../items/editing";
+import { kindOf, shownSize } from "../items/kinds";
 import { objectDraws } from "../items/draws";
 import { ItemTextures, zoomBucket } from "../items/textures";
 import type { ObjectDraw } from "../items/backend";
@@ -33,10 +35,10 @@ import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } f
 type Curve = (p: number) => number;
 /** Until the brush library (phase 4, task 10), tools are the three v0.3 brushes. */
 /** "text": selecting PDF text in the overlay; on the canvas itself it pans. */
-export type Tool = keyof typeof LEGACY | "eraser" | "lasso" | "text" | "redact";
+export type Tool = keyof typeof LEGACY | "eraser" | "lasso" | "text" | "textbox" | "redact";
 
 /** The tool draws with the chosen brush (not the lasso, text select or redaction marker). */
-export const brushTool = (t: Tool) => t !== "lasso" && t !== "text" && t !== "redact";
+export const brushTool = (t: Tool) => t !== "lasso" && t !== "text" && t !== "textbox" && t !== "redact";
 
 /** Selected strokes on one page, their page-local bounds, and the transform being dragged. */
 export interface Selection {
@@ -52,6 +54,21 @@ export type SelectionAction =
   | { kind: "duplicate" }
   | { kind: "delete" }
   | { kind: "layer"; layer: string };
+
+/** A typing session: an existing object (`id`) or a new text box (`draft`). */
+export interface Editing {
+  page: number;
+  id: string | null;
+  draft: Draft | null;
+  kind: string;
+  /** Text and style when the session began. */
+  text: string;
+  style: TextStyle;
+  /** The box as shown (page-local), for placing the editor. */
+  box: { x: number; y: number; w: number; h: number; rot: number };
+  /** Sticky colour, for the editor's background. */
+  color?: string;
+}
 
 export interface EngineState {
   tool: Tool;
@@ -78,6 +95,8 @@ export interface EngineState {
   scrub: number | null;
   /** A snapped shape with its handles showing. */
   shape: ShapeEdit | null;
+  /** The text box or sticky being typed into. */
+  editing: Editing | null;
   /** The lasso being drawn (screen px), and the current selection. */
   lasso: [number, number][] | null;
   selection: Selection | null;
@@ -213,6 +232,8 @@ export class InkEngine {
   private shapeEdit: ShapeEdit | null = null;
   /** Stored strokes left out of the layer while a live copy stands in for them (shape handles, selection). */
   private excluded = new Set<string>();
+  private editing: Editing | null = null;
+  private boxing: { pointerId: number; start: Vec; page: number; at: [number, number] } | null = null;
   private textures: ItemTextures;
   /** Live copies drawn over the layer every frame. */
   private overlay: DrawItem[] = [];
@@ -307,6 +328,59 @@ export class InkEngine {
       rect,
       template: template(ys[i].get("template") as string | undefined),
     }));
+  }
+
+  // ---- typing ----------------------------------------------------------------
+
+  /** Asks the editor to end the session (it calls `endEdit` with its text). */
+  onEditEnd?: () => void;
+
+  /** The topmost text box or sticky under a page-local point (stickies first: they're on top). */
+  private editableAt(page: number, x: number, y: number): Item | null {
+    const items = this.pages[page]?.items ?? [];
+    const layers = this.pages[page].layers;
+    const rank = (it: Item) => (kindOf(it).onLayer ? layers.findIndex((l) => l.id === layerOf(it.layer, layers)) : layers.length);
+    const shown = (it: Item) => kindOf(it).editable && (!kindOf(it).onLayer || !layers[rank(it)]?.hidden);
+    // Top first: stickies, then higher layers, then later objects within a layer.
+    const order = items.map((it, i) => ({ it, i })).sort((a, b) => rank(b.it) - rank(a.it) || b.i - a.i);
+    return order.find(({ it }) => shown(it) && hitItem(it, x, y, shownSize(it)))?.it ?? null;
+  }
+
+  /** A text box holding `text`, at the view centre (a paste of plain text). */
+  addTextBox(text: string) {
+    const where = this.placement();
+    const style = defaultTextStyle(this.color);
+    const w = Math.min(DEFAULT_TEXT_WIDTH * 2, where.area[0] * 0.8);
+    const [x, y] = where.at ?? [where.area[0] / 2, where.area[1] / 2];
+    commitEdit(this.doc, where.page, { kind: "text", x, y, w, style, layer: where.layer }, text, style, canvasMeasure);
+  }
+
+  /** Starts typing into an existing text box or sticky. */
+  startEdit(page: number, id: string) {
+    const it = this.pages[page]?.items.find((x) => x.id === id);
+    if (!it || !kindOf(it).editable) return;
+    const t = it as Item & { text: string; style: TextStyle; color?: string };
+    this.editing = { page, id, draft: null, kind: it.kind, text: t.text, style: t.style, box: { x: it.x, y: it.y, w: it.w, h: it.h, rot: it.rot }, color: t.color };
+    this.excluded.add(id);
+    this.invalidate();
+  }
+
+  private startDraft(page: number, draft: Draft) {
+    const h = 1.3 * draft.style.size;
+    this.editing = { page, id: null, draft, kind: "text", text: "", style: draft.style, box: { x: draft.x, y: draft.y, w: draft.w, h, rot: 0 } };
+    this.changed();
+  }
+
+  /** Ends typing: the session's text and style go into the note as one undo step. */
+  endEdit(text: string, style: TextStyle) {
+    const ed = this.editing;
+    if (!ed) return;
+    this.editing = null;
+    if (ed.id) this.excluded.delete(ed.id);
+    const target = ed.id ? { id: ed.id } : ed.draft!;
+    const changed = text !== ed.text || JSON.stringify(style) !== JSON.stringify(ed.style);
+    if (changed || !ed.id) commitEdit(this.doc, ed.page, target, text, style, canvasMeasure);
+    this.invalidate();
   }
 
   /**
@@ -430,6 +504,7 @@ export class InkEngine {
       blocked: this.blocked,
       scrub: this.scrub,
       shape: this.shapeEdit,
+      editing: this.editing,
       lasso: this.lassoing ? this.lassoing.screen : null,
       selection: this.sel,
     };
@@ -668,6 +743,22 @@ export class InkEngine {
       return;
     }
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
+    if (this.editing && e.button === 0) {
+      this.onEditEnd?.(); // a tap outside the editor ends typing (the editor commits)
+      return;
+    }
+    if (this.tool === "textbox" && e.button === 0) {
+      const [wx, wy] = toWorld(this.view, ...p);
+      const page = pageAt(this.pages.map((q) => q.rect), wx, wy);
+      if (page < 0) return;
+      const [ox, oy] = origin(this.pages[page].rect);
+      const at: [number, number] = [wx - ox, wy - oy];
+      const hit = this.editableAt(page, ...at);
+      if (hit) return void this.startEdit(page, hit.id);
+      this.canvas.setPointerCapture(e.pointerId);
+      this.boxing = { pointerId: e.pointerId, start: p, page, at };
+      return;
+    }
     if (this.tool === "text" && e.button === 0) {
       this.canvas.setPointerCapture(e.pointerId);
       this.panning = { pointerId: e.pointerId, last: p };
@@ -852,6 +943,16 @@ export class InkEngine {
     this.touches.delete(e.pointerId);
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
+    if (this.boxing?.pointerId === e.pointerId) {
+      const b = this.boxing;
+      this.boxing = null;
+      const dx = (this.local(e)[0] - b.start[0]) / this.view.scale;
+      const w = Math.abs(dx) > 10 / this.view.scale ? Math.abs(dx) : DEFAULT_TEXT_WIDTH;
+      const left = dx < 0 && w !== DEFAULT_TEXT_WIDTH ? b.at[0] + dx : b.at[0];
+      const style = defaultTextStyle(this.color);
+      this.startDraft(b.page, { kind: "text", x: left + w / 2, y: b.at[1], w, style, layer: this.layerFor(this.pages[b.page]).id });
+      return;
+    }
     if (this.erasing?.pointerId === e.pointerId) {
       this.commitCuts(this.erasing);
       this.erasing = null;

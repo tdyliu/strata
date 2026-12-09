@@ -98,3 +98,13 @@ export function itemAssets(m: Y.Map<unknown>): string[] {
   if (typeof fb === "string") out.push(`assets/${fb}.png`);
   return out;
 }
+
+/** Whether a page-local point is on the object, drawn at `size` (default w × h). */
+export function hitItem(it: Pick<ItemBase, "x" | "y" | "w" | "h" | "rot">, x: number, y: number, size: [number, number] = [it.w, it.h]): boolean {
+  const r = (-it.rot * Math.PI) / 180;
+  const dx = x - it.x;
+  const dy = y - it.y;
+  const u = dx * Math.cos(r) - dy * Math.sin(r);
+  const v = dx * Math.sin(r) + dy * Math.cos(r);
+  return Math.abs(u) <= size[0] / 2 && Math.abs(v) <= size[1] / 2;
+}

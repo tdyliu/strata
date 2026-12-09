@@ -5,6 +5,7 @@
   import BrushPicker from "$lib/components/BrushPicker.svelte";
   import LayersPanel from "$lib/components/LayersPanel.svelte";
   import InsertMenu from "$lib/components/InsertMenu.svelte";
+  import TextEditor from "$lib/components/TextEditor.svelte";
   import { clipboardImages, insertImages } from "$lib/items/insert";
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
   import { ColorStore, INKS } from "$lib/color.svelte";
@@ -106,9 +107,14 @@
     const t = e.target as HTMLElement | null;
     if (t?.closest("input, textarea, [contenteditable]")) return;
     const imgs = clipboardImages(e.clipboardData);
-    if (!imgs.length) return;
-    e.preventDefault();
-    addImages(imgs);
+    const plain = e.clipboardData?.getData("text/plain") ?? "";
+    if (imgs.length) {
+      e.preventDefault();
+      addImages(imgs);
+    } else if (plain.trim() && engine && tabs.active) {
+      e.preventDefault();
+      engine.addTextBox(plain);
+    }
   }
   function onDrop(e: DragEvent) {
     const imgs = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
@@ -306,6 +312,7 @@
       })),
       { id: "eraser", label: "Eraser", keys: ["E"], when: canvas, run: toggleEraser },
       { id: "lasso", label: "Lasso", keys: ["L"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "lasso" ? "pen" : "lasso" }) },
+      { id: "textbox", label: "Text box", keys: ["T"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "textbox" ? "pen" : "textbox" }) },
       { id: "text", label: "Select text", keys: ["T"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "text" ? "pen" : "text" }) },
       { id: "size-down", label: "Smaller brush", keys: ["["], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size - 1) }) },
       { id: "size-up", label: "Bigger brush", keys: ["]"], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size + 1) }) },
@@ -491,6 +498,15 @@
           onclick={() => engine?.set({ tool: s?.tool === "lasso" ? "pen" : "lasso" })}
         >
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5c-5 0-8 2.2-8 5s3 5 8 5 8-2.2 8-5-3-5-8-5Z" stroke-dasharray="3 2.5" /><path d="M8 14.5c-1 1.5-1 3 .5 4.5" /></svg>
+        </button>
+        <button
+          class="tool"
+          aria-pressed={s.tool === "textbox"}
+          aria-label="Text box"
+          title="Text box: tap to type, drag to set the width{hint('textbox')}"
+          onclick={() => engine?.set({ tool: s?.tool === "textbox" ? "pen" : "textbox" })}
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7V5h16v2M12 5v14M9 19h6" /></svg>
         </button>
         <button
           class="tool"
@@ -746,6 +762,11 @@
   {/if}
   {#if showLayers && s}
     <LayersPanel {engine} {s} onclose={() => (showLayers = false)} />
+  {/if}
+  {#if s?.editing && engine}
+    {#key `${s.editing.page}:${s.editing.id ?? "new"}:${s.editing.box.x},${s.editing.box.y}`}
+      <TextEditor {engine} editing={s.editing} view={s.view} color={s.color} />
+    {/key}
   {/if}
   {#if showInsert && s}
     <InsertMenu
