@@ -54,7 +54,7 @@ async function reopen(bytes: Uint8Array, yjs: Uint8Array, att: Map<string, unkno
   const asset = await sha256(stripped);
   const files = new Map<string, Uint8Array>([[`assets/${asset}.pdf`, stripped]]);
   for (const name of att.keys()) {
-    const m = /^strata-assets\/([0-9a-f]{64}\.png)$/.exec(name);
+    const m = /^strata-assets\/([0-9a-f]{64}\.(?:png|jpg))$/.exec(name);
     const b = m && (await pdf.getAttachmentContent(name));
     if (m && b) files.set(`assets/${m[1]}`, b);
   }

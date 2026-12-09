@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream } from "pdf-lib";
 import { LEGACY } from "../brush/defaults";
 import { addMark } from "../doc/marks";
 import { NoteDoc } from "../doc/note";
@@ -228,5 +228,48 @@ describe("Universal PDF objects", () => {
     // The paper's fill, image XObject, layer-1 ink fill, text, layer-2 ink fill, the sticky's picture.
     const ops = [...c.matchAll(/\/[\w-]+ Do|(?<=^|\n)BT(?=\n)|(?<=^|\n)f(?=\n|$)/g)].map((m) => (m[0].endsWith("Do") ? "Do" : m[0]));
     expect(ops).toEqual(["f", "Do", "f", "BT", "f", "Do"]);
+  });
+});
+
+// ---- objects (Strata PDF) ------------------------------------------------------
+
+describe("Strata PDF objects", () => {
+  const strataOf = async () => {
+    const { doc, files } = objectsFixture();
+    const out = await PDFDocument.load(await buildPdf(doc, files, "strata", { title: "T" }, objDeps()));
+    const items = doc.items(0).toArray().map((m) => ({ id: String(m.get("id")), kind: String(m.get("kind")) }));
+    const byKind = (k: string) => annots(out, 0).find((a) => nm(a) === `strata:item:${items.find((i) => i.kind === k)!.id}`);
+    return { out, byKind };
+  };
+  const contents = (a: PDFDict) => {
+    const c = a.lookup(PDFName.of("Contents"));
+    return c instanceof PDFString || c instanceof PDFHexString ? c.decodeText() : "";
+  };
+  const ap = (a: PDFDict) => a.lookupMaybe(PDFName.of("AP"), PDFDict)?.get(PDFName.of("N"));
+
+  it("text box writes /FreeText with /Contents and /NM strata:item:<id>", async () => {
+    const { byKind } = await strataOf();
+    const a = byKind("text")!;
+    expect(sub(a)).toBe("/FreeText");
+    expect(contents(a)).toBe("Hello");
+    expect(ap(a)).toBeDefined();
+  });
+
+  it("image writes /Stamp with an image appearance", async () => {
+    const { out, byKind } = await strataOf();
+    const a = byKind("image")!;
+    expect(sub(a)).toBe("/Stamp");
+    const stream = out.context.lookup(ap(a) as PDFRef) as PDFRawStream;
+    const res = stream.dict.lookup(PDFName.of("Resources"), PDFDict).lookup(PDFName.of("XObject"), PDFDict);
+    expect(res.keys().length).toBe(1);
+  });
+
+  it("sticky writes /Text with /Open matching the item and /C its colour", async () => {
+    const { byKind } = await strataOf();
+    const a = byKind("sticky")!;
+    expect(sub(a)).toBe("/Text");
+    expect(a.get(PDFName.of("Open"))?.toString()).toBe("true");
+    expect(a.lookup(PDFName.of("C"), PDFArray).asArray().map((n) => +(n as PDFNumber).asNumber().toFixed(3))).toEqual([1, 0.898, 0.541]);
+    expect(contents(a)).toBe("Note");
   });
 });

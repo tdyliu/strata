@@ -13,6 +13,9 @@ import { buildStroke } from "../ink/stroke";
 import { buildPdf, type PdfDeps } from "../export/pdf";
 import { makePng } from "./fixtures";
 import { stripStrata } from "./strip";
+import { objectsFixture, RED_SHA, RED_PNG } from "../doc/fixtures";
+import { readItem } from "../doc/items";
+import "../items/builtins";
 
 describe("pdfToNote", () => {
   it("makes one page per PDF page with sizes in world units", async () => {
@@ -111,5 +114,38 @@ describe("Strata PDFs", () => {
     const out = await PDFDocument.load(await stripStrata(await d.save()));
     const nms = (out.getPage(0).node.Annots()?.asArray() ?? []).map((r) => out.context.lookup(r, PDFDict).lookupMaybe(PDFName.of("NM"), PDFString)?.decodeText());
     expect(nms).toEqual(["someone-else"]);
+  });
+});
+
+describe("Strata PDF objects round trip", () => {
+  const nodeFs = (): Promise<{ readFileSync(p: string): Uint8Array }> => import(/* @vite-ignore */ "node:" + "fs");
+  const deps: PdfDeps = {
+    picture: async () => ({ kind: "png", bytes: RED_PNG }),
+    itemPicture: async () => ({ kind: "png", bytes: RED_PNG }),
+    measure: (t) => t.length * 9,
+    font: async () => new Uint8Array((await nodeFs()).readFileSync("static/fonts/pdf/IBMPlexSans-Regular.woff")),
+  };
+  const strataNms = async (bytes: Uint8Array) => {
+    const d = await PDFDocument.load(bytes);
+    return d.getPages().flatMap((p) => (p.node.Annots()?.asArray() ?? []).map((r) => d.context.lookup(r, PDFDict).lookupMaybe(PDFName.of("NM"), PDFString)?.decodeText() ?? "")).filter((n) => n.startsWith("strata:item:"));
+  };
+
+  it("round trip restores items and image assets, and the stripped background has no strata annotations", async () => {
+    const { doc, files } = objectsFixture();
+    const bytes = await buildPdf(doc, files, "strata", { title: "T" }, deps);
+    const back = await pdfToNote(bytes, { template: "blank" });
+    expect(back.doc.items(0).toArray().map(readItem).map((i) => i.kind)).toEqual(["image", "text", "sticky"]);
+    expect(back.files.get(`assets/${RED_SHA}.png`)).toEqual(RED_PNG);
+    const bg = back.files.get([...back.files.keys()].find((k) => k.endsWith(".pdf"))!)!;
+    expect(await strataNms(bg)).toEqual([]);
+  });
+
+  it("saving twice does not duplicate annotations", async () => {
+    const { doc, files } = objectsFixture();
+    const once = await buildPdf(doc, files, "strata", { title: "T" }, deps);
+    const back = await pdfToNote(once, { template: "blank" });
+    const twice = await buildPdf(back.doc, back.files, "strata", { title: "T" }, deps);
+    expect((await strataNms(twice)).sort()).toEqual((await strataNms(once)).sort());
+    expect(await strataNms(once)).toHaveLength(3);
   });
 });

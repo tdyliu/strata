@@ -111,10 +111,14 @@ Brush packs (`.strata-brushes`) use the same definitions: a zip of `pack.json` (
 A PDF tab saves as a Strata PDF: an ordinary PDF that any viewer shows with the ink, plus what Strata needs to reopen it editable.
 
 - Ink is drawn as annotations: `/Ink` with an appearance stream for ribbon brushes, `/Stamp` with a picture for textured ones. Highlights are `/Highlight` annotations. Every annotation Strata writes has `/NM strata:<id>` (`strata:mark:<id>` for highlights).
+- Page objects (format 5) are annotations too, in the same order as on screen: each layer's objects under that layer's ink, sticky notes last. Each has `/NM strata:item:<id>` and an appearance stream drawn as Universal PDF draws the object.
+  - Text box: `/FreeText`, `/Contents` the typed text.
+  - Sticky note: `/Text`, `/Contents` its text, `/Open` whether it's unfolded, `/C` its paper colour.
+  - Image and any other kind: `/Stamp`.
 - Form values are written into the form fields.
-- Embedded files: `strata.yjs` (the note's Yjs document), `strata.json` (`{v: 1, pages, app: "Strata"}`) and `strata-assets/<sha>.png` (brush images).
+- Embedded files: `strata.yjs` (the note's Yjs document), `strata.json` (`{v: 1, pages, app: "Strata"}`) and `strata-assets/<sha>.<png|jpg>` (brush images and image objects).
 - On open, if `strata.json` and `strata.yjs` are present and `pages` equals the PDF's page count, the note is loaded from `strata.yjs`. The background becomes the PDF with every `strata:` annotation and `strata*` attachment removed, and each page's `bg` points at its page in it. If the counts differ, another app changed the pages: the PDF opens as a plain PDF, with Strata's ink as part of the page, and a notice says so.
-- Universal PDF draws everything into the page content and flattens the form. Flatten & redact writes a new PDF with one JPEG per page and only `Producer` set. Neither replaces the PDF that is open.
+- Universal PDF draws everything into the page content and flattens the form. Text boxes are real text in a subset of the bundled IBM Plex face (text the face can't show, such as CJK, goes in as a picture); sticky notes and objects of unknown kinds are pictures. Flatten & redact writes a new PDF with one JPEG per page and only `Producer` set. Neither replaces the PDF that is open.
 
 ## Saving
 
