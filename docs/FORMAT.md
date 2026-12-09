@@ -73,7 +73,7 @@ pages: Y.Array<Y.Map>
     opacity?: number        0..1; absent = 1
     fallback?: string       sha-256 of `assets/<sha>.png`: a plugin kind's last picture, drawn when the plugin is missing
     text:   text: Y.Text, style: { font: "sans"|"serif"|"mono", size, color, align: "left"|"center"|"right", bold, italic }
-    image:  asset: string (sha-256), ext: "png"|"jpg" (the file is `assets/<sha>.<ext>`), crop?: [x, y, w, h] in image pixels
+    image:  asset: string (sha-256), ext: "png"|"jpg" (the file is `assets/<sha>.<ext>`), crop?: [x, y, w, h] as fractions (0..1) of the image, so it survives rescaling
     sticky: text: Y.Text, color: "#RRGGBB", open: boolean, style (as text; size and colour used)
   layers?: Y.Array<Y.Map>   bottom to top; absent = one implicit layer { id: "base", name: "Layer 1" }
     id: string, name: string, hidden: boolean, locked: boolean, opacity: number (0..1)

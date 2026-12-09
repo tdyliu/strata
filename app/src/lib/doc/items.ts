@@ -33,6 +33,7 @@ export interface ItemBase {
 }
 
 export type TextItem = ItemBase & { kind: "text"; text: string; style: TextStyle };
+/** `crop` is [x, y, w, h] as fractions of the image. */
 export type ImageItem = ItemBase & { kind: "image"; asset: string; ext: "png" | "jpg"; crop?: [number, number, number, number] };
 export type StickyItem = ItemBase & { kind: "sticky"; text: string; color: string; open: boolean; style: TextStyle };
 export type OtherItem = ItemBase & { [k: string]: unknown };

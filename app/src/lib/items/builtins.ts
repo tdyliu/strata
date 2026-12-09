@@ -51,8 +51,8 @@ registerItemKind({
     const im = it as ImageItem;
     const bmp = await env.bitmap(`assets/${im.asset}.${im.ext}`);
     if (!bmp) return;
-    const [sx, sy, sw, sh] = im.crop ?? [0, 0, bmp.width, bmp.height];
-    ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, im.w, im.h);
+    const [cx, cy, cw, ch] = im.crop ?? [0, 0, 1, 1];
+    ctx.drawImage(bmp, cx * bmp.width, cy * bmp.height, cw * bmp.width, ch * bmp.height, 0, 0, im.w, im.h);
   },
 });
 

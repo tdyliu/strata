@@ -449,3 +449,32 @@ test("open a PDF, draw, export a Universal PDF", async ({ page }) => {
   expect(new TextDecoder().decode(pdf.subarray(0, 5))).toBe("%PDF-");
   expect(errors).toEqual([]);
 });
+
+test("objects draw under ink", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  await page.evaluate(() => {
+    type V = { x: number; y: number; scale: number };
+    const e = (window as unknown as { __strata: { view: V; page: { rect: { x: number; y: number } }; doc: { addItem(p: number, it: object): string }; set(p: object): void } }).__strata;
+    const wx = (500 - e.view.x) / e.view.scale - e.page.rect.x;
+    const wy = (320 - e.view.y) / e.view.scale - e.page.rect.y;
+    const style = { font: "sans", size: 80, color: "#FF0000", align: "left", bold: false, italic: false };
+    e.doc.addItem(0, { kind: "text", text: String.fromCharCode(0x2588).repeat(3), style, x: wx, y: wy, w: 300 / e.view.scale, h: 110 / e.view.scale, rot: 0, opacity: 1 });
+    e.set({ color: "#000000", size: 20 });
+  });
+  const rgb = (x: number, y: number) =>
+    page.evaluate(([x, y]) => {
+      const e = (window as unknown as { __strata: { render(): void; renderer: { gl: WebGL2RenderingContext } } }).__strata;
+      e.render();
+      const gl = e.renderer.gl;
+      const px = new Uint8Array(4);
+      gl.readPixels(Math.round(x * devicePixelRatio), gl.drawingBufferHeight - Math.round(y * devicePixelRatio), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return [px[0], px[1], px[2]];
+    }, [x, y]);
+  await expect.poll(async () => (await rgb(500, 330))[1], { timeout: 10000 }).toBeLessThan(80); // red text arrived
+  expect((await rgb(500, 330))[0]).toBeGreaterThan(180);
+  await swipe(page, 300);
+  const crossed = await rgb(500, 300);
+  expect(crossed[0]).toBeLessThan(200); // the (pencil) ink darkens the text: it is on top
+  expect((await rgb(450, 350))[0]).toBeGreaterThan(180); // text stays where there's no ink
+});

@@ -18,7 +18,13 @@ import {
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { readBg } from "../doc/background";
 import { readMarks as pageMarks } from "../doc/marks";
-import { bgBitmap, bgCache, onBgReady } from "../pdf/bg";
+import { assetBytes, bgBitmap, bgCache, onBgReady } from "../pdf/bg";
+import { readItem, type ImageItem, type Item } from "../doc/items";
+import { objectDraws } from "../items/draws";
+import { ItemTextures, zoomBucket } from "../items/textures";
+import type { ObjectDraw } from "../items/backend";
+import { imageQuality } from "../brush/quality";
+import "../items/builtins";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
@@ -85,6 +91,8 @@ export interface PageView {
   y: Y.Map<unknown>;
   /** Visible strokes in draw order (layer by layer). */
   strokes: Stroke[];
+  /** Page objects in array order. */
+  items: Item[];
   layers: Layer[];
   rect: Rect;
   template: Template;
@@ -205,6 +213,7 @@ export class InkEngine {
   private shapeEdit: ShapeEdit | null = null;
   /** Stored strokes left out of the layer while a live copy stands in for them (shape handles, selection). */
   private excluded = new Set<string>();
+  private textures: ItemTextures;
   /** Live copies drawn over the layer every frame. */
   private overlay: DrawItem[] = [];
   private lassoing: { pointerId: number; page: PageView; pts: number[]; screen: [number, number][] } | null = null;
@@ -221,6 +230,8 @@ export class InkEngine {
   ) {
     this.renderer = new Renderer(canvas);
     this.renderer.onAsset = () => this.invalidate(); // an image tip or grain arrived
+    this.textures = new ItemTextures(this.renderer, { bitmap: decodeAsset });
+    this.textures.onReady = () => this.invalidate(); // an object finished painting
     this.offBg = onBgReady(() => this.invalidate()); // a page background arrived
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
@@ -291,6 +302,7 @@ export class InkEngine {
       id: String(ys[i].get("id")),
       y: ys[i],
       strokes: strokes[i],
+      items: (ys[i].get("items") as Y.Array<Y.Map<unknown>> | undefined)?.map(readItem) ?? [],
       layers: layers[i],
       rect,
       template: template(ys[i].get("template") as string | undefined),
@@ -496,18 +508,40 @@ export class InkEngine {
     return x1 >= 0 && y1 >= 0 && x0 <= (this.rect.width || innerWidth) && y0 <= (this.rect.height || innerHeight);
   }
 
-  /** One group per visible layer of each visible page, so translucent layers composite as a whole. */
-  private *groups(): Generator<{ opacity: number; items: Iterable<DrawItem> }> {
+  /**
+   * One group per visible layer of each visible page (so translucent layers composite as a whole),
+   * each with its objects under its ink; stickies of every page go on top.
+   */
+  private drawList(): { groups: { opacity: number; objects: ObjectDraw[]; items: DrawItem[] }[]; top: ObjectDraw[] } {
+    const groups: { opacity: number; objects: ObjectDraw[]; items: DrawItem[] }[] = [];
+    const top: ObjectDraw[] = [];
+    const live = new Set<string>();
+    const px = this.view.scale * (devicePixelRatio || 1);
+    const bucket = zoomBucket(px, imageQuality());
+    this.textures.quality = imageQuality();
+    const deps = {
+      texture: (it: Item) => {
+        const k = this.textures.ensure(it, bucket);
+        if (k) live.add(k);
+        return k;
+      },
+      bitmap: (it: ImageItem) => bgBitmap({ kind: "image", asset: it.asset, ext: it.ext }, (it.w * px) / ((it.crop?.[2] ?? 1) || 1)),
+    };
     for (const pg of this.pages) {
       if (!this.visible(pg)) continue;
+      const objs = pg.items.length ? objectDraws(pg.items, pg.layers, origin(pg.rect), pg.rect, deps, this.excluded) : null;
       for (const l of pg.layers) {
         if (l.hidden) continue;
         const items = pg.strokes
           .filter((s) => layerOf(s.layer, pg.layers) === l.id && !this.excluded.has(s.id))
           .map((s) => this.item(s, pg));
-        if (items.length) yield { opacity: l.opacity, items };
+        const objects = objs?.byLayer.get(l.id) ?? [];
+        if (items.length || objects.length) groups.push({ opacity: l.opacity, objects, items });
       }
+      if (objs) top.push(...objs.top);
     }
+    this.textures.sweep(live);
+    return { groups, top };
   }
 
   private pageDraws(): PageDraw[] {
@@ -535,7 +569,8 @@ export class InkEngine {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     if (this.layerDirty || (this.viewStale && (this.active || this.erasing))) {
-      this.renderer.rebuild(this.pageDraws(), this.groups());
+      const { groups, top } = this.drawList();
+      this.renderer.rebuild(this.pageDraws(), groups, top);
       this.layerDirty = this.viewStale = false;
       this.selDirty = true;
       clearTimeout(this.settle);
@@ -1311,4 +1346,15 @@ function prevent(e: Event) {
 function coalesced(e: PointerEvent): PointerEvent[] {
   const list = e.getCoalescedEvents?.();
   return list?.length ? list : [e];
+}
+
+/** Decodes a note asset (`assets/<sha>.<ext>`) from the open notes' files. */
+async function decodeAsset(name: string): Promise<ImageBitmap | null> {
+  const b = assetBytes(name);
+  if (!b) return null;
+  try {
+    return await createImageBitmap(new Blob([b as BlobPart]));
+  } catch {
+    return null;
+  }
 }
