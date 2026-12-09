@@ -269,11 +269,11 @@
           <legend>Paper</legend>
           <div class="seg">
             {#each Object.entries(PAPER_LABELS) as [id, label] (id)}
-              {@const multi = ids.length > 1 && (id === "infinite" || id === "endless")}
+              {@const multi = (ids.length > 1 || doc.pages.toArray().some((p) => p.get("bg"))) && (id === "infinite" || id === "endless")}
               <button
                 aria-pressed={setup.paper === id}
                 disabled={multi}
-                title={multi ? "Only for notes with one page" : undefined}
+                title={multi ? "Only for notes with one page and no PDF or image pages" : undefined}
                 onclick={() => setPaper(id as PaperKind)}>{label}</button
               >
             {/each}

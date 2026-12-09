@@ -2,7 +2,7 @@ import { LEGACY } from "../brush/defaults";
 import { brushOf } from "./note";
 import type * as Y from "yjs";
 import { POINT_STRIDE } from "../ink/stroke";
-import { pageSize, type Setup } from "./paper";
+import { pageSizeOf, type Setup } from "./paper";
 import { ruleColor, template } from "./templates";
 import type { YStroke } from "./note";
 
@@ -18,7 +18,7 @@ function points(m: YStroke): Float32Array {
 
 /** World rectangle a thumbnail shows: the page, or for unbounded paper the ink plus a margin. */
 export function thumbBounds(page: Y.Map<unknown>, setup: Setup): { x: number; y: number; w: number; h: number } {
-  const [pw, ph] = pageSize(setup);
+  const [pw, ph] = pageSizeOf(setup, page);
   // Paged notes show the page; an endless page shows its first screenful.
   if (setup.paper !== "infinite") return { x: 0, y: 0, w: pw, h: ph };
   let x0 = Infinity;

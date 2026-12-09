@@ -360,3 +360,35 @@ describe("group", () => {
     expect(fromY(d.strokes(0).get(0)).points[0]).toBeCloseTo(stroke("a").points[0]);
   });
 });
+
+describe("page backgrounds", () => {
+  const bg = { kind: "pdf" as const, asset: "a".repeat(64), index: 0 };
+
+  it("addPage after a sized page copies its size not its bg", () => {
+    const d = NoteDoc.create();
+    d.setPageBg([0], bg, [612, 792]);
+    d.addPage(1);
+    const p = d.pages.get(1);
+    expect([p.get("w"), p.get("h"), p.get("bg")]).toEqual([612, 792, undefined]);
+  });
+
+  it("setPageBg is one undo step", () => {
+    const d = NoteDoc.create();
+    d.setPageBg([0], bg, [612, 792]);
+    expect(d.pages.get(0).get("bg")).toEqual(bg);
+    d.undo.undo();
+    expect(d.pages.get(0).get("bg")).toBeUndefined();
+    expect(d.pages.get(0).get("w")).toBeUndefined();
+  });
+
+  it("addPagesWithBg inserts sized background pages", () => {
+    const d = NoteDoc.create();
+    d.addPagesWithBg(1, [
+      { bg, size: [612, 792] },
+      { bg: { ...bg, index: 1 }, size: [792, 612] },
+    ]);
+    expect(d.pages.length).toBe(3);
+    expect(d.pages.get(2).get("bg")).toEqual({ ...bg, index: 1 });
+    expect(d.pages.get(2).get("w")).toBe(792);
+  });
+});

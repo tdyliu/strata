@@ -3,6 +3,7 @@ import { MAX_STAMPS_PER_STROKE, brushHash, normalize, type BrushDef } from "../b
 import { LEGACY } from "../brush/defaults";
 import { isPressureSpec, type PressureSpec } from "../ink/pressure";
 import { POINT_STRIDE, buildStroke, type ShapeSpec, type Stroke } from "../ink/stroke";
+import type { Bg } from "./background";
 import { BASE_LAYER, layerMap, layerOf, readLayers, type Layer } from "./layers";
 import { DEFAULT_SETUP, readSetup, type Setup } from "./paper";
 
@@ -51,8 +52,50 @@ export class NoteDoc {
     });
   }
 
+  /** Adds a page; it takes the size (not the background) of the page before it, if that has its own. */
   addPage(at: number, template = this.setup.template) {
-    this.step(() => this.pages.insert(at, [newPage(template)]));
+    this.step(() => {
+      const p = newPage(template);
+      const prev = at > 0 ? this.pages.get(at - 1) : undefined;
+      if (prev?.get("w") !== undefined) {
+        p.set("w", prev.get("w"));
+        p.set("h", prev.get("h"));
+      }
+      this.pages.insert(at, [p]);
+    });
+  }
+
+  /** Sets (or with null clears) the background of pages, optionally with their own size. One undo step. */
+  setPageBg(indices: number[], bg: Bg | null, size?: [number, number]) {
+    this.step(() => {
+      for (const i of indices) {
+        const p = this.pages.get(i);
+        if (!p) continue;
+        if (bg) p.set("bg", { ...bg });
+        else p.delete("bg");
+        if (size) {
+          p.set("w", size[0]);
+          p.set("h", size[1]);
+        }
+      }
+    });
+  }
+
+  /** Inserts pages with backgrounds at `at` (PDF pages, images), in one undo step. */
+  addPagesWithBg(at: number, items: { bg: Bg; size: [number, number]; rotate?: number }[]) {
+    this.step(() =>
+      this.pages.insert(
+        at,
+        items.map(({ bg, size, rotate }) => {
+          const p = newPage("blank");
+          p.set("bg", { ...bg });
+          p.set("w", size[0]);
+          p.set("h", size[1]);
+          if (rotate) p.set("rotate", rotate);
+          return p;
+        }),
+      ),
+    );
   }
 
   duplicatePage(i: number) {

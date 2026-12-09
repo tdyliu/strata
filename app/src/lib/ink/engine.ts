@@ -17,7 +17,7 @@ import {
 } from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
-import { LEGACY_SETUP, layout, origin, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
+import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
 import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } from "../doc/layers";
 
@@ -277,7 +277,7 @@ export class InkEngine {
     const strokes = ys.map((p, i) => drawOrder((p.get("strokes") as Y.Array<YStroke>).map(this.derive), layers[i]));
     let bottom = 0;
     if (this.setup.paper === "endless") for (const s of strokes[0] ?? []) bottom = Math.max(bottom, s.bbox[3]);
-    const rects = layout(this.setup, ys.length, bottom);
+    const rects = layoutPages(this.setup, ys.map((p) => pageSizeOf(this.setup, p)), bottom);
     // Infinite and endless notes show one page; extra pages wait until the paper is paged again.
     this.pages = rects.map((rect, i) => ({
       id: String(ys[i].get("id")),
