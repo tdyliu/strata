@@ -52,6 +52,8 @@ export function commitEdit(doc: NoteDoc, page: number, target: { id: string } | 
     const m = doc.items(page).toArray().find((x) => x.get("id") === target.id);
     if (!m) return;
     const it = readItem(m);
+    // A sticky keeps its square (and stays, even empty); a text box fits its text.
+    if (it.kind === "sticky") return doc.updateItems(page, [{ id: target.id, patch: { text, style } }]);
     if (empty) return doc.deleteItems(page, [target.id]);
     const h = measure(text, style, it.w);
     const shift = (h - it.h) / 2;

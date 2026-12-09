@@ -60,6 +60,15 @@ describe("commitEdit", () => {
   });
 });
 
+describe("commitEdit on stickies", () => {
+  it("keeps the sticky's size and place", () => {
+    const d = NoteDoc.create();
+    const id = d.addItem(0, { kind: "sticky", text: "", color: "#FFE58A", open: true, style, x: 50, y: 60, w: 200, h: 200, rot: 0, opacity: 1 });
+    commitEdit(d, 0, { id }, "note", style, () => 13);
+    expect(readItem(d.items(0).get(0))).toMatchObject({ text: "note", x: 50, y: 60, w: 200, h: 200 });
+  });
+});
+
 describe("measureText", () => {
   it("sets h from layoutText", () => {
     expect(measureText("a\nb\nc", style, 100, (s) => s.length)).toBeCloseTo(39);

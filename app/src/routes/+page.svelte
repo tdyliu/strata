@@ -771,6 +771,7 @@
   {#if showInsert && s}
     <InsertMenu
       onimages={(files) => ((showInsert = false), addImages(files))}
+      onsticky={(color) => ((showInsert = false), engine?.addSticky(color))}
       onclose={() => (showInsert = false)}
     />
   {/if}

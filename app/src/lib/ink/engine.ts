@@ -19,9 +19,10 @@ import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { readBg } from "../doc/background";
 import { readMarks as pageMarks } from "../doc/marks";
 import { assetBytes, bgBitmap, bgCache, onBgReady } from "../pdf/bg";
-import { hitItem, readItem, type ImageItem, type Item, type TextStyle } from "../doc/items";
+import { hitItem, readItem, type ImageItem, type Item, type StickyItem, type TextStyle } from "../doc/items";
 import { DEFAULT_TEXT_WIDTH, canvasMeasure, commitEdit, defaultTextStyle, type Draft } from "../items/editing";
 import { kindOf, shownSize } from "../items/kinds";
+import { isStickyTap, newSticky, stickyHit, toggleSticky } from "../items/sticky";
 import { objectDraws } from "../items/draws";
 import { ItemTextures, zoomBucket } from "../items/textures";
 import type { ObjectDraw } from "../items/backend";
@@ -233,6 +234,8 @@ export class InkEngine {
   /** Stored strokes left out of the layer while a live copy stands in for them (shape handles, selection). */
   private excluded = new Set<string>();
   private editing: Editing | null = null;
+  /** A pointer that went down on a sticky: if it lifts as a tap, the sticky opens or closes. */
+  private stickyTap: { pointerId: number; page: number; id: string; x: number; y: number; t: number } | null = null;
   private boxing: { pointerId: number; start: Vec; page: number; at: [number, number] } | null = null;
   private textures: ItemTextures;
   /** Live copies drawn over the layer every frame. */
@@ -355,10 +358,23 @@ export class InkEngine {
     commitEdit(this.doc, where.page, { kind: "text", x, y, w, style, layer: where.layer }, text, style, canvasMeasure);
   }
 
-  /** Starts typing into an existing text box or sticky. */
+  /** A new open sticky at the view centre, ready for typing. */
+  addSticky(color: string) {
+    const where = this.placement();
+    const [x, y] = where.at ?? [where.area[0] / 2, where.area[1] / 2];
+    const id = this.doc.addItem(where.page, newSticky(x, y, color, { ...defaultTextStyle("#1A1A1A") }));
+    this.sync();
+    this.startEdit(where.page, id);
+  }
+
+  /** Starts typing into an existing text box or sticky (a folded sticky opens first). */
   startEdit(page: number, id: string) {
-    const it = this.pages[page]?.items.find((x) => x.id === id);
+    let it = this.pages[page]?.items.find((x) => x.id === id);
     if (!it || !kindOf(it).editable) return;
+    if (it.kind === "sticky" && !(it as StickyItem).open) {
+      toggleSticky(this.doc, page, id);
+      it = this.pages[page].items.find((x) => x.id === id)!;
+    }
     const t = it as Item & { text: string; style: TextStyle; color?: string };
     this.editing = { page, id, draft: null, kind: it.kind, text: t.text, style: t.style, box: { x: it.x, y: it.y, w: it.w, h: it.h, rot: it.rot }, color: t.color };
     this.excluded.add(id);
@@ -747,6 +763,13 @@ export class InkEngine {
       this.onEditEnd?.(); // a tap outside the editor ends typing (the editor commits)
       return;
     }
+    if (this.tool !== "textbox") {
+      const [wx, wy] = toWorld(this.view, ...p);
+      const page = pageAt(this.pages.map((q) => q.rect), wx, wy);
+      const [ox, oy] = page >= 0 ? origin(this.pages[page].rect) : [0, 0];
+      const hit = page >= 0 ? this.pages[page].items.findLast((it) => it.kind === "sticky" && stickyHit(it as StickyItem, wx - ox, wy - oy)) : undefined;
+      this.stickyTap = hit ? { pointerId: e.pointerId, page, id: hit.id, x: p[0], y: p[1], t: e.timeStamp } : null;
+    }
     if (this.tool === "textbox" && e.button === 0) {
       const [wx, wy] = toWorld(this.view, ...p);
       const page = pageAt(this.pages.map((q) => q.rect), wx, wy);
@@ -943,6 +966,20 @@ export class InkEngine {
     this.touches.delete(e.pointerId);
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
+    const tap = this.stickyTap;
+    if (tap?.pointerId === e.pointerId) {
+      this.stickyTap = null;
+      const [x, y] = this.local(e);
+      if (isStickyTap(tap, { x, y, t: e.timeStamp })) {
+        // The tap was for the sticky: whatever the pointer began (a dot, a lasso) is dropped.
+        if (this.active?.pointerId === e.pointerId) this.active = null;
+        if (this.lassoing?.pointerId === e.pointerId) this.lassoing = null;
+        if (this.erasing?.pointerId === e.pointerId) this.erasing = null;
+        toggleSticky(this.doc, tap.page, tap.id);
+        this.invalidate();
+        return;
+      }
+    }
     if (this.boxing?.pointerId === e.pointerId) {
       const b = this.boxing;
       this.boxing = null;
