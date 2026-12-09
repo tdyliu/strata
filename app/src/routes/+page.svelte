@@ -18,6 +18,7 @@
   import PressureControl from "$lib/components/PressureControl.svelte";
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
+  import PasswordDialog from "$lib/components/PasswordDialog.svelte";
   import Library from "$lib/components/Library.svelte";
   import PageManager from "$lib/components/PageManager.svelte";
   import ShapeHandles from "$lib/components/ShapeHandles.svelte";
@@ -370,6 +371,7 @@
 
 <div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>
 <CloseDialog {tabs} />
+<PasswordDialog {tabs} />
 {#if showShortcuts}
   <ShortcutsPanel onclose={() => (showShortcuts = false)} />
 {/if}

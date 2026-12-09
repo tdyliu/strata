@@ -115,14 +115,7 @@ export class NoteDoc {
     this.step(() =>
       this.pages.insert(
         at,
-        items.map(({ bg, size, rotate }) => {
-          const p = newPage("blank");
-          p.set("bg", { ...bg });
-          p.set("w", size[0]);
-          p.set("h", size[1]);
-          if (rotate) p.set("rotate", rotate);
-          return p;
-        }),
+        items.map((it) => bgPage(it, this.setup.template)),
       ),
     );
   }
@@ -181,8 +174,22 @@ export class NoteDoc {
     this.undo.stopCapturing();
   }
 
-  static create(): NoteDoc {
-    return new NoteDoc();
+  /**
+   * A new note. `setup` overrides the defaults (a folder's default template, say); `pages`
+   * replaces the first blank page with background pages (an opened PDF). Neither is undoable.
+   */
+  static create(setup?: Partial<Setup>, pages?: { bg: Bg; size: [number, number]; rotate?: number }[]): NoteDoc {
+    const d = new NoteDoc();
+    if (!setup && !pages) return d;
+    d.ydoc.transact(() => {
+      Object.entries(setup ?? {}).forEach(([k, v]) => d.setupMap.set(k, v));
+      if (setup?.template) d.pages.get(0).set("template", setup.template);
+      if (pages?.length) {
+        d.pages.delete(0, d.pages.length);
+        d.pages.insert(0, pages.map((it) => bgPage(it, d.setup.template)));
+      }
+    }, LOAD);
+    return d;
   }
 
   static load(update: Uint8Array): NoteDoc {
@@ -370,6 +377,15 @@ function rotateMarks(p: Y.Map<unknown>, turn: (x: number, y: number) => [number,
     for (let k = 0; k + 1 < q.length; k += 2) [q[k], q[k + 1]] = turn(q[k], q[k + 1]);
     m.set("quads", q);
   });
+}
+
+function bgPage({ bg, size, rotate }: { bg: Bg; size: [number, number]; rotate?: number }, template: string) {
+  const p = newPage(template);
+  p.set("bg", { ...bg });
+  p.set("w", size[0]);
+  p.set("h", size[1]);
+  if (rotate) p.set("rotate", rotate);
+  return p;
 }
 
 function newPage(template: string): Y.Map<unknown> {

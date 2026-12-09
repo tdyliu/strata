@@ -98,7 +98,7 @@ export const startupPaths = () => invoke<string[]>("startup_paths");
 /** "C:\\notes\\Trip.strata" or a content:// URI -> "Trip". */
 export function titleFromPath(path: string): string {
   const name = decodeURIComponent(path.split(/[\\/]/).pop() ?? path);
-  return name.replace(/\.strata$/i, "") || "Untitled";
+  return name.replace(/\.(strata|pdf)$/i, "") || "Untitled";
 }
 
 // ---- library (src-tauri/src/library.rs) ----

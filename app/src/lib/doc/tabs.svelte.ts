@@ -5,6 +5,9 @@ import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
 import { loadAsset, putAsset } from "../brush/assets";
 import * as io from "./io";
 import { pageThumb } from "./thumbs";
+import { DEFAULT_SETUP } from "./paper";
+import { pdfToNote } from "../pdf/import";
+import { PdfPasswordError } from "../pdf/pdfjs";
 
 const APP_VERSION = "0.3.0";
 const AUTOSAVE_MS = 2000;
@@ -17,9 +20,18 @@ const AUTOSAVE_KEY = "strata.autosave";
 /** Paths of the tabs open at the end of the last session, for the "resume" start option. */
 const SESSION_KEY = "strata.session";
 const FILTERS = [{ name: "Strata note", extensions: ["strata"] }];
+const OPEN_FILTERS = [{ name: "Notes and PDFs", extensions: ["strata", "pdf"] }, ...FILTERS, { name: "PDF", extensions: ["pdf"] }];
+
+/** A PDF by name, or (for content URIs, which have none) by its first bytes. */
+export function isPdf(path: string, head?: Uint8Array): boolean {
+  if (/\.pdf$/i.test(path)) return true;
+  return !!head && head.length >= 5 && new TextDecoder().decode(head.subarray(0, 5)) === "%PDF-";
+}
 
 export interface Tab {
   id: string;
+  /** "pdf": opened from a PDF, and saved back to it. */
+  kind: "note" | "pdf";
   doc: NoteDoc;
   title: string;
   /** The user's file, or null while untitled. */
@@ -53,6 +65,8 @@ export class Tabs {
   recent: string[] = $state(loadRecent());
   /** Set while the close dialog is open; the dialog calls `resolve` with the user's choice. */
   confirming: { tab: Tab; resolve: (c: CloseChoice) => void } | null = $state(null);
+  /** Set while a PDF's password is asked for; null resolves as Cancel. */
+  passwordAsk: { name: string; wrong: boolean; resolve: (pw: string | null) => void } | null = $state(null);
   /** Called when the active tab changes, so the engine can show it and the old tab keep its view. */
   onActivate: (next: Tab, prev: Tab | undefined) => void = () => {};
   /** Called when the last tab closes (the page shows the library). */
@@ -66,6 +80,7 @@ export class Tabs {
     const untitled = this.list.filter((t) => !t.path && t.title.startsWith("Untitled")).length;
     return {
       id: crypto.randomUUID(),
+      kind: "note",
       title: untitled ? `Untitled ${untitled + 1}` : "Untitled",
       path: null,
       folder: null,
@@ -164,6 +179,11 @@ export class Tabs {
         continue;
       }
       try {
+        const bytes = isPdf(path) || path.startsWith("content:") ? await io.readBytes(path) : null;
+        if (bytes && isPdf(path, bytes)) {
+          await this.openPdf(path, bytes);
+          continue;
+        }
         const f = await io.readNote(path);
         const title = path.startsWith("content:") && f.manifest.title ? f.manifest.title : io.titleFromPath(path);
         this.add(NoteDoc.load(f.doc), { path, title, files: f.files });
@@ -176,6 +196,29 @@ export class Tabs {
       }
     }
   }
+
+  /** Opens PDF bytes as a tab, asking for a password as often as needed. Cancel opens nothing. */
+  private async openPdf(path: string, bytes: Uint8Array) {
+    const name = io.titleFromPath(path);
+    let password: string | undefined;
+    for (;;) {
+      try {
+        const { doc, files } = await pdfToNote(bytes, { template: this.templateFor(path), password });
+        this.add(doc, { kind: "pdf", path, title: name, files });
+        this.remember(path);
+        return;
+      } catch (e) {
+        if (!(e instanceof PdfPasswordError)) throw e;
+        const pw = await new Promise<string | null>((resolve) => (this.passwordAsk = { name, wrong: e.wrong, resolve }));
+        this.passwordAsk = null;
+        if (pw === null) return;
+        password = pw;
+      }
+    }
+  }
+
+  /** Template for new notes and opened PDFs at `path`; the library sets this to its folder defaults. */
+  templateFor: (path: string | null) => string = () => DEFAULT_SETUP.template;
 
   /**
    * Appends pages (from `NoteDoc.exportPages`) to the note at `path`: through its tab if open
@@ -203,7 +246,7 @@ export class Tabs {
   }
 
   async openWithDialog() {
-    const picked = await openDialog({ multiple: true, filters: FILTERS });
+    const picked = await openDialog({ multiple: true, filters: OPEN_FILTERS });
     if (picked) await this.openPaths(picked);
   }
 
@@ -222,6 +265,7 @@ export class Tabs {
   /** Writes the tab to its file. A new note goes to the default notes folder; only `as` asks where. */
   async save(tab: Tab, as = false): Promise<boolean> {
     if (!io.native) return false;
+    if (tab.kind === "pdf") return false; // PDF saving: phase 6a task 14
     let path = tab.path;
     if (!path && !as) path = await io.newNotePath(tab.title, tab.folder);
     if (!path || as) {
@@ -243,7 +287,7 @@ export class Tabs {
   }
 
   private async autosave(tab: Tab) {
-    if (!this.list.includes(tab) || !tab.dirty) return;
+    if (!this.list.includes(tab) || !tab.dirty || tab.kind === "pdf") return;
     if (tab.saving) {
       // One write at a time, or a new note could claim two filenames.
       tab.timer = window.setTimeout(() => this.autosave(tab), AUTOSAVE_MS);
