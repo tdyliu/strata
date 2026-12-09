@@ -2,7 +2,15 @@
 
 Pen-first notes and sketching for Windows, Linux, macOS and Android. It combines Concepts-style vector ink, Samsung Notes-style organization and a CSP/Procreate-style brush builder, all from one codebase.
 
-Status: **phase 0**, an empty shell with CI and signed releases. See [CHANGELOG.md](CHANGELOG.md).
+Status: **v0.6.0** (phase 6a of 10). See [CHANGELOG.md](CHANGELOG.md) for details.
+
+## What it does
+- **Ink:** low-latency pen input with pressure and tilt, smoothing, an eraser that cuts strokes, and an infinite canvas or paged paper with templates.
+- **Brushes:** 15 built-in brushes and a brush editor (tips, grain, dynamics, stabilizer, taper). Notes keep a copy of every brush they use, so ink never changes when you edit a brush. Brushes can be shared as `.strata-brushes` packs.
+- **Editing:** layers, a lasso to move, scale, rotate and recolour ink, shapes that snap when you hold still, touch gestures, a tool wheel, and remappable shortcuts.
+- **Library:** tabs, notes in folders under Documents/Strata, tags, a page manager, autosave, and crash recovery. Each folder can have its own default template.
+- **PDFs:** open and write on PDFs, select and highlight text, fill in forms, add signatures and redaction marks, and add pages to finish worksheets. PDFs save in place as Strata PDFs: they look right in any viewer, and the ink stays editable when Strata reopens them.
+- **Export:** Strata PDF, Universal PDF (everything flattened into the page), Flatten & redact (every page a picture), PNG, JPEG, SVG, PSD and OpenRaster with layers, and `.strata`.
 
 ## Stack
 - **Tauri 2**: a Rust core plus desktop and Android shells.
@@ -25,6 +33,7 @@ Needs Rust stable, Node 24, pnpm 12, and on Windows the MSVC Build Tools. For An
 cd app; pnpm install
 pnpm tauri dev                 # desktop
 pnpm tauri android dev         # Android device/emulator (needs ANDROID_HOME, NDK_HOME, JAVA_HOME)
+pnpm test                      # unit tests (Vitest)
 pnpm test:e2e                  # Playwright smoke test
 cargo test --workspace         # from repo root
 ```
