@@ -24,6 +24,8 @@ export interface RenderOpts {
   layers?: string[];
   marks?: boolean;
   strokes?: (s: Stroke) => boolean;
+  /** Apply each layer's opacity (default); layered exports keep it as a property instead. */
+  layerOpacity?: boolean;
 }
 
 export async function renderPage(doc: NoteDoc, files: Map<string, Uint8Array>, page: number, opts: RenderOpts): Promise<HTMLCanvasElement> {
@@ -44,7 +46,7 @@ export async function renderPage(doc: NoteDoc, files: Map<string, Uint8Array>, p
   const groups = layers
     .filter((l) => want.has(l.id))
     .map((l) => ({
-      opacity: l.opacity,
+      opacity: opts.layerOpacity === false ? 1 : l.opacity,
       items: strokes.filter((s) => layerOf(s.layer, layers) === l.id).map((s): DrawItem => ({ ...s, off: [0, 0], clip: rect })),
     }))
     .filter((g) => g.items.length);

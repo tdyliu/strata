@@ -94,3 +94,35 @@ registerExporter({
   perPage: false,
   run: async (c) => [{ name: `${c.title}.strata`, note: true as const }],
 });
+
+const LAYERED_DPI: OptionField = { key: "dpi", label: "Resolution", kind: "select", choices: [[150, "150 dpi"], [300, "300 dpi"]] };
+
+registerExporter({
+  id: "strata.psd",
+  label: "Photoshop (PSD)",
+  ext: "psd",
+  perPage: true,
+  fields: [LAYERED_DPI],
+  defaults: { dpi: 150 },
+  async run(c, o) {
+    const { pagePsd } = await import("./layered");
+    const out = [];
+    for (const p of c.pages) out.push({ name: `${c.title}-${p + 1}.psd`, bytes: await pagePsd(c.doc, c.files, p, Number(o.dpi)) });
+    return out;
+  },
+});
+
+registerExporter({
+  id: "strata.ora",
+  label: "OpenRaster",
+  ext: "ora",
+  perPage: true,
+  fields: [LAYERED_DPI],
+  defaults: { dpi: 150 },
+  async run(c, o) {
+    const { pageOra } = await import("./layered");
+    const out = [];
+    for (const p of c.pages) out.push({ name: `${c.title}-${p + 1}.ora`, zip: await pageOra(c.doc, c.files, p, Number(o.dpi)) });
+    return out;
+  },
+});
