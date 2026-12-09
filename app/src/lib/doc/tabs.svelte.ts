@@ -484,7 +484,7 @@ export class Tabs {
       }
       await io.writeNote(path, {
         manifest: {
-          formatVersion: 4, // keep in step with strata_format::FORMAT_VERSION
+          formatVersion: 5, // keep in step with strata_format::FORMAT_VERSION
           appVersion: APP_VERSION,
           title: tab.title,
           pages: tab.doc.pageIds,

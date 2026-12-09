@@ -1,6 +1,6 @@
 # `.strata` file format
 
-_Format version 4. Implemented in `crates/strata-format` (container) and `app/src/lib/doc/note.ts` (document model)._
+_Format version 5. Implemented in `crates/strata-format` (container) and `app/src/lib/doc/note.ts` (document model)._
 
 ## Container
 
@@ -21,7 +21,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 
 ```json
 {
-  "formatVersion": 4,
+  "formatVersion": 5,
   "appVersion": "0.2.0",
   "title": "Field notes",
   "pages": ["7f0c…", "…"],
@@ -39,6 +39,7 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 - Version 2 (v0.4) adds the `brushes` map and brush images. Version 1 needs no conversion: its brush ids `pen`, `pencil` and `marker` read as the legacy brushes.
 - Version 3 (v0.5) adds page layers and the stroke keys `layer`, `opacity` and `shape`. Version 2 needs no conversion: a page without `layers` has one implicit layer (`"base"`), and strokes without `layer` belong to it.
 - Version 4 (v0.6) adds page backgrounds (`bg`), per-page sizes (`w`, `h`), page rotation (`rotate`), form values (`fields`) and highlights (`marks`). Version 3 needs no conversion: all are optional.
+- Version 5 (v0.6.1) adds page objects (`items`): text boxes, images, sticky notes and plugin kinds. Version 4 needs no conversion: a page without `items` has none.
 - Saving always writes the current version.
 
 ## Document model (`doc.yjs`)
@@ -62,6 +63,18 @@ pages: Y.Array<Y.Map>
   rotate?: 0 | 90 | 180 | 270   clockwise; the shown size swaps w and h at 90 and 270
   fields?: Y.Map            PDF form values on this page: field name -> string (text, choice, radio export value) or boolean (checkbox); per page, so copies of a page fill separately
   marks?: Y.Array<Y.Map>    text highlights: id, quads (8 numbers per quad, page-local, PDF QuadPoints order), color, text
+  items?: Y.Array<Y.Map>    page objects; within a layer, drawn in array order under that layer's strokes; stickies above every layer
+    id: string (UUID)
+    kind: "text" | "image" | "sticky" | a plugin's kind
+    layer?: string          layer id; absent or unknown = the bottom layer; ignored for stickies
+    x, y: number            page-local centre
+    w, h: number            unrotated size (text and sticky: h follows the text)
+    rot?: number            degrees clockwise about the centre; absent = 0
+    opacity?: number        0..1; absent = 1
+    fallback?: string       sha-256 of `assets/<sha>.png`: a plugin kind's last picture, drawn when the plugin is missing
+    text:   text: Y.Text, style: { font: "sans"|"serif"|"mono", size, color, align: "left"|"center"|"right", bold, italic }
+    image:  asset: string (sha-256), ext: "png"|"jpg" (the file is `assets/<sha>.<ext>`), crop?: [x, y, w, h] in image pixels
+    sticky: text: Y.Text, color: "#RRGGBB", open: boolean, style (as text; size and colour used)
   layers?: Y.Array<Y.Map>   bottom to top; absent = one implicit layer { id: "base", name: "Layer 1" }
     id: string, name: string, hidden: boolean, locked: boolean, opacity: number (0..1)
   strokes: Y.Array<Y.Map>   drawn layer by layer (bottom first), then in array order

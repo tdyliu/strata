@@ -4,6 +4,7 @@ import { LEGACY } from "../brush/defaults";
 import { isPressureSpec, type PressureSpec } from "../ink/pressure";
 import { POINT_STRIDE, buildStroke, type ShapeSpec, type Stroke } from "../ink/stroke";
 import { assetName, readBg, type Bg } from "./background";
+import { itemAssets, itemMap, writeText, type Item, type NewItem } from "./items";
 import { BASE_LAYER, layerMap, layerOf, readLayers, type Layer } from "./layers";
 import { DEFAULT_SETUP, pageSize, pageSizeOf, readSetup, type Setup } from "./paper";
 
@@ -105,6 +106,12 @@ export class NoteDoc {
           if (m.has("shape")) m.delete("shape");
         }
         rotateMarks(p, turn);
+        (p.get("items") as Y.Array<Y.Map<unknown>> | undefined)?.forEach((m) => {
+          const [x, y] = turn(Number(m.get("x")), Number(m.get("y")));
+          m.set("x", x);
+          m.set("y", y);
+          m.set("rot", ((((Number(m.get("rot")) || 0) + 90 * quarter) % 360) + 360) % 360);
+        });
         p.set("rotate", (((Number(p.get("rotate")) || 0) + 90 * quarter) % 360 + 360) % 360);
       }
     });
@@ -121,7 +128,10 @@ export class NoteDoc {
   }
 
   duplicatePage(i: number) {
-    this.step(() => this.pages.insert(i + 1, [withNewId(this.pages.get(i).clone())]));
+    this.step(() => {
+      this.pages.insert(i + 1, [withNewId(this.pages.get(i).clone())]);
+      renewItemIds(this.pages.get(i + 1));
+    });
   }
 
   /** Yjs has no move: the page is cloned (same id) and the original deleted, in one step. */
@@ -152,7 +162,16 @@ export class NoteDoc {
         const json = map.get(key);
         if (typeof json === "string") used[key] = json;
       }
-    const assets = [...new Set(indices.flatMap((i) => (readBg(this.pages.get(i)) ? [assetName(readBg(this.pages.get(i))!)] : [])))];
+    const assets = [
+      ...new Set(
+        indices.flatMap((i) => {
+          const p = this.pages.get(i);
+          const bg = readBg(p);
+          const items = (p.get("items") as Y.Array<Y.Map<unknown>> | undefined)?.toArray() ?? [];
+          return [...(bg ? [assetName(bg)] : []), ...items.flatMap(itemAssets)];
+        }),
+      ),
+    ];
     return { pages, brushes: used, assets };
   }
 
@@ -161,6 +180,7 @@ export class NoteDoc {
       const map = brushes(this.ydoc);
       for (const [key, json] of Object.entries(exp.brushes)) if (!map.has(key)) map.set(key, json);
       this.pages.insert(at, exp.pages.map(withNewId));
+      for (let k = 0; k < exp.pages.length; k++) renewItemIds(this.pages.get(at + k));
     });
   }
 
@@ -298,6 +318,11 @@ export class NoteDoc {
     this.step(() => {
       const strokes = this.strokes(page);
       for (let i = strokes.length - 1; i >= 0; i--) if (layerOf(strokes.get(i).get("layer"), layers) === id) strokes.delete(i, 1);
+      const items = this.items(page);
+      for (let i = items.length - 1; i >= 0; i--) {
+        const m = items.get(i);
+        if (m.get("kind") !== "sticky" && layerOf(m.get("layer"), layers) === id) items.delete(i, 1);
+      }
       const arr = this.layerArray(page);
       arr.delete(this.layerIndex(arr, id), 1);
     });
@@ -368,6 +393,77 @@ export class NoteDoc {
     });
   }
 
+  // ---- objects (format 5) ------------------------------------------------
+
+  /** The page's objects, created on first use. */
+  items(page: number): Y.Array<Y.Map<unknown>> {
+    const p = this.pages.get(page);
+    const arr = p.get("items");
+    if (arr instanceof Y.Array) return arr as Y.Array<Y.Map<unknown>>;
+    const fresh = new Y.Array<Y.Map<unknown>>();
+    if (p.doc) this.ydoc.transact(() => p.set("items", fresh), LOAD);
+    else p.set("items", fresh);
+    return fresh;
+  }
+
+  private eachItem(page: number, ids: string[], fn: (m: Y.Map<unknown>, i: number) => void) {
+    const want = new Set(ids);
+    this.items(page).forEach((m, i) => want.has(String(m.get("id"))) && fn(m, i));
+  }
+
+  /** Adds an object on top of its layer's objects; returns its id. One undo step. */
+  addItem(page: number, init: NewItem): string {
+    const id = crypto.randomUUID();
+    this.step(() => this.items(page).push([itemMap({ ...init, id } as Item)]));
+    return id;
+  }
+
+  /** Patches objects' fields (a `text` patch replaces the typed text). One undo step. */
+  updateItems(page: number, edits: { id: string; patch: Partial<Item> }[]) {
+    const byId = new Map(edits.map((e) => [e.id, e.patch]));
+    this.step(() =>
+      this.eachItem(page, [...byId.keys()], (m) => {
+        for (const [k, v] of Object.entries(byId.get(String(m.get("id")))!)) {
+          if (k === "id") continue;
+          if (k === "text" && typeof v === "string") writeText(m, v);
+          else if (v === undefined) m.delete(k);
+          else m.set(k, v);
+        }
+      }),
+    );
+  }
+
+  setItemText(page: number, id: string, text: string) {
+    this.step(() => this.eachItem(page, [id], (m) => writeText(m, text)));
+  }
+
+  deleteItems(page: number, ids: string[]) {
+    const at: number[] = [];
+    this.eachItem(page, ids, (_, i) => at.push(i));
+    if (at.length) this.step(() => at.reverse().forEach((i) => this.items(page).delete(i, 1)));
+  }
+
+  /** Copies objects, offset by (dx, dy), after the last original; returns the copies' ids. */
+  duplicateItems(page: number, ids: string[], dx: number, dy: number): string[] {
+    const copies: Y.Map<unknown>[] = [];
+    let last = -1;
+    this.eachItem(page, ids, (m, i) => {
+      const c = m.clone();
+      c.set("id", crypto.randomUUID());
+      c.set("x", Number(m.get("x")) + dx);
+      c.set("y", Number(m.get("y")) + dy);
+      copies.push(c);
+      last = i;
+    });
+    if (copies.length) this.step(() => this.items(page).insert(last + 1, copies));
+    return copies.map((c) => String(c.get("id")));
+  }
+
+  /** Moves objects to a layer; stickies sit above every layer and are skipped. */
+  itemsToLayer(page: number, ids: string[], layer: string) {
+    this.step(() => this.eachItem(page, ids, (m) => m.get("kind") !== "sticky" && m.set("layer", layer)));
+  }
+
   strokes(page = 0): Y.Array<YStroke> {
     return this.pages.get(page).get("strokes") as Y.Array<YStroke>;
   }
@@ -418,6 +514,11 @@ function newPage(template: string): Y.Map<unknown> {
 function withNewId(p: Y.Map<unknown>): Y.Map<unknown> {
   p.set("id", crypto.randomUUID());
   return p;
+}
+
+/** New ids for a page's objects; the page must already be in the doc (prelim types can't be walked). */
+function renewItemIds(p: Y.Map<unknown>) {
+  (p.get("items") as Y.Array<Y.Map<unknown>> | undefined)?.forEach((m) => m.set("id", crypto.randomUUID()));
 }
 
 export function toY(s: Stroke): YStroke {
