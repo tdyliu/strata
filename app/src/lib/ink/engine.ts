@@ -12,17 +12,18 @@ import { LatencyMeter } from "./latency";
 import { TouchTracker, type GestureEvent } from "./gestures";
 import { holdDetector, recognize, shapePoints, transformShape, type ShapeSpec } from "./shapes";
 import {
-  IDENT, apply, applyPoints, compose, handleAt, invert, lassoPick, rotateAbout, scaleAbout, selectionBox, translate, uniformScale,
+  IDENT, apply, applyPoints, compose, handleAt, invert, itemsBox, lassoPick, lassoPickItems, rotateAbout, scaleAbout, selectionBox, translate, uniformScale,
   type Affine, type Box, type Handle,
 } from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
 import { readBg } from "../doc/background";
 import { readMarks as pageMarks } from "../doc/marks";
 import { assetBytes, bgBitmap, bgCache, onBgReady } from "../pdf/bg";
-import { hitItem, readItem, type ImageItem, type Item, type StickyItem, type TextStyle } from "../doc/items";
+import { hitItem, readItem, type ImageItem, type Item, type StickyItem, type TextItem, type TextStyle } from "../doc/items";
 import { DEFAULT_TEXT_WIDTH, canvasMeasure, commitEdit, defaultTextStyle, type Draft } from "../items/editing";
 import { kindOf, shownSize } from "../items/kinds";
 import { isStickyTap, newSticky, stickyHit, toggleSticky } from "../items/sticky";
+import { itemEdits } from "../items/transform";
 import { objectDraws } from "../items/draws";
 import { ItemTextures, zoomBucket } from "../items/textures";
 import type { ObjectDraw } from "../items/backend";
@@ -44,7 +45,10 @@ export const brushTool = (t: Tool) => t !== "lasso" && t !== "text" && t !== "te
 /** Selected strokes on one page, their page-local bounds, and the transform being dragged. */
 export interface Selection {
   page: number;
+  /** Selected strokes. */
   ids: string[];
+  /** Selected objects. */
+  items: string[];
   box: Box;
   xf: Affine;
 }
@@ -54,7 +58,16 @@ export type SelectionAction =
   | { kind: "brush"; def: BrushDef }
   | { kind: "duplicate" }
   | { kind: "delete" }
-  | { kind: "layer"; layer: string };
+  | { kind: "layer"; layer: string }
+  | { kind: "editText" };
+
+const wh = ([w, h]: [number, number]) => ({ w, h });
+
+/** The selection box around strokes' bounds and objects' corners. */
+function boxOf(strokes: { bbox: ArrayLike<number> }[], items: Item[]) {
+  const placed = items.map((it) => ({ x: it.x, y: it.y, rot: it.rot, ...wh(shownSize(it)) }));
+  return strokes.length ? itemsBox(placed, selectionBox(strokes)) : itemsBox(placed);
+}
 
 /** A typing session: an existing object (`id`) or a new text box (`draft`). */
 export interface Editing {
@@ -101,6 +114,8 @@ export interface EngineState {
   /** The lasso being drawn (screen px), and the current selection. */
   lasso: [number, number][] | null;
   selection: Selection | null;
+  /** The selected objects. */
+  selectedItems: Item[];
   /** At the reset zoom (page width fitted, or 100% on an infinite canvas) and upright. */
   fitted: boolean;
 }
@@ -333,6 +348,30 @@ export class InkEngine {
     }));
   }
 
+  /** How objects find their textures and bitmaps at the current zoom; `live` collects the texture keys used. */
+  private objectDeps(live?: Set<string>) {
+    const px = this.view.scale * (devicePixelRatio || 1);
+    const bucket = zoomBucket(px, imageQuality());
+    this.textures.quality = imageQuality();
+    return {
+      texture: (it: Item) => {
+        const k = this.textures.ensure(it, bucket);
+        if (k) live?.add(k);
+        return k;
+      },
+      bitmap: (it: ImageItem) => bgBitmap({ kind: "image", asset: it.asset, ext: it.ext }, (it.w * px) / ((it.crop?.[2] ?? 1) || 1)),
+    };
+  }
+
+  /** The selected objects, as they are in the note. */
+  private selectedItems(): Item[] {
+    const sel = this.sel;
+    const pg = sel && this.pages[sel.page];
+    if (!sel || !pg || !sel.items.length) return [];
+    const want = new Set(sel.items);
+    return pg.items.filter((it) => want.has(it.id));
+  }
+
   // ---- typing ----------------------------------------------------------------
 
   /** Asks the editor to end the session (it calls `endEdit` with its text). */
@@ -340,10 +379,15 @@ export class InkEngine {
 
   /** The topmost text box or sticky under a page-local point (stickies first: they're on top). */
   private editableAt(page: number, x: number, y: number): Item | null {
+    return this.itemAt(page, x, y, (it) => kindOf(it).editable);
+  }
+
+  /** The topmost shown object under a page-local point that passes `ok`. */
+  private itemAt(page: number, x: number, y: number, ok: (it: Item) => boolean): Item | null {
     const items = this.pages[page]?.items ?? [];
     const layers = this.pages[page].layers;
     const rank = (it: Item) => (kindOf(it).onLayer ? layers.findIndex((l) => l.id === layerOf(it.layer, layers)) : layers.length);
-    const shown = (it: Item) => kindOf(it).editable && (!kindOf(it).onLayer || !layers[rank(it)]?.hidden);
+    const shown = (it: Item) => ok(it) && (!kindOf(it).onLayer || !layers[rank(it)]?.hidden);
     // Top first: stickies, then higher layers, then later objects within a layer.
     const order = items.map((it, i) => ({ it, i })).sort((a, b) => rank(b.it) - rank(a.it) || b.i - a.i);
     return order.find(({ it }) => shown(it) && hitItem(it, x, y, shownSize(it)))?.it ?? null;
@@ -523,6 +567,7 @@ export class InkEngine {
       editing: this.editing,
       lasso: this.lassoing ? this.lassoing.screen : null,
       selection: this.sel,
+      selectedItems: this.selectedItems(),
     };
   }
 
@@ -532,9 +577,16 @@ export class InkEngine {
   }
 
   /** Whether a stroke on this page can be erased or selected (its layer isn't locked). */
-  private editable(pg: PageView, s: Stroke): boolean {
+  private editable(pg: PageView, s: { layer?: string }): boolean {
     const id = layerOf(s.layer, pg.layers);
     return !pg.layers.find((l) => l.id === id)?.locked;
+  }
+
+  /** An object the lasso may take: stickies always; others on a shown, unlocked layer. */
+  private pickable(pg: PageView, it: Item): boolean {
+    if (!kindOf(it).onLayer) return true;
+    const l = pg.layers.find((q) => q.id === layerOf(it.layer, pg.layers));
+    return !l?.locked && !l?.hidden;
   }
 
   set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "opacity" | "pressure" | "penButton" | "maxFps" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
@@ -625,17 +677,8 @@ export class InkEngine {
     const groups: { opacity: number; objects: ObjectDraw[]; items: DrawItem[] }[] = [];
     const top: ObjectDraw[] = [];
     const live = new Set<string>();
-    const px = this.view.scale * (devicePixelRatio || 1);
-    const bucket = zoomBucket(px, imageQuality());
-    this.textures.quality = imageQuality();
-    const deps = {
-      texture: (it: Item) => {
-        const k = this.textures.ensure(it, bucket);
-        if (k) live.add(k);
-        return k;
-      },
-      bitmap: (it: ImageItem) => bgBitmap({ kind: "image", asset: it.asset, ext: it.ext }, (it.w * px) / ((it.crop?.[2] ?? 1) || 1)),
-    };
+    const deps = this.objectDeps(live);
+    for (const it of this.selectedItems()) if (it.kind !== "image") deps.texture(it); // keep the moving copy's texture
     for (const pg of this.pages) {
       if (!this.visible(pg)) continue;
       const objs = pg.items.length ? objectDraws(pg.items, pg.layers, origin(pg.rect), pg.rect, deps, this.excluded) : null;
@@ -687,7 +730,10 @@ export class InkEngine {
     if (this.sel && this.selDirty) {
       const pg = this.pages[this.sel.page];
       const ids = new Set(this.sel.ids);
-      this.renderer.drawSelection(pg ? pg.strokes.filter((x) => ids.has(x.id)).map((x) => this.item(x, pg)) : []);
+      const items = this.selectedItems();
+      const objs = pg && items.length ? objectDraws(items, pg.layers, origin(pg.rect), pg.rect, this.objectDeps()) : null;
+      const objects = objs ? [...pg!.layers.flatMap((l) => objs.byLayer.get(l.id) ?? []), ...objs.top] : [];
+      this.renderer.drawSelection(pg ? pg.strokes.filter((x) => ids.has(x.id)).map((x) => this.item(x, pg)) : [], objects);
       this.selDirty = false;
     }
     this.renderer.present(this.active ? [...this.overlay, this.active.shown] : this.overlay, this.selWorldXf());
@@ -1066,22 +1112,32 @@ export class InkEngine {
       const [x, y] = l.pts;
       const hit = [...pg.strokes].reverse().find((x2) => x2.shape && this.editable(pg, x2) && hitStroke(x2, x, y, 6 / this.view.scale));
       if (hit && this.shapesEditable) this.editShape({ page: i, id: hit.id, spec: hit.shape! });
+      else {
+        // A tap on an object selects it.
+        const obj = this.itemAt(i, x, y, (it) => this.pickable(pg, it));
+        if (obj) return this.select({ page: i, ids: [], items: [obj.id] });
+      }
       return this.changed();
     }
     const ids = lassoPick(l.pts, pg.strokes.filter((x2) => this.editable(pg, x2)));
-    this.select(ids.length ? { page: i, ids } : null);
+    const items = lassoPickItems(
+      l.pts,
+      pg.items.filter((it) => this.pickable(pg, it)).map((it) => ({ id: it.id, x: it.x, y: it.y, rot: it.rot, ...wh(shownSize(it)) })),
+    );
+    this.select(ids.length || items.length ? { page: i, ids, items } : null);
   }
 
   /** Selects strokes on a page (or clears the selection). Selected strokes leave the layer and draw from their own picture. */
-  select(next: { page: number; ids: string[] } | null) {
-    if (this.sel) for (const id of this.sel.ids) this.excluded.delete(id);
+  select(next: { page: number; ids: string[]; items?: string[] } | null) {
+    if (this.sel) for (const id of [...this.sel.ids, ...this.sel.items]) this.excluded.delete(id);
     this.sel = null;
     const pg = next && this.pages[next.page];
-    const want = new Set(next?.ids ?? []);
+    const want = new Set([...(next?.ids ?? []), ...(next?.items ?? [])]);
     const strokes = pg ? pg.strokes.filter((x) => want.has(x.id)) : [];
-    if (strokes.length) {
-      this.sel = { page: next!.page, ids: strokes.map((x) => x.id), box: selectionBox(strokes), xf: IDENT };
-      for (const id of this.sel.ids) this.excluded.add(id);
+    const items = pg ? pg.items.filter((x) => want.has(x.id)) : [];
+    if (strokes.length || items.length) {
+      this.sel = { page: next!.page, ids: strokes.map((x) => x.id), items: items.map((x) => x.id), box: boxOf(strokes, items), xf: IDENT };
+      for (const id of [...this.sel.ids, ...this.sel.items]) this.excluded.add(id);
       this.selDirty = true;
     }
     this.invalidate();
@@ -1092,15 +1148,17 @@ export class InkEngine {
     const sel = this.sel;
     if (!sel || this.selDrag) return;
     const pg = this.pages[sel.page];
-    const want = new Set(sel.ids);
+    const want = new Set([...sel.ids, ...sel.items]);
     const have = pg ? pg.strokes.filter((x) => want.has(x.id)) : [];
-    if (!have.length) {
-      for (const id of sel.ids) this.excluded.delete(id);
+    const objs = pg ? pg.items.filter((x) => want.has(x.id)) : [];
+    if (!have.length && !objs.length) {
+      for (const id of want) this.excluded.delete(id);
       this.sel = null;
       return;
     }
     sel.ids = have.map((x) => x.id);
-    sel.box = selectionBox(have);
+    sel.items = objs.map((x) => x.id);
+    sel.box = boxOf(have, objs);
     this.selDirty = true;
   }
 
@@ -1164,40 +1222,68 @@ export class InkEngine {
     const [cx, cy] = apply(xf, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
     const to = pageAt(this.pages.map((q) => q.rect), cx + off[0], cy + off[1]);
     const ids = sel.ids;
+    const items = sel.items;
+    const objEdits = itemEdits(this.selectedItems(), xf);
     const from = sel.page;
     this.select(null);
     this.doc.group(() => {
-      this.doc.rewriteStrokes(from, edits);
+      if (edits.length) this.doc.rewriteStrokes(from, edits);
+      if (objEdits.length) this.doc.updateItems(from, objEdits);
       if (to >= 0 && to !== from) {
         const o2 = origin(this.pages[to].rect);
-        this.doc.rehome(from, to, ids, off[0] - o2[0], off[1] - o2[1]);
+        this.doc.rehome(from, to, [...ids, ...items], off[0] - o2[0], off[1] - o2[1]);
       }
     });
-    this.select({ page: to >= 0 ? to : from, ids });
+    this.select({ page: to >= 0 ? to : from, ids, items });
   }
 
   /** Acts on the selection from its action bar. */
   selectionAction(a: SelectionAction) {
     const sel = this.sel;
     if (!sel) return;
-    const { page, ids } = sel;
+    const { page, ids, items } = sel;
+    const objs = this.selectedItems();
     switch (a.kind) {
       case "color":
-        this.doc.restyle(page, ids, { color: a.color });
+        this.doc.group(() => {
+          if (ids.length) this.doc.restyle(page, ids, { color: a.color });
+          // Text colour; a sticky keeps its paper (one of four), its text takes the colour.
+          const recolor = objs.flatMap((it) => (it.kind === "text" || it.kind === "sticky" ? [{ id: it.id, patch: { style: { ...(it as TextItem).style, color: a.color } } as Partial<Item> }] : []));
+          if (recolor.length) this.doc.updateItems(page, recolor);
+        });
         break;
       case "brush":
-        this.doc.group(() => this.doc.restyle(page, ids, { brush: useBrush(this.doc.ydoc, a.def) }));
+        if (ids.length) this.doc.group(() => this.doc.restyle(page, ids, { brush: useBrush(this.doc.ydoc, a.def) }));
         break;
-      case "duplicate":
-        this.select({ page, ids: this.doc.duplicateStrokes(page, ids, 16, 16) });
+      case "duplicate": {
+        let copies: string[] = [];
+        let objCopies: string[] = [];
+        this.doc.group(() => {
+          if (ids.length) copies = this.doc.duplicateStrokes(page, ids, 16, 16);
+          if (items.length) objCopies = this.doc.duplicateItems(page, items, 16, 16);
+        });
+        this.select({ page, ids: copies, items: objCopies });
         break;
+      }
       case "delete":
         this.select(null);
-        this.doc.deleteStrokes(page, ids);
+        this.doc.group(() => {
+          if (ids.length) this.doc.deleteStrokes(page, ids);
+          if (items.length) this.doc.deleteItems(page, items);
+        });
         break;
       case "layer":
-        this.doc.moveToLayer(page, ids, a.layer);
-        this.select({ page, ids });
+        this.doc.group(() => {
+          if (ids.length) this.doc.moveToLayer(page, ids, a.layer);
+          if (items.length) this.doc.itemsToLayer(page, items, a.layer);
+        });
+        this.select({ page, ids, items });
+        break;
+      case "editText":
+        if (!ids.length && items.length === 1) {
+          this.select(null);
+          this.startEdit(page, items[0]);
+        }
         break;
     }
   }

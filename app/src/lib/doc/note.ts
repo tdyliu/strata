@@ -376,6 +376,7 @@ export class NoteDoc {
   }
 
   /** Moves strokes to another page, offsetting their points by (dx, dy), in one step. */
+  /** Moves strokes and objects to another page, offset by (dx, dy). One undo step. */
   rehome(from: number, to: number, ids: string[], dx: number, dy: number) {
     if (from === to) return;
     const moved: YStroke[] = [];
@@ -386,10 +387,21 @@ export class NoteDoc {
       moved.push(c);
       at.push(i);
     });
-    if (!moved.length) return;
+    const objs: Y.Map<unknown>[] = [];
+    const objAt: number[] = [];
+    this.eachItem(from, ids, (m, i) => {
+      const c = m.clone();
+      c.set("x", Number(m.get("x")) + dx);
+      c.set("y", Number(m.get("y")) + dy);
+      objs.push(c);
+      objAt.push(i);
+    });
+    if (!moved.length && !objs.length) return;
     this.step(() => {
       at.reverse().forEach((i) => this.strokes(from).delete(i, 1));
-      this.strokes(to).push(moved);
+      if (moved.length) this.strokes(to).push(moved);
+      objAt.reverse().forEach((i) => this.items(from).delete(i, 1));
+      if (objs.length) this.items(to).push(objs);
     });
   }
 

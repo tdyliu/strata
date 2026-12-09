@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { IDENTITY } from "./camera";
-import { IDENT, applyPoints, compose, handleAt, lassoPick, pointInPolygon, rotateAbout, scaleAbout, selectionBox, translate, uniformScale } from "./select";
+import { IDENT, applyPoints, applyToItem, lassoPickItems, compose, handleAt, lassoPick, pointInPolygon, rotateAbout, scaleAbout, selectionBox, translate, uniformScale } from "./select";
 
 const sq = (ids: string, x: number, y: number, n = 6) => {
   const points: number[] = [];
@@ -65,5 +65,28 @@ describe("selection box and handles", () => {
     expect(handleAt(box, m, IDENTITY, 300, 300)).toBeNull();
     // rotate handle: 32 px above the top edge's middle (50,-32) → rotated to (107, 25)
     expect(handleAt(box, m, IDENTITY, 107, 25)).toBe("rotate");
+  });
+});
+
+describe("lassoPickItems", () => {
+  const sq = [0, 0, 100, 0, 100, 100, 0, 100];
+  const it0 = (id: string, x: number, y: number, w = 20, h = 20) => ({ id, x, y, w, h, rot: 0 });
+  it("lassoPickItems picks by centre or corner", () => {
+    expect(lassoPickItems(sq, [it0("in", 50, 50), it0("corner", 105, 105), it0("out", 200, 200), it0("around", 50, 50, 400, 400)])).toEqual(["in", "corner", "around"]);
+  });
+});
+
+describe("applyToItem", () => {
+  const it0 = { x: 10, y: 0, w: 20, h: 10, rot: 0 };
+  it("applyToItem: rotate 90 about origin moves (10,0) to (0,10) and adds 90 to rot", () => {
+    const r = applyToItem(rotateAbout(0, 0, Math.PI / 2), it0);
+    expect(r.x).toBeCloseTo(0);
+    expect(r.y).toBeCloseTo(10);
+    expect(r.rot).toBeCloseTo(90);
+    expect([r.w, r.h]).toEqual([20, 10]);
+  });
+  it("scale 2 doubles w and h", () => {
+    const r = applyToItem(scaleAbout(0, 0, 2, 2), it0);
+    expect(r).toMatchObject({ x: 20, y: 0, w: 40, h: 20 });
   });
 });

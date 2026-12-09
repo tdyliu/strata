@@ -2,10 +2,15 @@
   import type { BrushDef } from "$lib/brush/def";
   import type { EngineState, InkEngine } from "$lib/ink/engine";
   import { handlePoints } from "$lib/ink/select";
+  import { canEditText } from "$lib/items/transform";
 
   let { engine, s, color, brush }: { engine: InkEngine; s: EngineState; color: string; brush: BrushDef | null } = $props();
 
   let layerMenu = $state(false);
+  const editText = $derived.by(() => {
+    const sel = s.selection;
+    return !!sel && canEditText(sel.ids, s.selectedItems);
+  });
 
   const lassoPath = $derived(s.lasso ? s.lasso.map(([x, y]) => `${x},${y}`).join(" ") : "");
   const frame = $derived.by(() => {
@@ -45,7 +50,12 @@
     <button title="Use the current colour" aria-label="Recolour" onclick={() => engine.selectionAction({ kind: "color", color })}>
       <span class="swatch" style:--ink={color}></span>
     </button>
-    <button title="Use the current brush" aria-label="Change brush" disabled={!brush} onclick={() => brush && engine.selectionAction({ kind: "brush", def: $state.snapshot(brush) })}>
+    {#if editText}
+      <button title="Edit text" aria-label="Edit text" onclick={() => engine.selectionAction({ kind: "editText" })}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 7V5h11v2M10.5 5v14M8 19h5M15 19l5-5-2-2-5 5v2z" /></svg>
+      </button>
+    {/if}
+    <button title="Use the current brush" aria-label="Change brush" disabled={!brush || !s.selection.ids.length} onclick={() => brush && engine.selectionAction({ kind: "brush", def: $state.snapshot(brush) })}>
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20c3 0 5-2 5-4.5S11 12 14 12M14 12l6-8M14 12l2 2" /></svg>
     </button>
     <button title="Duplicate (Ctrl+D)" aria-label="Duplicate" onclick={() => engine.selectionAction({ kind: "duplicate" })}>

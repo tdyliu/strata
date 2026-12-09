@@ -495,3 +495,70 @@ test("type a text box", async ({ page }) => {
   await page.getByRole("button", { name: "Undo" }).click();
   expect(await items()).toEqual([]);
 });
+
+test("lasso moves ink and a text box together", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  type E = {
+    addTextBox(t: string): void;
+    set(p: object): void;
+    page: { items: { x: number; y: number }[]; strokes: unknown[] };
+    view: { x: number; y: number; scale: number };
+    sel: { ids: string[]; items: string[] } | null;
+  };
+  const at = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    e.addTextBox("Lasso me");
+    const it = e.page.items[0];
+    return { x: e.view.x + it.x * e.view.scale, y: e.view.y + it.y * e.view.scale, x0: it.x };
+  });
+  const box = await page.locator("canvas").first().boundingBox();
+  const cx = box!.x + at.x, cy = box!.y + at.y;
+  // A short stroke just under the text.
+  await page.mouse.move(cx - 60, cy + 30);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(cx - 60 + i * 12, cy + 30);
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Lasso", exact: true }).click();
+  // Lasso around both.
+  const ring: [number, number][] = [[-300, -40], [300, -40], [300, 70], [-300, 70], [-300, -40]];
+  await page.mouse.move(cx + ring[0][0], cy + ring[0][1]);
+  await page.mouse.down();
+  for (const [dx, dy] of ring.slice(1)) await page.mouse.move(cx + dx, cy + dy, { steps: 8 });
+  await page.mouse.up();
+  const sel = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.sel);
+  expect(sel?.ids.length).toBe(1);
+  expect(sel?.items.length).toBe(1);
+  // Drag it right by 100 px.
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 100, cy, { steps: 6 });
+  await page.mouse.up();
+  const moved = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    return (e.page.items[0].x - 0) * 1;
+  });
+  const scale = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.view.scale);
+  expect(moved).toBeCloseTo(at.x0 + 100 / scale, 0);
+  await expect(page.getByRole("button", { name: "Edit text" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  const back = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.items[0].x);
+  expect(back).toBeCloseTo(at.x0, 3);
+});
+
+test("lasso tap on a text box offers Edit text", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  type E = { addTextBox(t: string): void; page: { items: { x: number; y: number }[] }; view: { x: number; y: number; scale: number } };
+  const at = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    e.addTextBox("Tap me");
+    const it = e.page.items[0];
+    return { x: e.view.x + it.x * e.view.scale, y: e.view.y + it.y * e.view.scale };
+  });
+  const box = await page.locator("canvas").first().boundingBox();
+  await page.getByRole("button", { name: "Lasso", exact: true }).click();
+  await page.mouse.click(box!.x + at.x, box!.y + at.y);
+  await page.getByRole("button", { name: "Edit text" }).click();
+  await expect(page.getByRole("textbox", { name: "Text box" })).toHaveValue("Tap me");
+});

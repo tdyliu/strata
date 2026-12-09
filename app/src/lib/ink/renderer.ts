@@ -680,7 +680,7 @@ export class Renderer implements ItemBackend {
    * selection is dragged, `present` shows that picture under the drag transform instead of
    * redrawing every stroke each frame.
    */
-  drawSelection(items: Iterable<DrawItem>) {
+  drawSelection(items: Iterable<DrawItem>, objects: ObjectDraw[] = []) {
     const gl = this.gl;
     this.sel ??= target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sel.fbo);
@@ -689,6 +689,7 @@ export class Renderer implements ItemBackend {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.selMat = this.mat.slice();
+    if (objects.length) this.drawObjects(this.sel, objects);
     for (const it of items) this.draw(this.sel, { ...it, def: it.def.blend === "multiply" ? { ...it.def, blend: "normal" } : it.def }, true);
   }
 
