@@ -392,3 +392,47 @@ describe("page backgrounds", () => {
     expect(d.pages.get(2).get("w")).toBe(792);
   });
 });
+
+describe("rotatePages", () => {
+  function sized(w: number, h: number) {
+    const d = NoteDoc.create();
+    d.setPageBg([0], { kind: "image", asset: "b".repeat(64) }, [w, h]);
+    return d;
+  }
+  const pts = (d: NoteDoc) => Array.from(new Float32Array((d.strokes().get(0).get("points") as Uint8Array).slice().buffer));
+
+  it("rotate clockwise moves (10, 20) on 100x200 to (180, 10)", () => {
+    const d = sized(100, 200);
+    add(d, buildStroke({ id: "s", brush: "pen", def: LEGACY.pen, color: "#000000", size: 4, pressure: DEFAULT_PRESSURE, points: [10, 20, 0.5, 0, 0, 0] }));
+    d.rotatePages([0], 1);
+    expect(pts(d).slice(0, 2)).toEqual([180, 10]);
+    expect(d.pages.get(0).get("rotate")).toBe(90);
+  });
+
+  it("four clockwise turns restore points within float32 precision", () => {
+    const d = sized(612, 792);
+    add(d, stroke("a"));
+    const before = pts(d);
+    for (let i = 0; i < 4; i++) d.rotatePages([0], 1);
+    pts(d).forEach((v, i) => expect(Math.abs(v - before[i])).toBeLessThan(1e-3));
+    expect(d.pages.get(0).get("rotate")).toBe(0);
+  });
+
+  it("is one undo step and undo restores rotate and points", () => {
+    const d = sized(100, 200);
+    add(d, stroke("a"));
+    const before = pts(d);
+    d.undo.stopCapturing();
+    d.rotatePages([0], -1);
+    expect(d.pages.get(0).get("rotate")).toBe(270);
+    d.undo.undo();
+    expect(d.pages.get(0).get("rotate") ?? 0).toBe(0);
+    expect(pts(d)).toEqual(before);
+  });
+
+  it("pins the size of an unsized page", () => {
+    const d = NoteDoc.create();
+    d.rotatePages([0], 1);
+    expect([d.pages.get(0).get("w"), d.pages.get(0).get("h")]).toEqual([794, 1123]);
+  });
+});

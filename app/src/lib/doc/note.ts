@@ -5,7 +5,7 @@ import { isPressureSpec, type PressureSpec } from "../ink/pressure";
 import { POINT_STRIDE, buildStroke, type ShapeSpec, type Stroke } from "../ink/stroke";
 import type { Bg } from "./background";
 import { BASE_LAYER, layerMap, layerOf, readLayers, type Layer } from "./layers";
-import { DEFAULT_SETUP, readSetup, type Setup } from "./paper";
+import { DEFAULT_SETUP, pageSize, pageSizeOf, readSetup, type Setup } from "./paper";
 
 /** Transaction origin for edits made on this device; only these are undoable. */
 export const LOCAL = Symbol("local");
@@ -77,6 +77,35 @@ export class NoteDoc {
           p.set("w", size[0]);
           p.set("h", size[1]);
         }
+      }
+    });
+  }
+
+  /**
+   * Turns pages a quarter turn (1 clockwise, -1 counter-clockwise) with their ink, in one undo step.
+   * Page-local points are rewritten so ink keeps its place on the paper; a snapped shape loses its
+   * handles, which no longer match.
+   */
+  rotatePages(indices: number[], quarter: 1 | -1) {
+    this.step(() => {
+      for (const i of indices) {
+        const p = this.pages.get(i);
+        if (!p) continue;
+        if (p.get("w") === undefined) {
+          const [w, h] = pageSize(this.setup);
+          p.set("w", w);
+          p.set("h", h);
+        }
+        const [W, H] = pageSizeOf(this.setup, p);
+        const turn = (x: number, y: number): [number, number] => (quarter === 1 ? [H - y, x] : [y, W - x]);
+        for (const m of (p.get("strokes") as Y.Array<YStroke>).toArray()) {
+          const pts = new Float32Array((m.get("points") as Uint8Array).slice().buffer);
+          for (let k = 0; k + 1 < pts.length; k += POINT_STRIDE) [pts[k], pts[k + 1]] = turn(pts[k], pts[k + 1]);
+          m.set("points", new Uint8Array(pts.buffer));
+          if (m.has("shape")) m.delete("shape");
+        }
+        rotateMarks(p, turn);
+        p.set("rotate", (((Number(p.get("rotate")) || 0) + 90 * quarter) % 360 + 360) % 360);
       }
     });
   }
@@ -331,6 +360,16 @@ export class NoteDoc {
     this.undo.destroy();
     this.ydoc.destroy();
   }
+}
+
+/** Turns highlight quads with their page (marks are added in phase 6a). */
+function rotateMarks(p: Y.Map<unknown>, turn: (x: number, y: number) => [number, number]) {
+  const marks = p.get("marks") as Y.Array<Y.Map<unknown>> | undefined;
+  marks?.forEach((m) => {
+    const q = (m.get("quads") as number[]).slice();
+    for (let k = 0; k + 1 < q.length; k += 2) [q[k], q[k + 1]] = turn(q[k], q[k + 1]);
+    m.set("quads", q);
+  });
 }
 
 function newPage(template: string): Y.Map<unknown> {
