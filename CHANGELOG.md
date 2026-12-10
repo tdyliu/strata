@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.0 — Phase 9: live collaboration (2026-12-10)
+- Share a note live: Share in the toolbar makes a link (copied in one tap), an 8-character code and a QR code. People join in Strata or in any browser, see each other's cursors and strokes as they draw, and their names in the presence bar.
+- Links can be view only or edit, and expire after an hour, a day, a week or never. For editors you choose what they may add: ink and handwriting, text, images and pasting, pages, and whether they can change others' work. Change a guest's permissions or remove them from the presence bar; stop a link, or "Reset sharing" to stop every link and guest at once.
+- Peer to peer: notes travel directly between devices and never through a server. On the same Wi-Fi it works with no internet at all.
+- Guests can't save the note unless the link allows "Save a copy"; the note stays with the people who have the file. For lasting access, share the folder (phase 7 sync).
+- Settings > Collaboration: join and host (default), join only, or off (nothing loads, for slower devices); show cursors; how many people may join; a custom signaling server (`server/` has a Docker image).
+
 ## v0.8.0 — Phase 8: in-app updates (2026-12-10)
 - Strata updates itself from GitHub Releases. Settings > Updates: download and install automatically (default), tell me when there's an update, or don't check; check daily (default), weekly or monthly; Stable or Beta channel; Check now.
 - Checks happen at most once per chosen interval, the app's start included. A failed check (offline) tries again within the hour.
