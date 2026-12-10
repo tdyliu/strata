@@ -4,9 +4,11 @@ import { rtcTransport } from "./rtc";
 import { Session, type SessionHost } from "./session";
 
 export { listTransports, registerTransport } from "./registry";
+export { SignalClient } from "./signal";
 export { Session, type PeerInfo, type SessionHost } from "./session";
 export * from "./keys";
 export * from "./grants";
+export { CollabStore, makeCode, PERSON_COLORS, type CollabTab, type Cursor, type LinkInfo, type ShareOpts, type StoreDeps } from "./store.svelte";
 
 registerTransport(rtcTransport);
 

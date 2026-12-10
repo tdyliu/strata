@@ -105,6 +105,10 @@ export class Tabs {
   pdfAsk: { mode: PdfMode; resolve: (c: PdfChoice | null) => void } | null = $state(null);
   /** Called when the active tab changes, so the engine can show it and the old tab keep its view. */
   onActivate: (next: Tab, prev: Tab | undefined) => void = () => {};
+  /** A tab opened (collaboration joins its room if it is shared). */
+  onOpened: (tab: Tab) => void = () => {};
+  /** A tab is closing (collaboration leaves its room). */
+  onClosed: (tab: Tab) => void = () => {};
   /** Called when the last tab closes (the page shows the library). */
   onEmpty: () => void = () => {};
 
@@ -183,6 +187,7 @@ export class Tabs {
     this.activate(tab.id);
     this.persist();
     if (tab.path) void io.syncSetOpen(tab.path, true, tab.kind === "note" ? doc.stateVector() : undefined);
+    this.onOpened(tab);
     return tab;
   }
 
@@ -586,6 +591,7 @@ export class Tabs {
 
   private drop(tab: Tab) {
     clearTimeout(tab.timer);
+    this.onClosed(tab);
     if (tab.path) void io.syncSetOpen(tab.path, false);
     this.unsource.get(tab.id)?.();
     this.unsource.delete(tab.id);

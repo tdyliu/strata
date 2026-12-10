@@ -44,7 +44,14 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { NOTES_MOVED, native, notesMoveResult, startupPaths } from "$lib/doc/io";
   import { startSync } from "$lib/doc/sync.svelte";
-  import { Tabs } from "$lib/doc/tabs.svelte";
+  import { Tabs, type Tab } from "$lib/doc/tabs.svelte";
+  import { loadCollab } from "$lib/collab/load";
+  import { loadCollabPrefs, PAGES_BASE } from "$lib/collab/settings";
+  import { deviceLabel } from "$lib/doc/manifest";
+  import type { CollabStore } from "$lib/collab";
+  import ShareSheet from "$lib/components/ShareSheet.svelte";
+  import PresenceBar from "$lib/components/PresenceBar.svelte";
+  import CollabCursors from "$lib/components/CollabCursors.svelte";
   import { library as brushes } from "$lib/brush/library.svelte";
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, brushTool, type EngineState } from "$lib/ink/engine";
@@ -133,6 +140,38 @@
   }
   let showShortcuts = $state(false);
   let showSettings = $state(false);
+  let collab: CollabStore | null = $state(null);
+  let sharing = $state(false);
+
+  /** Collaboration loads only when it isn't turned off (Settings), and only in the app. */
+  async function startCollab() {
+    if (!native) return;
+    const m = await loadCollab();
+    if (!m) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    const name = await deviceLabel();
+    const store = new m.CollabStore({
+      prefs: loadCollabPrefs,
+      save: (t) => tabs.save(t as Tab),
+      busy: () => !!engine?.state.drawing,
+      lan: () => invoke<string>("lan_signal_start").catch(() => null),
+      lanStop: () => void invoke("lan_signal_stop").catch(() => {}),
+      start: m.startSession,
+      codes: (urls, room) => {
+        const c = new m.SignalClient(urls, WebSocket);
+        c.join(room, crypto.randomUUID());
+        return c;
+      },
+      replaceDoc: (t) => t.doc, // members never reset; guests open through /join
+      name: () => name,
+      pagesBase: PAGES_BASE,
+    });
+    collab = store;
+    tabs.onOpened = (t) => void store.open(t);
+    tabs.onClosed = (t) => store.close(t);
+    for (const t of tabs.list) void store.open(t);
+    if (engine) engine.onLive = (p) => tabs.active && store.pointer(tabs.active.id, p);
+  }
   let showColors = $state(false);
   /** The floating tool wheel's centre, in window pixels. */
   let wheel = $state<{ x: number; y: number; keyboard?: boolean } | null>(null);
@@ -377,7 +416,10 @@
     try {
       engine = new InkEngine(canvas, (st) => {
         s = st;
-        if (!st.drawing) tabs.flushRemote(); // other devices' ink waits for pen-up
+        if (!st.drawing) {
+          tabs.flushRemote(); // other devices' ink waits for pen-up
+          collab?.flush();
+        }
       });
       tabs.busy = () => !!engine?.state.drawing;
       tabs.onActivate = (next, prev) => {
@@ -391,6 +433,7 @@
         home();
       };
       startDocuments();
+      void startCollab();
       void startSync({ remote: (p, u, d) => tabs.onRemote(p, u, d), changed: () => void library.refresh() });
       window.addEventListener(NOTES_MOVED, (e) => tabs.retarget([(e as CustomEvent<[string, string]>).detail]));
       const saved = savedPressure();
@@ -468,6 +511,11 @@
   ondragover={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}
   ondrop={onDrop}
 ></canvas>
+{#if collab && engine && s && tabs.active}
+  <div class="cursors">
+    <CollabCursors store={collab} tabId={tabs.active.id} {engine} view={s.view} />
+  </div>
+{/if}
 
 <div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>
 <CloseDialog {tabs} />
@@ -483,6 +531,9 @@
       onclose={() => (history = false)}
     />
   {/key}
+{/if}
+{#if sharing && collab && tabs.active}
+  <ShareSheet store={collab} tab={tabs.active} onclose={() => (sharing = false)} />
 {/if}
 {#if exporting && tabs.active && engine}
   <ExportSheet {tabs} tab={tabs.active} current={engine.state.page} selection={exporting} onclose={() => (exporting = null)} />
@@ -694,6 +745,11 @@
     {/if}
 
     <div class="history" role="group" aria-label="History">
+      {#if collab && collab.mode === "host" && tabs.active?.kind === "note"}
+        <button class="tool" aria-label="Share" title="Share" aria-expanded={sharing} onclick={() => (sharing = true)}>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="8" cy="9" r="3" /><path d="M3 19a5 5 0 0 1 10 0" /><path d="M16 8v6M13 11h6" /></svg>
+        </button>
+      {/if}
       <button
         class="tool"
       aria-label="Settings"
@@ -711,6 +767,11 @@
       </button>
     </div>
 
+    {#if collab && tabs.active}
+      <div class="presence">
+        <PresenceBar store={collab} tab={tabs.active} />
+      </div>
+    {/if}
     <div class="corner">
       {#if s.scrub !== null}
         <output class="view" aria-live="polite">
@@ -1305,6 +1366,16 @@
     --beside-max: calc(var(--vh) - 150px - 76px * var(--rail));
   }
 
+  .cursors {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+  }
+  .presence {
+    position: fixed;
+    top: calc(max(12px, env(safe-area-inset-top)) + 60px);
+    right: max(12px, env(safe-area-inset-right));
+  }
   .corner {
     position: fixed;
     right: max(12px, env(safe-area-inset-right));
