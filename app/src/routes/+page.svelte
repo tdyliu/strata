@@ -37,7 +37,8 @@
   import FormLayer from "$lib/components/FormLayer.svelte";
   import SignaturePad from "$lib/components/SignaturePad.svelte";
   import { readBg } from "$lib/doc/background";
-  import { LibraryStore } from "$lib/doc/library.svelte";
+  import { ANDROID, LibraryStore } from "$lib/doc/library.svelte";
+  import { updatesFor } from "$lib/updates.svelte";
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -432,9 +433,14 @@
     const unclose = native
       ? getCurrentWindow().onCloseRequested(async (e) => {
           e.preventDefault();
-          if (await tabs.closeAll()) await getCurrentWindow().destroy();
+          if (!(await tabs.closeAll())) return;
+          // A downloaded update installs on quit (the installer exits the app); otherwise just close.
+          if (updates?.state.kind === "ready" && !ANDROID) await updates.install();
+          await getCurrentWindow().destroy();
         })
       : null;
+    const updates = native ? updatesFor({ get: () => library.prefs.updates, set: (p) => library.setPref("updates", p) }) : null;
+    const stopUpdates = updates?.start();
     const timer = setInterval(() => engine && hud && (lat = engine.latency.stats()), 500);
     return () => {
       window.removeEventListener("keydown", onKey);
@@ -444,6 +450,7 @@
       window.removeEventListener("strata-intent", takeIntents);
       unlisten?.then((f) => f());
       unclose?.then((f) => f());
+      stopUpdates?.();
       clearInterval(timer);
       engine?.destroy();
     };

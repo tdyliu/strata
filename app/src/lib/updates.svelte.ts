@@ -120,8 +120,14 @@ export class Updates {
     if (this.state.kind === "downloading" && total) this.state = { ...this.state, pct: Math.min(100, Math.floor((done * 100) / total)) };
   }
 
-  install(): Promise<boolean> {
-    return this.api.install();
+  /** Desktop: installs and exits. Android: opens the system installer; true = allow installs first. */
+  async install(): Promise<boolean> {
+    try {
+      return await this.api.install();
+    } catch (e) {
+      this.state = { kind: "error", message: message(e) };
+      return false;
+    }
   }
 
   /** Checks now (if due) and then hourly; returns the stop function. */
@@ -136,9 +142,14 @@ export class Updates {
   }
 }
 
-let instance: Updates | null = null;
+let instance: Updates | null = $state(null);
 
 /** The app's one update service, created on first use with the library's prefs. */
 export function updatesFor(prefs: PrefsPort): Updates {
   return (instance ??= new Updates(prefs));
+}
+
+/** The service if the app has started it (reactive), for the pill and Settings. */
+export function currentUpdates(): Updates | null {
+  return instance;
 }

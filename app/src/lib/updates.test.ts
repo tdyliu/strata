@@ -118,3 +118,11 @@ describe("withUpdateDefaults", () => {
     expect(withUpdateDefaults({ mode: "off" })).toEqual({ ...UPDATE_DEFAULTS, mode: "off" });
   });
 });
+
+describe("install", () => {
+  it("a failed install is an error, not a throw", async () => {
+    const u = new Updates(prefs(), api({ install: async () => Promise.reject("installer failed") }).a);
+    expect(await u.install()).toBe(false);
+    expect(u.state).toEqual({ kind: "error", message: "installer failed" });
+  });
+});
