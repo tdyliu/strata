@@ -1,7 +1,9 @@
 // Cross-checks the Rust (yrs) note merge in crates/strata-sync against Yjs.
 // `STRATA_MAKE_FIXTURES=1 pnpm vitest run sync-fixtures` regenerates the inputs; the Rust tests
 // (`STRATA_BLESS=1 cargo test -p strata-sync merge`) write merged-by-rust.yjs, which this file reads back.
+// @ts-expect-error Node built-in; tests only
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// @ts-expect-error Node built-in; tests only
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
@@ -10,8 +12,10 @@ import { DEFAULT_PRESSURE } from "../ink/pressure";
 import { buildStroke } from "../ink/stroke";
 import { NoteDoc } from "./note";
 
-const DIR = resolve(__dirname, "../../../../crates/strata-sync/tests/fixtures");
-const at = (n: string) => resolve(DIR, n);
+declare const process: { env: Record<string, string | undefined> };
+declare const __dirname: string;
+const DIR: string = resolve(__dirname, "../../../../crates/strata-sync/tests/fixtures");
+const at = (n: string): string => resolve(DIR, n);
 const mk = (color: string) =>
   buildStroke({ id: "x", brush: "", def: LEGACY.pen, color, size: 4, pressure: DEFAULT_PRESSURE, points: [0, 0, 0.5, 0, 0, 0, 10, 10, 0.5, 0, 0, 8] });
 

@@ -12,6 +12,8 @@ import { DEFAULT_SETUP, pageSize, pageSizeOf, readSetup, type Setup } from "./pa
 export const LOCAL = Symbol("local");
 /** Origin for loading a saved file: not an edit, so neither undoable nor dirtying. */
 export const LOAD = Symbol("load");
+/** Origin for ink synced from another device: dirtying (so it saves) but never undoable here. */
+export const REMOTE = Symbol("remote");
 
 export type YStroke = Y.Map<unknown>;
 
@@ -482,6 +484,16 @@ export class NoteDoc {
 
   encode(): Uint8Array {
     return Y.encodeStateAsUpdate(this.ydoc);
+  }
+
+  /** What this copy holds (`Y.encodeStateVector`), so sync sends only what it lacks. */
+  stateVector(): Uint8Array {
+    return Y.encodeStateVector(this.ydoc);
+  }
+
+  /** Applies another device's edits. They render through the usual observers but stay off the undo stack. */
+  applyRemote(update: Uint8Array) {
+    Y.applyUpdate(this.ydoc, update, REMOTE);
   }
 
   /** A marker of the current state; with gc off, enough to rebuild this revision later. */

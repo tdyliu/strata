@@ -20,7 +20,21 @@ export function nextIdentity(
   return { docId, revisions };
 }
 
-/** This device's name for revision markers and conflict copies (wired to sync settings in phase 7). */
+let label: string | null = null;
+
+/** This device's name for revision markers and conflict copies (sync settings can change it). */
 export async function deviceLabel(): Promise<string> {
-  return "this device";
+  if (label) return label;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    label = await invoke<string>("device_label");
+  } catch {
+    label = "this device"; // browser preview
+  }
+  return label;
+}
+
+/** Forget the cached label after sync settings change it. */
+export function resetDeviceLabel() {
+  label = null;
 }

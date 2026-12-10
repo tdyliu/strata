@@ -6,6 +6,7 @@ import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
 import { loadAsset, putAsset } from "../brush/assets";
 import * as io from "./io";
 import { deviceLabel, nextIdentity, type Revision } from "./manifest";
+import { RemoteInbox } from "./remote";
 import { pageThumb } from "./thumbs";
 import { DEFAULT_SETUP } from "./paper";
 import { pdfToNote } from "../pdf/import";
@@ -79,6 +80,8 @@ export interface Tab {
   docId: string;
   /** Who made each revision marker in `files`' snapshots. */
   revisions: Revision[];
+  /** Another device's ink arrived since the last write: the next write marks a revision for it. */
+  mergedFrom: string | null;
 }
 
 export type CloseChoice = "save" | "discard" | "cancel";
@@ -129,7 +132,29 @@ export class Tabs {
       redact: false,
       docId: "",
       revisions: [],
+      mergedFrom: null,
     };
+  }
+
+  /** True while the pen is on the active note (set by the page); remote ink waits for pen-up. */
+  busy: () => boolean = () => false;
+  private inbox = new RemoteInbox((path, update, device) => this.applyRemote(path, update, device), () => this.busy());
+
+  /** Another device's ink for an open note (from sync). */
+  onRemote(path: string, update: Uint8Array, device: string) {
+    this.inbox.receive(path, update, device);
+  }
+
+  /** Call on pen-up. */
+  flushRemote() {
+    this.inbox.flush();
+  }
+
+  private applyRemote(path: string, update: Uint8Array, device: string) {
+    const tab = this.list.find((t) => t.path === path && t.kind === "note");
+    if (!tab) return;
+    tab.doc.applyRemote(update); // dirties the tab, so autosave writes the merge
+    tab.mergedFrom = device;
   }
 
   private add(doc: NoteDoc, init: Partial<Tab>): Tab {
@@ -153,6 +178,7 @@ export class Tabs {
     });
     this.activate(tab.id);
     this.persist();
+    if (tab.path) void io.syncSetOpen(tab.path, true, tab.kind === "note" ? doc.stateVector() : undefined);
     return tab;
   }
 
@@ -176,6 +202,8 @@ export class Tabs {
       if (!t.path) continue;
       const to = io.remapPath(t.path, pairs);
       if (to === t.path) continue;
+      void io.syncSetOpen(t.path, false);
+      void io.syncSetOpen(to, true, t.kind === "note" ? t.doc.stateVector() : undefined);
       t.path = to;
       t.title = io.titleFromPath(to);
     }
@@ -321,6 +349,8 @@ export class Tabs {
     const fresh = as && tab.path !== null && path !== tab.path;
     if (!(await this.write(tab, path, true, false, fresh))) return false;
     if (path !== tab.path) {
+      if (tab.path) void io.syncSetOpen(tab.path, false);
+      void io.syncSetOpen(path, true);
       tab.path = path;
       tab.title = io.titleFromPath(path);
       this.persist();
@@ -400,8 +430,11 @@ export class Tabs {
       tab.saving = false;
     }
     tab.error = "";
+    void io.syncSaved(path);
     if (c.mode !== "strata") return true; // a copy: the tab stays on its file
     if (path !== tab.path) {
+      if (tab.path) void io.syncSetOpen(tab.path, false);
+      void io.syncSetOpen(path, true);
       tab.path = path;
       tab.title = io.titleFromPath(path);
       this.persist();
@@ -475,7 +508,13 @@ export class Tabs {
     const files = new Map(tab.files);
     const now = Date.now();
     if (snapshot) files.set(`snapshots/${now}.ysnap`, tab.doc.snapshot());
-    const id = nextIdentity(tab, { copy: copy || fresh, snapshot, now, device: await deviceLabel() });
+    // A write after another device's ink arrived marks a revision for that device.
+    const merged = copy ? null : tab.mergedFrom;
+    if (merged && !snapshot) {
+      snapshot = true;
+      files.set(`snapshots/${now}.ysnap`, tab.doc.snapshot());
+    }
+    const id = nextIdentity(tab, { copy: copy || fresh, snapshot, now, device: merged ?? (await deviceLabel()) });
     tab.saving = true;
     try {
       // Thumbnails for the library and page manager; unchanged pages come from the cache.
@@ -518,6 +557,10 @@ export class Tabs {
     if (copy) return true;
     tab.docId = id.docId;
     tab.revisions = id.revisions;
+    if (merged && tab.mergedFrom === merged) tab.mergedFrom = null;
+    // Sync uploads what was just written, and learns what this tab now holds.
+    void io.syncSetOpen(path, true, tab.doc.stateVector());
+    void io.syncSaved(path);
     if (snapshot) {
       tab.files = files;
       tab.lastSnapshot = now;
@@ -533,6 +576,7 @@ export class Tabs {
 
   private drop(tab: Tab) {
     clearTimeout(tab.timer);
+    if (tab.path) void io.syncSetOpen(tab.path, false);
     this.unsource.get(tab.id)?.();
     this.unsource.delete(tab.id);
     const i = this.list.indexOf(tab);

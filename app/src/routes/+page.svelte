@@ -41,6 +41,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { NOTES_MOVED, native, notesMoveResult, startupPaths } from "$lib/doc/io";
+  import { startSync } from "$lib/doc/sync.svelte";
   import { Tabs } from "$lib/doc/tabs.svelte";
   import { library as brushes } from "$lib/brush/library.svelte";
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
@@ -367,7 +368,11 @@
 
   onMount(() => {
     try {
-      engine = new InkEngine(canvas, (st) => (s = st));
+      engine = new InkEngine(canvas, (st) => {
+        s = st;
+        if (!st.drawing) tabs.flushRemote(); // other devices' ink waits for pen-up
+      });
+      tabs.busy = () => !!engine?.state.drawing;
       tabs.onActivate = (next, prev) => {
         if (prev) prev.view = engine!.view;
         engine!.load(next.doc, next.view);
@@ -379,6 +384,7 @@
         home();
       };
       startDocuments();
+      void startSync({ remote: (p, u, d) => tabs.onRemote(p, u, d), changed: () => void library.refresh() });
       window.addEventListener(NOTES_MOVED, (e) => tabs.retarget([(e as CustomEvent<[string, string]>).detail]));
       const saved = savedPressure();
       if (saved) engine.set({ pressure: saved });

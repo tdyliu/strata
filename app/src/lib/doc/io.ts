@@ -99,6 +99,13 @@ export async function writeZip(path: string, entries: [string, Uint8Array, boole
 export const recoveryDir = () => invoke<string>("recovery_dir");
 export const listRecovery = () => invoke<string[]>("list_recovery");
 export const discardRecovery = (path: string) => invoke<void>("discard_recovery", { path });
+/** Tells sync a tab opened (with its Yjs state vector) or closed `path`. Silent outside the app. */
+export const syncSetOpen = (path: string, open: boolean, state?: Uint8Array) =>
+  native ? invoke<void>("sync_set_open", { path, open, state: state ? [...state] : null }).catch(() => {}) : Promise.resolve();
+/** Tells sync a tab wrote `path`. */
+export const syncSaved = (path: string) => (native ? invoke<void>("sync_saved", { path }).catch(() => {}) : Promise.resolve());
+export const syncNow = () => (native ? invoke<void>("sync_now").catch(() => {}) : Promise.resolve());
+
 /** What happened when the notes folder moved (mirrors `notes_dir::MoveOutcome`). */
 export type MoveOutcome = { kind: "nothing" } | { kind: "moved"; from: string; to: string } | { kind: "targetNotEmpty"; kept: string };
 /** Window event after Settings moved the notes folder; detail is `[from, to]`. */
