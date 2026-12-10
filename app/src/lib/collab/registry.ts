@@ -8,7 +8,8 @@ export interface Channel {
 
 /** Channels to the other peers in a room, as they connect. */
 export interface PeerSource {
-  onChannel(f: (ch: Channel, initiator: boolean) => void): void;
+  /** `remote` is the other peer's id in the room, so a host reached two ways keeps one channel. */
+  onChannel(f: (ch: Channel, initiator: boolean, remote: string) => void): void;
   close(): void;
 }
 
