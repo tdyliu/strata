@@ -324,7 +324,10 @@ pub fn sync_config_set(
     config: SyncConfig,
     password: Option<String>,
 ) -> Result<(), String> {
-    if let Some(p) = password.filter(|p| !p.is_empty()) {
+    if config.url.trim().is_empty() {
+        // No server: forget its password too.
+        let _ = app.secrets().delete(SECRET);
+    } else if let Some(p) = password.filter(|p| !p.is_empty()) {
         app.secrets().set(SECRET, &p)?;
     }
     save_config(&app, &config)?;
