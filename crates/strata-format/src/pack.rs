@@ -54,9 +54,12 @@ pub fn write_pack(json: &str, assets: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
     Ok(z.finish()?.into_inner())
 }
 
+/// Assets as `(sha, bytes)`.
+pub type Assets = Vec<(String, Vec<u8>)>;
+
 /// Returns `pack.json` and the assets as `(sha, bytes)`. Refuses packs that would unpack too large,
 /// whatever sizes the zip declares.
-pub fn read_pack(bytes: &[u8]) -> Result<(String, Vec<(String, Vec<u8>)>)> {
+pub fn read_pack(bytes: &[u8]) -> Result<(String, Assets)> {
     let mut z = ZipArchive::new(Cursor::new(bytes))?;
     if z.len() > MAX_ENTRIES {
         return Err(Error::TooLarge("more than 500 entries"));

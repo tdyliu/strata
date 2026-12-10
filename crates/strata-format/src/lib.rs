@@ -331,11 +331,17 @@ mod tests {
     fn doc_id_and_revisions_round_trip() {
         let m = Manifest {
             doc_id: "abc".into(),
-            revisions: vec![Revision { ms: 7, device: "pc".into() }],
+            revisions: vec![Revision {
+                ms: 7,
+                device: "pc".into(),
+            }],
             ..Manifest::new("0.7.0")
         };
         let json = serde_json::to_string(&m).unwrap();
-        assert!(json.contains(r#""docId":"abc""#) && json.contains(r#""revisions":[{"ms":7,"device":"pc"}]"#));
+        assert!(
+            json.contains(r#""docId":"abc""#)
+                && json.contains(r#""revisions":[{"ms":7,"device":"pc"}]"#)
+        );
         assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), m);
     }
 

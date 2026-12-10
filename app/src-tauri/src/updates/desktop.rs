@@ -4,14 +4,17 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
 use super::pick::asset;
-use super::{Progress, Updates, PROGRESS_EVENT};
+use super::{PROGRESS_EVENT, Progress, Updates};
 
 #[tauri::command]
 pub async fn update_download(app: AppHandle) -> Result<(), String> {
     let url = {
         let picked = app.state::<Updates>().picked.lock().unwrap().clone();
         let r = picked.ok_or("no update picked")?;
-        asset(&r, "latest.json").ok_or("release has no latest.json")?.browser_download_url.clone()
+        asset(&r, "latest.json")
+            .ok_or("release has no latest.json")?
+            .browser_download_url
+            .clone()
     };
     let url: tauri::Url = url.parse().map_err(|e| format!("bad update url: {e}"))?;
     let update = app
@@ -41,7 +44,9 @@ pub async fn update_download(app: AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     // Check the signature now, so a bad download is reported here rather than at quit.
-    update.verify(&bytes).map_err(|e| format!("signature check failed: {e}"))?;
+    update
+        .verify(&bytes)
+        .map_err(|e| format!("signature check failed: {e}"))?;
     *app.state::<Updates>().ready.lock().unwrap() = Some((update, bytes));
     Ok(())
 }
@@ -49,7 +54,13 @@ pub async fn update_download(app: AppHandle) -> Result<(), String> {
 /// Installs the downloaded update. On Windows the installer exits the app; elsewhere it restarts.
 #[tauri::command]
 pub fn update_install(app: AppHandle) -> Result<bool, String> {
-    let (update, bytes) = app.state::<Updates>().ready.lock().unwrap().take().ok_or("no update downloaded")?;
+    let (update, bytes) = app
+        .state::<Updates>()
+        .ready
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("no update downloaded")?;
     update.install(bytes).map_err(|e| e.to_string())?;
     app.restart();
 }

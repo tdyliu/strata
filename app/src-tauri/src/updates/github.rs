@@ -48,7 +48,8 @@ mod tests {
         let port = server.server_addr().to_ip().unwrap().port();
         thread::spawn(move || {
             let req = server.recv().unwrap();
-            req.respond(tiny_http::Response::from_string(body).with_status_code(status)).unwrap();
+            req.respond(tiny_http::Response::from_string(body).with_status_code(status))
+                .unwrap();
         });
         format!("http://127.0.0.1:{port}")
     }

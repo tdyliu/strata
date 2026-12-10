@@ -375,10 +375,10 @@ fn brushlib_get_asset(app: AppHandle, sha: String) -> Result<Response, String> {
 #[tauri::command]
 async fn brushpack_import(app: AppHandle, path: String) -> Result<String, String> {
     // A plain path is measured first, so a huge file is refused before it is read into memory.
-    if let Ok(m) = std::fs::metadata(&path) {
-        if !pack_size_ok(m.len()) {
-            return Err("brush pack is larger than 64 MB".into());
-        }
+    if let Ok(m) = std::fs::metadata(&path)
+        && !pack_size_ok(m.len())
+    {
+        return Err("brush pack is larger than 64 MB".into());
     }
     let bytes = app
         .fs()
@@ -551,6 +551,12 @@ pub fn run() {
             updates::desktop::update_install,
             #[cfg(desktop)]
             updates::desktop::update_metered,
+            #[cfg(mobile)]
+            updates::android::update_download,
+            #[cfg(mobile)]
+            updates::android::update_install,
+            #[cfg(mobile)]
+            updates::android::update_metered,
             notes_dir_get,
             notes_dir_set,
             notes_move_result,
