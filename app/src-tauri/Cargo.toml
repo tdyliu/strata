@@ -28,6 +28,7 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-fs = "2.8.0"
 serde = { version = "1.0.229", features = ["derive"] }
 tauri-plugin-strata-secrets = { version = "0.1.0", path = "../../crates/tauri-plugin-strata-secrets" }
+tauri-plugin-strata-updater = { version = "0.1.0", path = "../../crates/tauri-plugin-strata-updater" }
 strata-sync = { version = "0.1.0", path = "../../crates/strata-sync" }
 semver = "1"
 sha2 = "0.10"

@@ -3716,6 +3716,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-strata-secrets",
+ "tauri-plugin-strata-updater",
  "tauri-plugin-updater",
  "tiny_http",
  "ureq",
@@ -4165,6 +4166,16 @@ name = "tauri-plugin-strata-secrets"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "tauri-plugin-strata-updater"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
  "tauri",

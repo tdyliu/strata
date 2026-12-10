@@ -533,6 +533,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_strata_secrets::init())
+        .plugin(tauri_plugin_strata_updater::init())
         .manage(Pending::default())
         .manage(updates::Updates::default())
         .setup(|app| {

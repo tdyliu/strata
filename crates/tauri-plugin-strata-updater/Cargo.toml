@@ -1,0 +1,15 @@
+[package]
+name = "tauri-plugin-strata-updater"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Android update installs: hands a downloaded APK to PackageInstaller"
+links = "tauri-plugin-strata-updater"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
