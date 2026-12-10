@@ -3,10 +3,17 @@
   import type { InkEngine } from "$lib/ink/engine";
   import type { NoteDoc } from "$lib/doc/note";
   import type { Tab, Tabs } from "$lib/doc/tabs.svelte";
-  import { listRevisions, revisionCopyName } from "$lib/doc/revisions";
+  import { freePath, listRevisions, revisionCopyName } from "$lib/doc/revisions";
 
   // Scrub through a note's saved revisions on the canvas; restore one or keep it as a new note.
-  let { tabs, tab, engine, onclose }: { tabs: Tabs; tab: Tab; engine: InkEngine; onclose: () => void } = $props();
+  let {
+    tabs,
+    tab,
+    engine,
+    taken,
+    onclose,
+  }: { tabs: Tabs; tab: Tab; engine: InkEngine; /** A note already exists at this path. */ taken: (path: string) => boolean; onclose: () => void } =
+    $props();
 
   // Re-created per tab ({#key} in +page), so it reads the note's revisions once.
   const revs = untrack(() => listRevisions(tab.files, tab.revisions));
@@ -15,6 +22,8 @@
   let preview: NoteDoc | null = null;
   let msg = $state("");
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Copies made since opening, which the library list doesn't show yet. */
+  const saved = new Set<string>();
 
   const when = (ms: number) =>
     new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -64,9 +73,10 @@
     const past = chosen();
     if (!past || !tab.path) return;
     const cut = Math.max(tab.path.lastIndexOf("\\"), tab.path.lastIndexOf("/"));
-    const name = revisionCopyName(tab.title, revs[at].ms);
-    const ok = await tabs.saveRevisionCopy(tab, past, `${tab.path.slice(0, cut + 1)}${name}.strata`);
-    msg = ok ? `Saved as “${name}” next to this note.` : tab.error;
+    const path = freePath(tab.path.slice(0, cut + 1), revisionCopyName(tab.title, revs[at].ms), (p) => taken(p) || saved.has(p));
+    const ok = await tabs.saveRevisionCopy(tab, past, path);
+    msg = ok ? `Saved as “${path.slice(cut + 1, -".strata".length)}” next to this note.` : tab.error;
+    if (ok) saved.add(path);
   }
 
   function onkey(e: KeyboardEvent) {

@@ -40,3 +40,10 @@ export function copySource(past: NoteDoc, files: Map<string, Uint8Array>) {
     revisions: [] as Revision[],
   };
 }
+
+/** `<dir><name>.strata`, or `<name> 2.strata` and so on when that is taken, so a copy never replaces a note. */
+export function freePath(dir: string, name: string, taken: (path: string) => boolean): string {
+  let p = `${dir}${name}.strata`;
+  for (let i = 2; taken(p); i++) p = `${dir}${name} ${i}.strata`;
+  return p;
+}

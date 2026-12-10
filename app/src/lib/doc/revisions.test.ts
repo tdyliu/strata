@@ -3,7 +3,7 @@ import { LEGACY } from "../brush/defaults";
 import { DEFAULT_PRESSURE } from "../ink/pressure";
 import { buildStroke } from "../ink/stroke";
 import { NoteDoc } from "./note";
-import { copySource, listRevisions, revisionCopyName } from "./revisions";
+import { copySource, freePath, listRevisions, revisionCopyName } from "./revisions";
 
 let n = 0;
 const stroke = () =>
@@ -90,5 +90,13 @@ describe("revisions", () => {
     expect(c.revisions).toEqual([]);
     expect([...c.files.keys()]).toEqual(["assets/a.png"]);
     expect(NoteDoc.load(c.doc.encode()).strokes(0).length).toBe(1);
+  });
+});
+
+describe("freePath", () => {
+  it("adds a number when the name is taken", () => {
+    const taken = new Set(["/n/Trip (8 Dec 14-32).strata", "/n/Trip (8 Dec 14-32) 2.strata"]);
+    expect(freePath("/n/", "Trip (8 Dec 14-32)", (p) => taken.has(p))).toBe("/n/Trip (8 Dec 14-32) 3.strata");
+    expect(freePath("/n/", "Other", (p) => taken.has(p))).toBe("/n/Other.strata");
   });
 });

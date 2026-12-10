@@ -468,7 +468,13 @@
 <PdfSaveDialog ask={tabs.pdfAsk} />
 {#if history && tabs.active && engine}
   {#key tabs.active.id}
-    <RevisionBrowser {tabs} tab={tabs.active} {engine} onclose={() => (history = false)} />
+    <RevisionBrowser
+      {tabs}
+      tab={tabs.active}
+      {engine}
+      taken={(p) => !!library.data?.notes.some((n) => n.path === p) || tabs.list.some((t) => t.path === p)}
+      onclose={() => (history = false)}
+    />
   {/key}
 {/if}
 {#if exporting && tabs.active && engine}
