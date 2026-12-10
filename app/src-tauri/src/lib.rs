@@ -12,6 +12,7 @@ mod brushlib;
 mod library;
 mod notes_dir;
 mod sync;
+mod updates;
 
 /// Emitted with `Vec<String>` when the OS asks a running app to open files.
 const OPEN_EVENT: &str = "open-paths";
