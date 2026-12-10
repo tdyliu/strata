@@ -23,8 +23,10 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2",
     "ag-psd": "^34.2.4",
+    "lib0": "^0.2.120",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
+    "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"
   },
   "devDependencies": {

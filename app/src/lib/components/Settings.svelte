@@ -3,6 +3,7 @@
   import { measureRefresh } from "$lib/ink/fps";
   import { NOTES_MOVED, native, notesDirGet, notesDirSet } from "$lib/doc/io";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import CollabSettings from "./CollabSettings.svelte";
   import SyncSettings from "./SyncSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
 
@@ -143,6 +144,8 @@
       </fieldset>
     {/if}
     {#if native}
+      <h3 class="section">Collaboration</h3>
+      <CollabSettings />
       <h3 class="section">Sync</h3>
       <SyncSettings />
       <h3 class="section">Updates</h3>
