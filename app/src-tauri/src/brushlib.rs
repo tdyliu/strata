@@ -60,7 +60,10 @@ pub fn get_asset(dir: &Path, sha: &str) -> Result<Vec<u8>, String> {
 
 /// Moves an unreadable `library.json` aside (`library.json.bad-<unix seconds>`) so a fresh one can be saved.
 pub fn backup(dir: &Path) -> Result<PathBuf, String> {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let to = dir.join(format!("library.json.bad-{secs}"));
     std::fs::rename(dir.join("library.json"), &to).map_err(err)?;
     Ok(to)
@@ -113,7 +116,13 @@ mod tests {
         put_asset(&d, &sha, b"png").unwrap();
         std::fs::write(d.join("assets").join(&sha), b"pn").unwrap(); // truncated by a crash
         assert!(get_asset(&d, &sha).is_err());
-        assert!(!d.join("assets").read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+        assert!(
+            !d.join("assets").read_dir().unwrap().any(|e| e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp"))
+        );
     }
 
     #[test]

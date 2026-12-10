@@ -190,14 +190,23 @@ fn zip_from_frame(b: &[u8]) -> Result<(String, Vec<u8>), String> {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     let hlen = u32::from_le_bytes(b.get(..4).ok_or("short body")?.try_into().unwrap()) as usize;
-    let h: ZipHeader = serde_json::from_slice(b.get(4..4 + hlen).ok_or("short body")?).map_err(err)?;
+    let h: ZipHeader =
+        serde_json::from_slice(b.get(4..4 + hlen).ok_or("short body")?).map_err(err)?;
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let mut at = 4 + hlen;
     for (name, len, stored) in h.entries {
         let data = b.get(at..at + len).ok_or("short body")?;
         at += len;
-        let method = if stored { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
-        z.start_file(name, SimpleFileOptions::default().compression_method(method)).map_err(err)?;
+        let method = if stored {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        };
+        z.start_file(
+            name,
+            SimpleFileOptions::default().compression_method(method),
+        )
+        .map_err(err)?;
         z.write_all(data).map_err(err)?;
     }
     Ok((h.path, z.finish().map_err(err)?.into_inner()))
@@ -318,7 +327,10 @@ fn brushlib_put_asset(app: AppHandle, request: Request<'_>) -> Result<(), String
 
 #[tauri::command]
 fn brushlib_get_asset(app: AppHandle, sha: String) -> Result<Response, String> {
-    Ok(Response::new(brushlib::get_asset(&brushlib_dir(&app)?, &sha)?))
+    Ok(Response::new(brushlib::get_asset(
+        &brushlib_dir(&app)?,
+        &sha,
+    )?))
 }
 
 /// Reads a brush pack, stores its images in the brush library, and returns its `pack.json`.
@@ -330,7 +342,10 @@ async fn brushpack_import(app: AppHandle, path: String) -> Result<String, String
             return Err("brush pack is larger than 64 MB".into());
         }
     }
-    let bytes = app.fs().read(FilePath::from_str(&path).unwrap()).map_err(err)?;
+    let bytes = app
+        .fs()
+        .read(FilePath::from_str(&path).unwrap())
+        .map_err(err)?;
     if !pack_size_ok(bytes.len() as u64) {
         return Err("brush pack is larger than 64 MB".into());
     }
@@ -344,13 +359,22 @@ async fn brushpack_import(app: AppHandle, path: String) -> Result<String, String
 
 /// Writes a brush pack from `pack.json` and the named library images.
 #[tauri::command]
-async fn brushpack_export(app: AppHandle, path: String, json: String, assets: Vec<String>) -> Result<(), String> {
+async fn brushpack_export(
+    app: AppHandle,
+    path: String,
+    json: String,
+    assets: Vec<String>,
+) -> Result<(), String> {
     let dir = brushlib_dir(&app)?;
     let assets = assets
         .into_iter()
         .map(|sha| Ok((sha.clone(), brushlib::get_asset(&dir, &sha)?)))
         .collect::<Result<Vec<_>, String>>()?;
-    write_file(&app, &path, &strata_format::write_pack(&json, &assets).map_err(err)?)
+    write_file(
+        &app,
+        &path,
+        &strata_format::write_pack(&json, &assets).map_err(err)?,
+    )
 }
 
 // ---- library (see library.rs) ----
@@ -405,7 +429,11 @@ fn library_set_color(app: AppHandle, path: String, color: Option<String>) -> Res
 }
 
 #[tauri::command]
-fn library_set_template(app: AppHandle, path: String, template: Option<String>) -> Result<(), String> {
+fn library_set_template(
+    app: AppHandle,
+    path: String,
+    template: Option<String>,
+) -> Result<(), String> {
     library::set_folder_template(&notes_dir(&app)?, &path, template)
 }
 
@@ -579,7 +607,10 @@ mod tests {
 
     #[test]
     fn body_bytes_accepts_raw_and_android_json_arrays() {
-        assert_eq!(&*body_bytes(&InvokeBody::Raw(vec![1, 2, 255])).unwrap(), &[1, 2, 255]);
+        assert_eq!(
+            &*body_bytes(&InvokeBody::Raw(vec![1, 2, 255])).unwrap(),
+            &[1, 2, 255]
+        );
         // Android has no raw IPC channel: Tauri sends a Uint8Array as a JSON number array.
         let json = InvokeBody::Json(serde_json::json!([1, 2, 255]));
         assert_eq!(&*body_bytes(&json).unwrap(), &[1, 2, 255]);

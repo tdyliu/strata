@@ -19,11 +19,16 @@ pub const MAX_PACK_FILE: u64 = MAX_TOTAL + 1024 * 1024;
 
 /// Lowercase hex sha-256: how brush images are named everywhere.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub fn is_sha(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// `assets/<sha>.png` → `<sha>`.
@@ -84,7 +89,12 @@ pub fn read_pack(bytes: &[u8]) -> Result<(String, Vec<(String, Vec<u8>)>)> {
         match sha {
             Some(sha) if sha256_hex(&buf) != sha => return Err(Error::BadEntry(name)),
             Some(sha) => assets.push((sha, buf)),
-            None => json = Some(String::from_utf8(buf).map_err(|_| Error::NotStrata("pack.json is not text"))?),
+            None => {
+                json = Some(
+                    String::from_utf8(buf)
+                        .map_err(|_| Error::NotStrata("pack.json is not text"))?,
+                )
+            }
         }
     }
     Ok((json.ok_or(Error::NotStrata("no pack.json"))?, assets))
@@ -133,7 +143,10 @@ mod tests {
     fn pack_rejects_too_many_entries() {
         let names: Vec<String> = (0..501).map(|i| format!("assets/{:064x}.png", i)).collect();
         let entries: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
-        assert!(matches!(read_pack(&zip_of(&entries)), Err(Error::TooLarge(_))));
+        assert!(matches!(
+            read_pack(&zip_of(&entries)),
+            Err(Error::TooLarge(_))
+        ));
     }
 
     #[test]

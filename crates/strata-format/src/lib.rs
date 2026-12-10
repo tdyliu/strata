@@ -8,7 +8,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 mod pack;
-pub use pack::{is_sha, read_pack, sha256_hex, write_pack, MAX_PACK_FILE, PACK_EXTENSION};
+pub use pack::{MAX_PACK_FILE, PACK_EXTENSION, is_sha, read_pack, sha256_hex, write_pack};
 
 /// File extension, without the dot.
 pub const EXTENSION: &str = "strata";
@@ -281,7 +281,11 @@ mod tests {
     fn reads_older_versions_as_current() {
         for (v, ok) in [(2, true), (3, true), (4, true), (5, true), (6, false)] {
             let m = format!(r#"{{"formatVersion":{v},"appVersion":"0.4.0","pages":["a"]}}"#);
-            let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m.as_bytes()), (DOC, b"x")]);
+            let b = rezip(&[
+                (MIMETYPE, MIME.as_bytes()),
+                (MANIFEST, m.as_bytes()),
+                (DOC, b"x"),
+            ]);
             let r = read(Cursor::new(b));
             assert_eq!(r.is_ok(), ok, "version {v}");
             if ok {
@@ -303,7 +307,10 @@ mod tests {
     fn v1_files_open_as_current() {
         let m = br#"{"formatVersion":1,"appVersion":"0.3.0","pages":["a"]}"#;
         let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m), (DOC, b"x")]);
-        assert_eq!(read(Cursor::new(b)).unwrap().manifest.format_version, FORMAT_VERSION);
+        assert_eq!(
+            read(Cursor::new(b)).unwrap().manifest.format_version,
+            FORMAT_VERSION
+        );
     }
 
     #[test]
