@@ -14,6 +14,12 @@
 
   const W = $derived(width);
   const H = 22;
+  // Parents pass these through getters on state that changes every frame while the view moves;
+  // deriveds only notify when the value itself changes, so the sample isn't redrawn per frame.
+  const bDef = $derived(def);
+  const bColor = $derived(color);
+  const bSize = $derived(size);
+  const bPressure = $derived(pressure);
 
   // Rasterise the real stamp stream (dabs, or capsules for ribbon brushes) with MAX coverage,
   // like the GPU path, so the button shows the mark the brush makes.
@@ -28,7 +34,7 @@
       const t = i / 40;
       pts.push((3 + t * (W - 6)) * dpr, (H / 2 + Math.sin(t * Math.PI * 2) * 5) * dpr, Math.sin(t * Math.PI), t * 50, 0, i * 8);
     }
-    const em = emitAll(def, Math.min(size, 10) * dpr, compile(pressure), "sample", pts);
+    const em = emitAll(bDef, Math.min(bSize, 10) * dpr, compile(bPressure), "sample", pts);
     const cov = new Float32Array(w * h);
     const s = em.stamps;
     for (let k = 0; k < em.count; k++) {
@@ -43,19 +49,19 @@
           const px = x + 0.5, py = y + 0.5;
           const t = l2 > 0 ? Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
           const r = ar + (br - ar) * t;
-          const soft = def.tip.hardness < 0.95 ? r * (1 - def.tip.hardness) : 0.5;
+          const soft = bDef.tip.hardness < 0.95 ? r * (1 - bDef.tip.hardness) : 0.5;
           const d = Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
           const c = Math.min(1, Math.max(0, (r - d) / (2 * soft) + 0.5)) * (aa + (ba - aa) * t);
           if (c > cov[y * w + x]) cov[y * w + x] = c;
         }
     }
     // Erasers remove ink, so they are shown as a pale rub-out rather than as ink.
-    const n = Number.parseInt((def.eraser ? "#B4BCBE" : color).slice(1), 16);
+    const n = Number.parseInt((bDef.eraser ? "#B4BCBE" : bColor).slice(1), 16);
     const img = new ImageData(w, h);
-    const g = def.grain.strength;
+    const g = bDef.grain.strength;
     for (let i = 0; i < cov.length; i++) {
       const grain = g ? 1 - g * 0.5 * ((((i * 2654435761) >>> 0) % 97) / 97) : 1;
-      img.data.set([n >> 16, (n >> 8) & 255, n & 255, cov[i] * grain * def.opacity * 255], i * 4);
+      img.data.set([n >> 16, (n >> 8) & 255, n & 255, cov[i] * grain * bDef.opacity * 255], i * 4);
     }
     canvas.getContext("2d")!.putImageData(img, 0, 0);
   });

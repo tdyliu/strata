@@ -33,6 +33,8 @@ export interface Stroke {
   count: number;
   bbox: Float32Array;
   ribbon: boolean;
+  /** Widest stamp radius, world units (level of detail). Derived, not persisted. */
+  reach: number;
 }
 
 export type StrokeFields = Pick<Stroke, "id" | "brush" | "def" | "color" | "size" | "pressure" | "points" | "seed" | "skip" | "layer" | "opacity" | "shape">;
@@ -40,7 +42,14 @@ export type StrokeFields = Pick<Stroke, "id" | "brush" | "def" | "color" | "size
 /** Derives a stroke's stamps from its points. The stroke id seeds jitter, so this is repeatable. */
 export function buildStroke(f: StrokeFields): Stroke {
   const e = emitAll(f.def, f.size, compile(f.pressure), f.seed ?? f.id, f.points, f.skip ?? 0);
-  return { ...f, stamps: e.stamps, count: e.count, bbox: e.bbox, ribbon: e.ribbon };
+  return { ...f, stamps: e.stamps, count: e.count, bbox: e.bbox, ribbon: e.ribbon, reach: stampReach(e.stamps, e.count) };
+}
+
+/** Widest stamp radius among the first `count` stamps. */
+export function stampReach(stamps: Float32Array, count: number): number {
+  let r = 0;
+  for (let i = 0; i < count; i++) r = Math.max(r, stamps[i * STAMP_STRIDE + 2]);
+  return r;
 }
 
 /** How far the stroke's ink reaches from its centreline: the widest stamp, plus scatter. */

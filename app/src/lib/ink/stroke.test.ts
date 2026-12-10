@@ -18,6 +18,16 @@ describe("strokeExtent", () => {
   });
 });
 
+describe("reach", () => {
+  it("is the widest stamp radius", () => {
+    const s = mk(normalize({ v: 1, tip: { hardness: 0.5 } })!);
+    let r = 0;
+    for (let i = 0; i < s.count; i++) r = Math.max(r, s.stamps[i * 6 + 2]);
+    expect(r).toBeGreaterThan(0);
+    expect(s.reach).toBe(r);
+  });
+});
+
 for (const [name, s] of [
   ["ribbon (capsules)", mk()],
   ["stamps", mk(normalize({ v: 1, tip: { hardness: 0.5 } })!)],

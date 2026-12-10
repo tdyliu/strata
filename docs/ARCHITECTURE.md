@@ -179,3 +179,36 @@ Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-l
 - `scripts/check-phase9.mjs` against `pnpm tauri dev`: the app shares an edit link without "others" over LAN signaling; a headless Chromium joins, ink travels both ways, and the guest's eraser can't remove the host's stroke (it is told, and the stroke comes back) (8/8). CDP mouse input doesn't reach the WebView2 canvas, so the host's stroke is made through the document.
 - Android (`strata36`, debug x86_64 APK): `adb shell am start -d strata://join#…` opened a guest tab on a desktop-hosted LAN session; a stroke drawn on the emulator reached the desktop and the desktop's reached the emulator.
 - `server/`: Node relay 15 tests, Worker 6 tests; a `wrangler dev` run relayed offers, codes and "left".
+
+## Performance pass (phase 10a)
+
+The renderer keeps one screen-sized layer and does less work per change:
+
+- `ink/lod.ts`: level of detail. Committed strokes under 4 device px wide on screen draw every 2nd stamp, under 2 px every 4th, by widening the vertex stride; buildup brushes never thin. Only the engine's renderer sets `Renderer.lod`; exports build their own renderer at full detail. `Stroke.reach` (widest stamp radius) is derived with the stamps.
+- `ink/slicer.ts`: full rebuilds over 150,000 stamps run as a list of draw ops in 6 ms slices (3 ms with the pen down) into a back target, swapped in when done; strokes committed meanwhile are queued onto it. A view change cancels the job; the settle timer starts a new one. A pen-down on a stale view still rebuilds at once.
+- `ink/dirty.ts`: a stroke-only change (every Yjs event under a page's `strokes`) redraws only the world rectangle of the strokes that differ by identity, old and new bounds. `Renderer.redrawRect` holds every pass to that box with a scissor. `drawList(world)` lists only strokes touching the area.
+- `ink/overview.ts`: a double-buffered picture (long side at most 1024 px, and no bigger than the screen) of the content within 5 x 5 screens of the settled view, drawn in idle 4 ms slices with LOD forced. While the layer is stale it is drawn under the layer, whose outside is then transparent. Setting: "Rough preview while moving" (Display), on by default.
+- `ink/pagecache.ts`: derived strokes live per page in an LRU cache with a 64 MB stamp budget; pages within one screen of the view are pinned. `sync()` derives pages on screen at once and other near pages in idle slices; `pageUnder()` loads the page the pen, eraser or lasso touches first. Evicted pages free their GL buffers (`Renderer.forget`). The Yjs doc stays whole.
+- `BrushSample` reads its props through `$derived`, so the rail's samples no longer re-rasterise on every engine state update (that alone took most of each frame while panning).
+
+### Measured (phase 10a, 2026-12-10)
+
+`app/scripts/perf-10k.mjs` on a native release build, Galaxy Book, 120 Hz. Erase and undo are timed to the second animation frame after the change, so about 16.7 ms of each is waiting for frames.
+
+| Case | Measure | v0.9.0 | v0.10.0 |
+|---|---|---|---|
+| A4 page, 10,000 strokes | pan p95 / zoom p95 | 19.3 / 19.7 ms | 8.4 / 8.4 ms |
+| | full rebuild | 38.9 ms | 24.0 ms |
+| | erase / undo to frame | 65.2 / 58.3 ms | 23.1 / 27.3 ms |
+| Infinite canvas, 10,000 strokes | pan p95 / zoom p95 | 19.6 / 19.7 ms | 8.4 / 8.4 ms |
+| Same, zoomed out 20x | zoom p95 / full rebuild | 19.2 / 38.8 ms | 8.4 / 18.8 ms |
+| 120 pages x 300 strokes | pan p95 / zoom p95 | 19.8 / 19.7 ms | 16.6 / 16.6 ms |
+| | erase / undo to frame | 354.1 / 90.4 ms | 8.5 / 12.2 ms |
+| | stamp memory | 211 MB | 8.8 MB |
+| | open | 2,806 ms | 751 ms |
+
+Known hitches: autosave of a 7 MB note blocks one frame for about 0.3 s (encode plus write), and zooming far out on a long note can stall one frame (about 0.2 s) while newly visible pages derive.
+
+### Checked (phase 10a, 2026-12-10)
+
+`check-phase5` (6/6), `check-phase6a` (15/15), `check-phase6b` (9/9), `check-phase7` (9/9) and `check-phase9` (8/8) pass on a dev build with these changes.
