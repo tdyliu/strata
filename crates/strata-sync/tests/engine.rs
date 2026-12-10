@@ -562,3 +562,38 @@ fn sync_state_survives_restart() {
     );
     assert_eq!(m.paths(), ["/dav/Strata/x.pdf"]);
 }
+
+#[test]
+fn file_saved_mid_download_is_not_overwritten() {
+    let m = MockDav::start();
+    let mut a = Dev::new(&m, "dl-a", "pc");
+    a.write("n.strata", &note_bytes(&fixture("a.yjs"), "id-a", 1));
+    a.sweep().unwrap();
+    // While this device downloads a's note, the user saves a new note of the same name.
+    let d = tmp("dl-b");
+    let file = d.join("notes").join("n.strata");
+    let mine = note_bytes(&fixture("b.yjs"), "id-b", 2);
+    let (f2, m2) = (file.clone(), mine.clone());
+    let mut eng = Engine::new(
+        d.join("notes"),
+        d.join("sync-state.json"),
+        "tablet".into(),
+        Box::new(Hooked {
+            inner: webdav(&m),
+            before_get: Box::new(move || {
+                if !f2.exists() {
+                    std::fs::write(&f2, &m2).unwrap()
+                }
+            }),
+            before_put: Box::new(|| {}),
+        }),
+    );
+    eng.set_clock(Box::new(|| NOW));
+    eng.set_folder("", true);
+    let _ = eng.sweep(&OpenNotes::default(), &mut |_| {});
+    assert_eq!(std::fs::read(&file).unwrap(), mine, "the new note survives");
+    // The next sweep sees two different notes with one name and keeps both.
+    eng.sweep(&OpenNotes::default(), &mut |_| {}).unwrap();
+    let names: Vec<_> = std::fs::read_dir(d.join("notes")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+}

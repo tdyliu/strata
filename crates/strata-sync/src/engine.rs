@@ -398,6 +398,12 @@ impl Engine {
                     return Err(Fail::Defer);
                 }
                 let (bytes, etag) = self.provider.get(rel)?;
+                // Looked at again after the download: the note may have been opened, or a file
+                // saved at this name, meanwhile. Either way the next sweep plans with what is there now.
+                let now = self.local_hash(rel)?;
+                if open.contains(rel) || now != seen.local.as_ref().map(|l| l.hash.clone()) {
+                    return Err(Fail::Defer);
+                }
                 self.write_local(rel, &bytes)?;
                 self.state.files.insert(
                     rel.into(),
