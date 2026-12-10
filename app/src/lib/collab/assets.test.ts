@@ -35,4 +35,9 @@ describe("asset chunks", () => {
     expect(parts).toHaveLength(1);
     expect((await new AssetAssembler().add(parts[0]))?.bytes.length).toBe(0);
   });
+
+  it("ignores a chunk claiming an absurd count", async () => {
+    const a = new AssetAssembler();
+    expect(await a.add({ t: "chunk", hash: "x", i: 0, n: 2 ** 31, data: new Uint8Array(1) })).toBeNull();
+  });
 });

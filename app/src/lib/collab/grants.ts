@@ -36,6 +36,24 @@ export async function addGrant(doc: Y.Doc, g: Grant, key: { pub: string; priv: s
 }
 
 /** Grants with a valid signature from one of `pubs`, oldest first. */
+/**
+ * The share keys still in force. "Reset sharing" leaves only the key that signed the latest reset; a sync merge
+ * unions the manifest's keys and could otherwise bring the old ones, and the links they signed, back.
+ */
+export async function liveKeys<K extends { pub: string }>(doc: Y.Doc, keys: K[]): Promise<K[]> {
+  let last: { at: number; pub: string } | null = null;
+  for (const s of grantsArray(doc).toArray()) {
+    if (s?.g?.t !== "reset" || typeof s.sig !== "string" || typeof s.at !== "number" || (last && s.at < last.at)) continue;
+    for (const k of keys) {
+      if (await verifyWith(k.pub, bytes(s.g, s.at), s.sig)) {
+        last = { at: s.at, pub: k.pub };
+        break;
+      }
+    }
+  }
+  return last ? keys.filter((k) => k.pub === last!.pub) : keys;
+}
+
 export async function readGrants(doc: Y.Doc, pubs: string[]): Promise<Grant[]> {
   const a = grantsArray(doc);
   const ok: Signed[] = [];

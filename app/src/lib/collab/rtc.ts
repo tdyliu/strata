@@ -30,14 +30,30 @@ export function frames(b: Uint8Array): Uint8Array[] {
   return out;
 }
 
+/** Messages over this are dropped (a peer could otherwise fill memory); assets travel in 16 KB chunks. */
+const MAX_MESSAGE = 256 * 1024 * 1024;
+
 export class Unframer {
   private parts: Uint8Array[] = [];
+  private size = 0;
+  private over = false;
+
+  constructor(private max = MAX_MESSAGE) {}
 
   push(f: Uint8Array): Uint8Array | null {
     const body = f.subarray(1);
     if (f[0] === WHOLE) return body.slice();
-    this.parts.push(body.slice());
+    this.size += body.length;
+    if (this.size > this.max) {
+      this.over = true;
+      this.parts = [];
+    } else if (!this.over) this.parts.push(body.slice());
     if (f[0] !== LAST) return null;
+    if (this.over) {
+      this.over = false;
+      this.size = 0;
+      return null;
+    }
     const all = new Uint8Array(this.parts.reduce((n, p) => n + p.length, 0));
     let o = 0;
     for (const p of this.parts) {
@@ -45,6 +61,7 @@ export class Unframer {
       o += p.length;
     }
     this.parts = [];
+    this.size = 0;
     return all;
   }
 }

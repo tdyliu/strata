@@ -192,4 +192,15 @@ describe("Session", () => {
     g.host.doc.addStrokes(0, [stroke("g2")]);
     await until(() => m.host.doc.strokes(0).length === 2);
   });
+
+  it("a guest can't claim a member's client id", async () => {
+    const k = await makeShareKey();
+    const m = member(k);
+    m.host.doc.addStrokes(0, [stroke("a")]);
+    const g = await guest(k, { perms: ["ink"] });
+    g.host.doc.ydoc.clientID = m.host.doc.ydoc.clientID;
+    link(m, g);
+    await until(() => g.events.includes("ended denied"));
+    expect(m.s.peers().length).toBe(0);
+  });
 });

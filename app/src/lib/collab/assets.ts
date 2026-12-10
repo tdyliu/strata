@@ -2,6 +2,8 @@
 import type { Msg } from "./wire";
 
 export const CHUNK = 16 * 1024;
+/** 512 MB: larger than any picture or PDF a note holds; a peer claiming more is ignored. */
+const MAX_CHUNKS = 32 * 1024;
 type Chunk = Extract<Msg, { t: "chunk" }>;
 
 export function chunks(hash: string, bytes: Uint8Array): Chunk[] {
@@ -19,7 +21,7 @@ export class AssetAssembler {
 
   /** Adds a chunk; resolves the whole asset once complete, null before. Rejects if the bytes don't match the hash. */
   async add(c: Chunk): Promise<{ hash: string; bytes: Uint8Array } | null> {
-    if (c.n < 1 || c.i >= c.n) return null;
+    if (c.n < 1 || c.n > MAX_CHUNKS || c.i >= c.n) return null;
     let p = this.parts.get(c.hash);
     if (!p || p.length !== c.n) this.parts.set(c.hash, (p = Array.from({ length: c.n }, () => undefined)));
     p[c.i] = c.data;

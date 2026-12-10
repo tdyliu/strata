@@ -210,6 +210,16 @@ export class Session {
     return m;
   }
 
+  /** A guest's client id must be new, or already its own: else it could pass off others' work as its own. */
+  private mayClaim(p: Peer, client: number): boolean {
+    if (p.member) return true;
+    if (client === this.doc.ydoc.clientID) return false;
+    const by = this.authors().get(client);
+    if (by !== undefined) return by === p.guest;
+    if (Y.getState(this.doc.ydoc.store, client) > 0) return false;
+    return ![...this.peerList].some((x) => x !== p && x.client === client);
+  }
+
   private grantReads = 0;
 
   private async refreshGrants() {
@@ -278,6 +288,7 @@ export class Session {
         const first = !p.authed;
         if (!(await this.verify(p, m))) return this.kick(p, "denied");
         if (first && [...this.peerList].filter((x) => x.authed).length + 2 > this.h.maxPeople) return this.kick(p, "full");
+        if (!this.mayClaim(p, m.client)) return this.kick(p, "denied");
         p.name = m.name;
         p.color = m.color;
         p.client = m.client;
@@ -321,6 +332,7 @@ export class Session {
         return;
       }
       case "chunk": {
+        if (!this.wanted.has(m.hash)) return;
         const done = await this.assembler.add(m).catch(() => null);
         if (!done) return;
         const path = this.wanted.get(done.hash);

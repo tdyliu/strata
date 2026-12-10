@@ -6,7 +6,7 @@ import * as Y from "yjs";
 import type { ShareKey } from "$lib/doc/manifest";
 import type { NoteDoc } from "$lib/doc/note";
 import { referencedAssets } from "$lib/items/intake";
-import { addGrant } from "./grants";
+import { addGrant, liveKeys } from "./grants";
 import type { Live } from "./index";
 import { makeShareKey, roomOf, signInvite, type Perm } from "./keys";
 import type { PeerInfo, Session, SessionHost } from "./session";
@@ -179,6 +179,8 @@ export class CollabStore {
   }
 
   private async start(tab: CollabTab) {
+    const keys = await liveKeys(tab.doc.ydoc, tab.shareKeys);
+    if (keys.length !== tab.shareKeys.length) tab.shareKeys = keys;
     const prefs = this.d.prefs();
     const room = await roomOf(tab.docId);
     const groups = [signalingUrls(prefs)];

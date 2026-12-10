@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { accessOf, addGrant, authorOf, readGrants, type Grant } from "./grants";
+import { accessOf, addGrant, authorOf, liveKeys, readGrants, type Grant } from "./grants";
 import { makeShareKey, PERMS, type Invite } from "./keys";
 
 const now = 1_000_000;
@@ -91,5 +91,15 @@ describe("accessOf", () => {
 
   it("no invite and not a member gives none", () => {
     expect(accessOf({ member: false }, [], now, pubs).role).toBe("none");
+  });
+
+  it("after a reset only the key that signed the latest one stays live", async () => {
+    const [k1, k2, k3] = [await makeShareKey(), await makeShareKey(), await makeShareKey()];
+    const doc = new Y.Doc();
+    expect(await liveKeys(doc, [k1, k2])).toEqual([k1, k2]);
+    await addGrant(doc, { t: "reset" }, k2);
+    expect(await liveKeys(doc, [k1, k2])).toEqual([k2]);
+    await addGrant(doc, { t: "reset" }, k3);
+    expect(await liveKeys(doc, [k1, k2, k3])).toEqual([k3]);
   });
 });

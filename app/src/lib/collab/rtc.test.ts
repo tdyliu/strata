@@ -18,4 +18,16 @@ describe("data channel framing", () => {
     expect(u.push(f[1])).toBeNull();
     expect(u.push(f[2])).toEqual(big);
   });
+
+  it("drops a message that grows past the limit", () => {
+    const u = new Unframer(3 * FRAME);
+    const part = new Uint8Array(FRAME + 1);
+    part[0] = 1; // MORE
+    for (let i = 0; i < 4; i++) expect(u.push(part)).toBeNull();
+    const last = new Uint8Array(2);
+    last[0] = 2; // LAST
+    expect(u.push(last)).toBeNull();
+    const whole = new Uint8Array(3);
+    expect(u.push(whole)).toEqual(new Uint8Array(2));
+  });
 });
