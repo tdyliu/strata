@@ -15,7 +15,7 @@ Phase 10 is split. 10a (this doc) is the engine work. 10b (settings, dark theme,
 
 ## Goals
 
-1. Drawing, panning and zooming hold the display rate (60 fps or better) on a page with 10,000 strokes, on the Galaxy Book (native release build).
+1. Drawing, panning and zooming hold the display rate (60 fps or better) on a page with 10,000 strokes, and on an infinite canvas with 10,000 strokes spread over a wide area, on the Galaxy Book (native release build). The canvas is today's worst case: it is one unbounded page, so page culling never skips anything.
 2. An erase or undo on that page costs a few milliseconds, not a full rebuild.
 3. A long note (100+ pages) opens quickly and its memory tracks what is near the view, not the page count.
 4. No visible quality loss at rest: once the view settles, the picture is exactly what a full rebuild draws today.
@@ -74,7 +74,7 @@ Phase 10 is split. 10a (this doc) is the engine work. 10b (settings, dark theme,
 
 ### 6. Measurement
 
-- A perf script (extend `app/scripts/perf-brushes.mjs` or add `perf-10k.mjs`) makes a 10,000-stroke page and a 120-page note in a scratch folder (not the real notes folder), then measures over CDP: frame times while drawing, panning and zooming, erase cost, full rebuild duration, open time and JS heap for the long note.
+- A perf script (extend `app/scripts/perf-brushes.mjs` or add `perf-10k.mjs`) makes a 10,000-stroke page, a 10,000-stroke infinite canvas and a 120-page note in a scratch folder (not the real notes folder), then measures over CDP: frame times while drawing, panning and zooming, erase cost, full rebuild duration, open time and JS heap for the long note.
 - Results and before/after numbers go into `docs/ARCHITECTURE.md`, as earlier phases did.
 
 ## Constraints
