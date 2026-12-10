@@ -594,6 +594,9 @@ fn file_saved_mid_download_is_not_overwritten() {
     assert_eq!(std::fs::read(&file).unwrap(), mine, "the new note survives");
     // The next sweep sees two different notes with one name and keeps both.
     eng.sweep(&OpenNotes::default(), &mut |_| {}).unwrap();
-    let names: Vec<_> = std::fs::read_dir(d.join("notes")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    let names: Vec<_> = std::fs::read_dir(d.join("notes"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
     assert_eq!(names.len(), 2, "{names:?}");
 }

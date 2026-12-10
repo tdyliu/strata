@@ -9,6 +9,7 @@
   import type { Sort } from "$lib/doc/arrange";
   import AskDialog, { type Ask } from "./AskDialog.svelte";
   import TemplateCards from "./TemplateCards.svelte";
+  import UpdatePill from "./UpdatePill.svelte";
 
   let {
     store,
@@ -213,6 +214,7 @@
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm4.6-1.9L20 20" /></svg>
       <input type="search" placeholder="Search titles and tags" bind:value={store.query} aria-label="Search notes" />
     </label>
+    <UpdatePill {tabs} />
     <div class="more">
       <button class="icon" aria-label="Library options" aria-expanded={showMore} onclick={() => (showMore = !showMore)}>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" /></svg>

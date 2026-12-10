@@ -1,6 +1,6 @@
 [package]
 name = "strata"
-version = "0.7.0"
+version = "0.8.0"
 description = "Strata pen notes app"
 authors = ["Strata contributors"]
 license = "GPL-3.0-only"
@@ -28,8 +28,16 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-fs = "2.8.0"
 serde = { version = "1.0.229", features = ["derive"] }
 tauri-plugin-strata-secrets = { version = "0.1.0", path = "../../crates/tauri-plugin-strata-secrets" }
+tauri-plugin-strata-updater = { version = "0.1.0", path = "../../crates/tauri-plugin-strata-updater" }
 strata-sync = { version = "0.1.0", path = "../../crates/strata-sync" }
+semver = "1"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-updater = "2"
 
+
+[dev-dependencies]
+tiny_http = "0.12"

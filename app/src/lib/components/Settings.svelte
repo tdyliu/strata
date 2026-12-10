@@ -4,6 +4,7 @@
   import { NOTES_MOVED, native, notesDirGet, notesDirSet } from "$lib/doc/io";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import SyncSettings from "./SyncSettings.svelte";
+  import UpdateSettings from "./UpdateSettings.svelte";
 
   // App-wide settings, shown in the library menu and in the sheet over a note.
   let {
@@ -144,6 +145,8 @@
     {#if native}
       <h3 class="section">Sync</h3>
       <SyncSettings />
+      <h3 class="section">Updates</h3>
+      <UpdateSettings {store} />
     {/if}
     {#if onshortcuts}
       <button class="shortcuts" onclick={onshortcuts}>Keyboard shortcuts</button>

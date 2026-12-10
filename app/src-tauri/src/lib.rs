@@ -12,6 +12,7 @@ mod brushlib;
 mod library;
 mod notes_dir;
 mod sync;
+mod updates;
 
 /// Emitted with `Vec<String>` when the OS asks a running app to open files.
 const OPEN_EVENT: &str = "open-paths";
@@ -374,10 +375,10 @@ fn brushlib_get_asset(app: AppHandle, sha: String) -> Result<Response, String> {
 #[tauri::command]
 async fn brushpack_import(app: AppHandle, path: String) -> Result<String, String> {
     // A plain path is measured first, so a huge file is refused before it is read into memory.
-    if let Ok(m) = std::fs::metadata(&path) {
-        if !pack_size_ok(m.len()) {
-            return Err("brush pack is larger than 64 MB".into());
-        }
+    if let Ok(m) = std::fs::metadata(&path)
+        && !pack_size_ok(m.len())
+    {
+        return Err("brush pack is larger than 64 MB".into());
     }
     let bytes = app
         .fs()
@@ -525,13 +526,16 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }));
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_strata_secrets::init())
+        .plugin(tauri_plugin_strata_updater::init())
         .manage(Pending::default())
+        .manage(updates::Updates::default())
         .setup(|app| {
             let root = notes_dir::startup(app.handle());
             app.manage(root);
@@ -540,6 +544,19 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             format_info,
+            updates::update_check,
+            #[cfg(desktop)]
+            updates::desktop::update_download,
+            #[cfg(desktop)]
+            updates::desktop::update_install,
+            #[cfg(desktop)]
+            updates::desktop::update_metered,
+            #[cfg(mobile)]
+            updates::android::update_download,
+            #[cfg(mobile)]
+            updates::android::update_install,
+            #[cfg(mobile)]
+            updates::android::update_metered,
             notes_dir_get,
             notes_dir_set,
             notes_move_result,
