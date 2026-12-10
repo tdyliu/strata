@@ -533,6 +533,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_strata_secrets::init())
         .manage(Pending::default())
+        .manage(updates::Updates::default())
         .setup(|app| {
             let root = notes_dir::startup(app.handle());
             app.manage(root);
@@ -541,6 +542,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             format_info,
+            updates::update_check,
             notes_dir_get,
             notes_dir_set,
             notes_move_result,
