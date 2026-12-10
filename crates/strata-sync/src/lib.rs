@@ -2,6 +2,7 @@
 //! Samsung Cloud has no public third-party API, so there is no provider for it: see `docs/DECISIONS.md`.
 
 mod merge;
+pub mod plan;
 mod provider;
 mod webdav;
 
