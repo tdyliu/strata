@@ -6,13 +6,14 @@ use super::pick::Release;
 
 const API: &str = "https://api.github.com/repos/tdyliu/strata";
 
-/// The API base; debug builds may point it at a local fixture with `STRATA_UPDATE_API`.
+/// The API base. Debug builds read `STRATA_UPDATE_API` at run time; an install test build can
+/// bake one in with `STRATA_UPDATE_API_BUILD` at compile time (CI never sets it, so releases use GitHub).
 pub fn api_base() -> String {
     #[cfg(debug_assertions)]
     if let Ok(base) = std::env::var("STRATA_UPDATE_API") {
         return base;
     }
-    API.into()
+    option_env!("STRATA_UPDATE_API_BUILD").unwrap_or(API).into()
 }
 
 pub fn agent() -> ureq::Agent {
