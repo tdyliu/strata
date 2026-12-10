@@ -25,6 +25,7 @@
   import PasswordDialog from "$lib/components/PasswordDialog.svelte";
   import PdfSaveDialog from "$lib/components/PdfSaveDialog.svelte";
   import ExportSheet from "$lib/components/ExportSheet.svelte";
+  import RevisionBrowser from "$lib/components/RevisionBrowser.svelte";
   import AskDialog from "$lib/components/AskDialog.svelte";
   import { syncCacheCap } from "$lib/pdf/bg";
   import Library from "$lib/components/Library.svelte";
@@ -84,6 +85,10 @@
   tabs.templateFor = (path) => library.templateFor(path);
   let showLibrary = $state(false);
   let showPages = $state(false);
+  /** The revision browser is open over the active note. */
+  let history = $state(false);
+  /** The active tab is a note with saved revisions. */
+  const hasHistory = () => tabs.active?.kind === "note" && [...tabs.active.files.keys()].some((k) => k.startsWith("snapshots/"));
   /** Export sheet open, with the page manager's selection (if it opened it). */
   let exporting: number[] | null = $state(null);
   $effect(() => {
@@ -308,7 +313,7 @@
 
   /** The app's keyboard commands; chords are remappable in Library options. */
   function registerCommands(): () => void {
-    const canvas = () => !!engine && !showLibrary;
+    const canvas = () => !!engine && !showLibrary && !history;
     const sel = () => canvas() && !!engine!.state.selection;
     const t = () => tabs.active;
     const list: Command[] = [
@@ -353,6 +358,7 @@
       { id: "next-tab", label: "Next tab", keys: ["Ctrl+Tab"], run: () => tabs.cycle(1) },
       { id: "prev-tab", label: "Previous tab", keys: ["Ctrl+Shift+Tab"], run: () => tabs.cycle(-1) },
       { id: "hud", label: "Performance overlay", keys: ["F3"], run: () => (hud = !hud) },
+      { id: "history", label: "Revision history…", keys: ["Ctrl+H"], when: () => !!engine && !showLibrary && hasHistory(), run: () => ((showPages = false), (history = !history)) },
       {
         id: "tool-wheel",
         label: "Tool wheel",
@@ -460,6 +466,11 @@
 <CloseDialog {tabs} />
 <PasswordDialog {tabs} />
 <PdfSaveDialog ask={tabs.pdfAsk} />
+{#if history && tabs.active && engine}
+  {#key tabs.active.id}
+    <RevisionBrowser {tabs} tab={tabs.active} {engine} onclose={() => (history = false)} />
+  {/key}
+{/if}
 {#if exporting && tabs.active && engine}
   <ExportSheet {tabs} tab={tabs.active} current={engine.state.page} selection={exporting} onclose={() => (exporting = null)} />
 {/if}
@@ -820,6 +831,7 @@
         notes={library.data?.notes ?? []}
         onclose={() => (showPages = false)}
         onexport={(p) => ((showPages = false), (exporting = p))}
+        onhistory={hasHistory() ? () => ((showPages = false), (history = true)) : undefined}
       />
     {/key}
   {/if}
