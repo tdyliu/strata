@@ -36,6 +36,8 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
 
 `docId` (since v0.7) identifies one note across devices: sync merges two copies only when their ids match, so unrelated notes with the same name never fuse. A new note gets a random UUID; "Save as" to another file and "Save as copy" get a fresh one. Files without it read as `""` and get one on their next save. `revisions` (since v0.7) records which device wrote each `snapshots/<ms>.ysnap`; markers without an entry show as an unknown device. Both are optional on read, so the format version is unchanged.
 
+`shareKeys` (since v0.9, optional, absent until a note is first shared) lists the note's collaboration keys as `{ "pub": <base64url SPKI>, "priv": <base64url PKCS#8> }` ECDSA P-256 pairs. They live in the manifest, not the Yjs doc, so only people who hold the file can sign invites; browser guests never see them. Sync merges two manifests by keeping every distinct key (older file's first), and a new `docId` starts with none.
+
 ## Versioning
 
 - Readers refuse a `formatVersion` newer than they know, with a message to update Strata.
@@ -58,6 +60,8 @@ setup: Y.Map                (absent before v0.3: read as an infinite canvas)
   color: "#RRGGBB"          paper colour
   template: string          template id for new pages
 brushes: Y.Map<string>    brush key -> brush definition JSON (see "Brushes")
+collab:grants: Y.Array     (v0.9) signed sharing grants { g, at, sig }: revoke, role, remove, client, reset; trusted only if signed by a manifest share key
+collab:links: Y.Array      (v0.9) share links made: { linkId, role, perms, expires }; written by members only
 pages: Y.Array<Y.Map>
   id: string (UUID)
   template: string          "blank" | "lined" | "grid" | "dots" | "cornell" | "music" | a plugin's id; absent = blank

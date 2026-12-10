@@ -1,0 +1,18 @@
+name = "strata-signal"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RoomDO"
+
+[[durable_objects.bindings]]
+name = "CODES"
+class_name = "CodesDO"
+
+# The free plan only allows SQLite-backed Durable Objects.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RoomDO", "CodesDO"]
+
+# Optional TURN (opt-in, may cost money): `wrangler secret put TURN_KEY_ID` and `wrangler secret put TURN_KEY_TOKEN`.

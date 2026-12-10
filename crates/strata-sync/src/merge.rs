@@ -91,6 +91,17 @@ pub fn merge_notes(local: &Document, remote: &Document, now_ms: u64) -> Result<M
         lm.doc_id.clone()
     };
     m.modified = lm.modified.max(rm.modified);
+    let (older, younger) = if rm.modified > lm.modified {
+        (lm, rm)
+    } else {
+        (rm, lm)
+    };
+    m.share_keys = older.share_keys.clone();
+    for k in &younger.share_keys {
+        if !m.share_keys.iter().any(|x| x.pub_key == k.pub_key) {
+            m.share_keys.push(k.clone());
+        }
+    }
     m.thumbnails.retain(|p, _| pages.contains(p));
     m.pages = pages;
     let mut revs: BTreeMap<u64, Revision> = BTreeMap::new();
@@ -149,7 +160,7 @@ pub fn state_vector(doc_yjs: &[u8]) -> Result<Vec<u8>, MergeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use strata_format::Manifest;
+    use strata_format::{Manifest, ShareKey};
 
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(format!(
@@ -207,6 +218,20 @@ mod tests {
 
     fn expected() -> serde_json::Value {
         serde_json::from_slice(&fixture("expected.json")).unwrap()
+    }
+
+    #[test]
+    fn merge_unions_share_keys() {
+        let key = |k: &str| ShareKey {
+            pub_key: k.into(),
+            priv_key: format!("{k}-priv"),
+        };
+        let mut a = note(&fixture("a.yjs"), "id1", 10, "pc");
+        let mut b = note(&fixture("b.yjs"), "id1", 20, "tablet");
+        a.manifest.share_keys = vec![key("a")];
+        b.manifest.share_keys = vec![key("b"), key("a")];
+        let m = merge_notes(&b, &a, 99).unwrap();
+        assert_eq!(m.doc.manifest.share_keys, vec![key("a"), key("b")]);
     }
 
     #[test]

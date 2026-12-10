@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
 mod brushlib;
+mod lan_signal;
 mod library;
 mod notes_dir;
 mod sync;
@@ -530,6 +531,7 @@ pub fn run() {
     }
     builder
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_strata_secrets::init())
@@ -540,10 +542,19 @@ pub fn run() {
             let root = notes_dir::startup(app.handle());
             app.manage(root);
             app.manage(sync::SyncService::start(app.handle()));
+            app.manage(lan_signal::LanState::default());
+            // Installers register strata:// links; a dev or portable build registers itself at launch.
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let _ = app.deep_link().register_all();
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             format_info,
+            lan_signal::lan_signal_start,
+            lan_signal::lan_signal_stop,
             updates::update_check,
             #[cfg(desktop)]
             updates::desktop::update_download,

@@ -28,7 +28,7 @@ _Kept current each phase. Last updated: phase 3._
 | Brushes | `app/src/lib/brush/`, `app/src-tauri/src/brushlib.rs`, `components/BrushPicker.svelte`, `BrushEditor.svelte` | phase 4: see "Brush engine" below |
 | Format | `crates/strata-format` | phase 5 (format 3): zip container read/write, version check and migrations. Spec: `FORMAT.md` |
 | Sync | `crates/strata-sync` | provider enum only |
-| Collab relay | `server/` | not started (phase 9) |
+| Collab signaling | `server/` (Worker, Node), `app/src-tauri/src/lan_signal.rs` | phase 9: introduces peers only, stores no notes |
 
 ## Build & release
 - `Cargo.toml` at the root is a workspace containing the app crate and `crates/*`, with a shared release profile.
@@ -161,3 +161,21 @@ Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-l
 - Install test with real builds (a 0.7.99 test build made with `STRATA_UPDATE_API_BUILD` pointing at `check-phase8.mjs --serve`):
   - Windows: the installed 0.7.99 found, downloaded and verified the signed 0.8.0 NSIS installer; closing the window ran it, and Strata came back as 0.8.0 (which then found nothing newer on GitHub).
   - Android (`strata36`): on the emulator's metered network the download waited ("Waiting for Wi-Fi") until tapped; the APK passed its SHA-256 check; the first tap opened Install unknown apps, the next the system update dialog, and 0.8.0 installed. An APK signed with another key is refused by Android (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`).
+
+## Live collaboration (phase 9)
+
+- Peer to peer: everyone in a session keeps a full WebRTC data channel to everyone else (at most 16; the smaller peer id makes the offer). Notes, cursors and pictures never touch a server. Signaling only introduces peers: `server/worker` (Cloudflare Worker, one Durable Object per room, the default), `server/node` (self-hosted, Docker, optional coturn) and `lan_signal.rs` (the hosting app on port 8787, so a LAN works with no internet). All speak `server/shared/protocol.ts`.
+- `app/src/lib/collab/` loads only through `load.ts` (a dynamic import, skipped when Settings > Collaboration is Off):
+  - `keys.ts` share keys (ECDSA P-256 in the manifest), signed invites (`<body>.<sig>` in the URL fragment), member proofs, room ids.
+  - `grants.ts` signed grants in the root array `collab:grants` (revoke, role, remove, client, reset) and `accessOf`. The trusted keys come from the manifest (members) or the invite (guests), never from the doc.
+  - `filter.ts` `checkUpdate`: a guest's update keeps only its own client ids, and every struct is placed (page, layer, item kind, owner) and checked against the guest's permissions. A refused guest reloads from a member instead of undoing.
+  - `session.ts` one note's session: handshake, Yjs sync, awareness, grants, asset transfer in 16 KB chunks, work held while the pen is down. `wire.ts` the binary messages; `rtc.ts` the WebRTC transport (framed over 16 KB); `signal.ts` the signaling client.
+  - `store.svelte.ts` `CollabStore` per tab (share links, invite codes, presence) and `Presence` (cursors and live strokes over awareness); `guest.svelte.ts` `GuestStore` for `/join` and `strata://join`; `tools.ts` which tools a guest sees.
+- UI: `ShareSheet.svelte` (link, 8-character code, QR), `PresenceBar.svelte` (people and their permissions), `CollabCursors.svelte`. The main page is `$lib/Workspace.svelte`; `/join` renders it with a guest, and the app opens `strata://join` links (tauri-plugin-deep-link) as guest tabs. GitHub Pages serves the browser guest at `/strata/join` (`.github/workflows/pages.yml`).
+
+### Checked (phase 9, 2026-12-10)
+
+- `tests/collab.spec.ts` (Playwright, in-page member from `collab/fixture.ts`, enabled by `VITE_STRATA_FIXTURE=1`): an ink-only guest has no text or insert tools, its stroke and cursor reach the member, the member's new page reaches it, and a revoke ends it.
+- `scripts/check-phase9.mjs` against `pnpm tauri dev`: the app shares an edit link without "others" over LAN signaling; a headless Chromium joins, ink travels both ways, and the guest's eraser can't remove the host's stroke (it is told, and the stroke comes back) (8/8). CDP mouse input doesn't reach the WebView2 canvas, so the host's stroke is made through the document.
+- Android (`strata36`, debug x86_64 APK): `adb shell am start -d strata://join#…` opened a guest tab on a desktop-hosted LAN session; a stroke drawn on the emulator reached the desktop and the desktop's reached the emulator.
+- `server/`: Node relay 15 tests, Worker 6 tests; a `wrangler dev` run relayed offers, codes and "left".

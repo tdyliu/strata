@@ -2,7 +2,7 @@ import type { BrushDef } from "../brush/def";
 import { LEGACY, REDACTION_MARKER } from "../brush/defaults";
 import { StampEmitter } from "../brush/emitter";
 import { arcTo, cutStroke } from "../brush/erase";
-import { IDENTITY, pan, pinch, rotateAt, screenBounds, toWorld, zoomAt, type Vec, type View } from "./camera";
+import { IDENTITY, pan, pinch, rotateAt, screenBounds, toScreen, toWorld, zoomAt, type Vec, type View } from "./camera";
 import { OneEuro } from "./filter";
 import { frameDue } from "./fps";
 import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
@@ -140,6 +140,16 @@ export interface PageView {
   template: Template;
 }
 
+/** A collaborator-visible pointer: page-local position, and the stroke in progress (x, y pairs). */
+export interface LivePointer {
+  x: number;
+  y: number;
+  page: number;
+  stroke?: number[];
+  color?: string;
+  size?: number;
+}
+
 interface Active {
   pointerId: number;
   pointerType: string;
@@ -243,6 +253,37 @@ export class InkEngine {
   fingerMode: "auto" | "draw" | "navigate" = "auto";
   /** A still one-finger hold on the canvas (screen px): the tool wheel. */
   onHold: ((x: number, y: number) => void) | null = null;
+  /** Where the pointer is (page-local) and the stroke being drawn, for collaborators: about 20 Hz, 30 Hz while drawing. */
+  onLive?: (p: LivePointer | null) => void;
+  private liveAt = -Infinity;
+  /** Which tools may mark the page (a guest's permissions); unset allows all. */
+  allow?: (tool: Tool) => boolean;
+
+  private emitLive(e: PointerEvent) {
+    const a = this.active?.pointerId === e.pointerId ? this.active : null;
+    if (!this.onLive || e.timeStamp - this.liveAt < (a ? 33 : 50)) return;
+    this.liveAt = e.timeStamp;
+    const [wx, wy] = toWorld(this.view, ...this.local(e));
+    const page = a ? this.pages.indexOf(a.page) : pageAt(this.pages.map((p) => p.rect), wx, wy);
+    if (page < 0) return;
+    const [ox, oy] = origin(this.pages[page].rect);
+    const out: LivePointer = { x: wx - ox, y: wy - oy, page };
+    if (a && !a.shape) {
+      const pts = a.stroke.points;
+      const xy: number[] = [];
+      for (let i = 0; i < pts.length; i += 6) xy.push(pts[i], pts[i + 1]);
+      Object.assign(out, { stroke: xy, color: this.color, size: this.size });
+    }
+    this.onLive(out);
+  }
+
+  /** Screen position of a page-local point, or null if the page is gone. */
+  pageToScreen(page: number, x: number, y: number): Vec | null {
+    const r = this.pages[page]?.rect;
+    if (!r) return null;
+    const [ox, oy] = origin(r);
+    return toScreen(this.view, x + ox, y + oy);
+  }
   private tracker = new TouchTracker((g) => this.onGesture(g));
   private tickTimer = 0;
   /** View when the first finger of this touch run landed; a tap puts it back. */
@@ -852,6 +893,11 @@ export class InkEngine {
       return;
     }
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
+    if (this.allow && !this.allow(this.tool)) {
+      this.canvas.setPointerCapture(e.pointerId);
+      this.panning = { pointerId: e.pointerId, last: p }; // a tool this person may not use: the pen pans instead
+      return;
+    }
     if (this.cropping && e.button === 0) {
       this.endCrop(); // a tap outside the crop handles finishes cropping
       return;
@@ -1002,6 +1048,7 @@ export class InkEngine {
   }
 
   private onMove = (e: PointerEvent) => {
+    if (this.onLive) queueMicrotask(() => this.emitLive(e));
     if (e.pointerType === "touch" && this.touches.has(e.pointerId)) {
       const lp = this.local(e);
       this.touches.set(e.pointerId, lp);
@@ -1059,6 +1106,10 @@ export class InkEngine {
   };
 
   private onUp = (e: PointerEvent) => {
+    if (this.onLive) {
+      this.liveAt = -Infinity; // the stroke ends: say so at once
+      queueMicrotask(() => this.emitLive(e));
+    }
     this.touchUp(e);
     this.touches.delete(e.pointerId);
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;

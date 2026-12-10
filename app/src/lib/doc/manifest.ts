@@ -8,6 +8,14 @@ export interface Revision {
 export interface Identity {
   docId: string;
   revisions: Revision[];
+  /** Collaboration keys (phase 9); a new docId drops them, so a copy is its own room. */
+  shareKeys: ShareKey[];
+}
+
+/** base64url SPKI public and PKCS#8 private ECDSA P-256 keys. */
+export interface ShareKey {
+  pub: string;
+  priv: string;
 }
 
 /** The identity a write should record: copies and id-less (pre-v0.7) notes get a fresh docId. */
@@ -17,7 +25,7 @@ export function nextIdentity(
 ): Identity {
   const docId = o.copy || !cur.docId ? crypto.randomUUID() : cur.docId;
   const revisions = o.snapshot ? [...cur.revisions, { ms: o.now, device: o.device }] : cur.revisions;
-  return { docId, revisions };
+  return { docId, revisions, shareKeys: docId === cur.docId ? cur.shareKeys : [] };
 }
 
 let label: string | null = null;

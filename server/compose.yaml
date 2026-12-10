@@ -1,0 +1,29 @@
+# Self-hosted Strata signaling. Put it behind your reverse proxy (WebSocket path /ws, TLS), then set
+# Settings > Collaboration > Signaling server to wss://your.domain/ws in the app.
+#
+#   docker compose up -d                    # signaling only
+#   docker compose --profile turn up -d     # plus coturn, for people behind strict firewalls
+services:
+  signal:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${PORT:-8788}:${PORT:-8788}"
+
+  coturn:
+    profiles: [turn]
+    image: coturn/coturn:4.7
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -n
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:-}
+      - --realm=${TURN_REALM:-strata}
+      - --listening-port=3478
+      - --no-cli
+      - --no-multicast-peers
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
