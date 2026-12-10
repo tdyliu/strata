@@ -14,6 +14,8 @@ const out = process.argv[3] ?? ".";
 mkdirSync(out, { recursive: true });
 const { send, evaluate, newNote, sleep } = await connect(endpoint);
 const paths = [];
+/** Tabs this script opened; their paths are read at the end, after autosave has named them. */
+const tabIds = [];
 const results = [];
 
 const pen = (type, x, y, force) =>
@@ -119,7 +121,7 @@ const seedStroke = async () => {
   await sleep(200);
 };
 
-const track = async () => paths.push(await evaluate(`window.__strataTabs.active?.path ?? null`));
+const track = async () => tabIds.push(await evaluate(`window.__strataTabs.active?.id`));
 
 try {
   // Page: one A4 page, 10,000 strokes.
@@ -172,8 +174,13 @@ try {
 } finally {
   writeFileSync(`${out}/perf-10k.json`, JSON.stringify(results, null, 2));
   await evaluate(`(async () => {
-    const tabs = window.__strataTabs, paths = ${JSON.stringify(paths)}.filter(Boolean);
-    for (const t of [...tabs.list]) if (!t.path || paths.includes(t.path)) await tabs.close(t);
+    const tabs = window.__strataTabs, ids = ${JSON.stringify(tabIds)}, paths = ${JSON.stringify(paths)}.filter(Boolean);
+    for (const t of [...tabs.list]) {
+      if (!ids.includes(t.id) && !paths.includes(t.path)) continue;
+      await tabs.save(t); // a note never autosaved yet gets its file, so it can be binned
+      if (t.path && !paths.includes(t.path)) paths.push(t.path);
+      await tabs.close(t);
+    }
     if (paths.length) await window.__strataLibrary.trash(paths);
   })()`).catch((e) => console.error("cleanup:", e.message));
   process.exit(0);

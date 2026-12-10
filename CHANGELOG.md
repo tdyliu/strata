@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.10.0 — Phase 10a: performance (2026-12-10)
+- Pages with 10,000 strokes and large infinite canvases pan and zoom at the display's full rate (120 Hz on the test laptop, up from about 70).
+- Erasing and undoing redraw only the spot that changed; on long notes they went from about a third of a second to a few milliseconds.
+- Long notes open about 3x faster and use far less memory: ink is prepared only for pages near where you are looking.
+- Strokes that are tiny on screen (far zoomed out) are drawn with less detail, which you can't see at that size. Exports always use full detail.
+- New setting in Settings > Display: "Rough preview while moving" shows a blurry version of nearby ink instead of blank paper while the sharp picture catches up. It uses up to 8 MB of graphics memory; turn it off on very weak devices.
+
 ## v0.9.0 — Phase 9: live collaboration (2026-12-10)
 - Share a note live: Share in the toolbar makes a link (copied in one tap), an 8-character code and a QR code. People join in Strata or in any browser, see each other's cursors and strokes as they draw, and their names in the presence bar.
 - Links can be view only or edit, and expire after an hour, a day, a week or never. For editors you choose what they may add: ink and handwriting, text, images and pasting, pages, and whether they can change others' work. Change a guest's permissions or remove them from the presence bar; stop a link, or "Reset sharing" to stop every link and guest at once.
