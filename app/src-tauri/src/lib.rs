@@ -526,6 +526,7 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }));
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     builder
         .plugin(tauri_plugin_opener::init())
@@ -543,6 +544,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             format_info,
             updates::update_check,
+            #[cfg(desktop)]
+            updates::desktop::update_download,
+            #[cfg(desktop)]
+            updates::desktop::update_install,
+            #[cfg(desktop)]
+            updates::desktop::update_metered,
             notes_dir_get,
             notes_dir_set,
             notes_move_result,

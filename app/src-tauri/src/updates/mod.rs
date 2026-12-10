@@ -1,4 +1,6 @@
 //! In-app updates: pick the newest GitHub release for the user's channel, then download and install it.
+#[cfg(desktop)]
+pub mod desktop;
 pub mod github;
 pub mod pick;
 
@@ -15,9 +17,20 @@ pub const PLATFORM_ASSET: &str = "_android.apk";
 #[cfg(desktop)]
 pub const PLATFORM_ASSET: &str = "latest.json";
 
+pub const PROGRESS_EVENT: &str = "update://progress";
+
+#[derive(Serialize, Clone)]
+pub struct Progress {
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
 #[derive(Default)]
 pub struct Updates {
     pub picked: Mutex<Option<Release>>,
+    /// The verified desktop update, waiting to be installed on quit.
+    #[cfg(desktop)]
+    pub ready: Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>,
 }
 
 #[derive(Serialize)]
