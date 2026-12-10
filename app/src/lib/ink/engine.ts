@@ -34,6 +34,7 @@ import type { ObjectDraw } from "../items/backend";
 import { imageQuality } from "../brush/quality";
 import "../items/builtins";
 import { SYNC_COST, estimateCost } from "./slicer";
+import { intersects, strokeDiff, unionRect } from "./dirty";
 import { POINT_STRIDE, buildStroke, hitStroke, stampReach, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
@@ -608,6 +609,19 @@ export class InkEngine {
         return;
       }
     }
+    // Strokes changed in place (erase, undo, a lasso move, a remote edit): redraw just where.
+    if (same && !this.layerDirty && !this.viewStale && !this.renderer.rebuilding && events.every((e) => e.path[1] === "strokes")) {
+      let dirty: Rect | null = null;
+      this.pages.forEach((pg, k) => (dirty = unionRect(dirty, strokeDiff(old[k].strokes, pg.strokes, origin(pg.rect)))));
+      if (dirty) {
+        const { groups, top } = this.drawList(dirty);
+        this.renderer.redrawRect(dirty, this.pageDraws(), groups, top);
+        this.selDirty = true;
+      }
+      this.schedule();
+      this.changed();
+      return;
+    }
     this.invalidate();
   };
 
@@ -764,7 +778,21 @@ export class InkEngine {
    * One group per visible layer of each visible page (so translucent layers composite as a whole),
    * each with its objects under its ink; stickies of every page go on top.
    */
-  private drawList(): { groups: { opacity: number; objects: ObjectDraw[]; items: DrawItem[] }[]; top: ObjectDraw[] } {
+  /** World rectangle the screen shows (its bounding box, when the view is rotated). */
+  private viewWorld(): Rect {
+    const w = this.rect.width || innerWidth, h = this.rect.height || innerHeight;
+    const pts = [toWorld(this.view, 0, 0), toWorld(this.view, w, 0), toWorld(this.view, 0, h), toWorld(this.view, w, h)];
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  }
+
+  /**
+   * One group per visible layer of each visible page (so translucent layers composite as a whole),
+   * each with its objects under its ink; stickies of every page go on top. Only strokes touching
+   * `world` (default: the screen) are listed.
+   */
+  private drawList(world: Rect = this.viewWorld()): { groups: { opacity: number; objects: ObjectDraw[]; items: DrawItem[] }[]; top: ObjectDraw[] } {
     const groups: { opacity: number; objects: ObjectDraw[]; items: DrawItem[] }[] = [];
     const top: ObjectDraw[] = [];
     const live = new Set<string>();
@@ -772,12 +800,16 @@ export class InkEngine {
     for (const it of this.selectedItems()) if (it.kind !== "image") deps.texture(it); // keep the moving copy's texture
     for (const pg of this.pages) {
       if (!this.visible(pg)) continue;
-      const objs = pg.items.length ? objectDraws(pg.items, pg.layers, origin(pg.rect), pg.rect, deps, this.excluded) : null;
+      const off = origin(pg.rect);
+      const objs = pg.items.length ? objectDraws(pg.items, pg.layers, off, pg.rect, deps, this.excluded) : null;
+      const byLayer = new Map<string, DrawItem[]>(pg.layers.map((l) => [l.id, []]));
+      for (const s of pg.strokes) {
+        if (this.excluded.has(s.id) || !intersects(world, s.bbox, off)) continue;
+        byLayer.get(layerOf(s.layer, pg.layers))?.push(this.item(s, pg));
+      }
       for (const l of pg.layers) {
         if (l.hidden) continue;
-        const items = pg.strokes
-          .filter((s) => layerOf(s.layer, pg.layers) === l.id && !this.excluded.has(s.id))
-          .map((s) => this.item(s, pg));
+        const items = byLayer.get(l.id) ?? [];
         const objects = objs?.byLayer.get(l.id) ?? [];
         if (items.length || objects.length) groups.push({ opacity: l.opacity, objects, items });
       }

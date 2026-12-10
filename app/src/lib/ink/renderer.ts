@@ -378,6 +378,8 @@ export class Renderer implements ItemBackend {
   private group?: Target;
   /** A progressive rebuild draws here until it swaps with `layer`; created on first use. */
   private back?: Target;
+  /** While a dirty rectangle is redrawn: the device-pixel box [x0, y0, x1, y1] every pass is held to. */
+  private clip: [number, number, number, number] | null = null;
   private job?: { view: View; mat: Float32Array; backdrop: number[]; slicer: Slicer<() => void> };
   /** A selection's picture, and the world to device matrix it was drawn with. */
   private sel?: Target;
@@ -524,6 +526,39 @@ export class Renderer implements ItemBackend {
     return true;
   }
 
+  /**
+   * Redraw only a world rectangle of the layer (an erase, undo or remote edit touched it). The
+   * layer must already be under the current view. A rebuild in flight is restarted in full instead.
+   */
+  redrawRect(world: Rect, pages: PageDraw[], groups: Iterable<DrawGroup>, top: ObjectDraw[] = []) {
+    if (this.job) return this.beginRebuild(pages, groups, top);
+    const [sx0, sy0, sx1, sy1] = screenBounds(this.view, [world.x, world.y, world.x + world.w, world.y + world.h]);
+    const d = this.dpr;
+    const box: [number, number, number, number] = [
+      Math.max(0, Math.floor(sx0 * d) - 2),
+      Math.max(0, Math.floor(sy0 * d) - 2),
+      Math.min(this.w, Math.ceil(sx1 * d) + 2),
+      Math.min(this.h, Math.ceil(sy1 * d) + 2),
+    ];
+    if (box[2] <= box[0] || box[3] <= box[1]) return;
+    this.clip = box;
+    try {
+      for (const op of this.ops(pages, groups, top)) op();
+    } finally {
+      this.clip = null;
+      this.gl.disable(this.gl.SCISSOR_TEST);
+    }
+  }
+
+  /** Full-target passes: the whole target, or just the dirty box while one is redrawn. */
+  private unclipped() {
+    const gl = this.gl;
+    const c = this.clip;
+    if (!c) return gl.disable(gl.SCISSOR_TEST);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(c[0], this.h - c[3], c[2] - c[0], c[3] - c[1]);
+  }
+
   cancelRebuild() {
     this.job?.slicer.clear();
     this.job = undefined;
@@ -545,7 +580,7 @@ export class Renderer implements ItemBackend {
       () => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
         gl.viewport(0, 0, this.w, this.h);
-        gl.disable(gl.SCISSOR_TEST);
+        this.unclipped();
         gl.disable(gl.BLEND);
         gl.clearColor(backdrop[0], backdrop[1], backdrop[2], 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
@@ -565,7 +600,7 @@ export class Renderer implements ItemBackend {
       ops.push(() => {
         this.group ??= target(gl, gl.RGBA8, this.w, this.h);
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.group.fbo);
-        gl.disable(gl.SCISSOR_TEST);
+        this.unclipped();
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         if (g.objects?.length) this.drawObjects(this.group, g.objects);
@@ -574,7 +609,7 @@ export class Renderer implements ItemBackend {
       ops.push(() => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
         gl.viewport(0, 0, this.w, this.h);
-        gl.disable(gl.SCISSOR_TEST);
+        this.unclipped();
         gl.enable(gl.BLEND);
         gl.blendEquation(gl.FUNC_ADD);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -634,7 +669,7 @@ export class Renderer implements ItemBackend {
     const u = this.quad.u;
     gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
     gl.viewport(0, 0, this.w, this.h);
-    gl.disable(gl.SCISSOR_TEST);
+    this.unclipped();
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -857,10 +892,11 @@ export class Renderer implements ItemBackend {
     const b = xfBounds(xf, it.bbox);
     const [sx0, sy0, sx1, sy1] = screenBounds(this.view, [b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy]);
     const d = this.dpr;
-    const x0 = Math.max(0, Math.floor(sx0 * d) - 2);
-    const y0 = Math.max(0, Math.floor(sy0 * d) - 2);
-    const x1 = Math.min(this.w, Math.ceil(sx1 * d) + 2);
-    const y1 = Math.min(this.h, Math.ceil(sy1 * d) + 2);
+    const c0 = this.clip ?? [0, 0, this.w, this.h];
+    const x0 = Math.max(c0[0], Math.floor(sx0 * d) - 2);
+    const y0 = Math.max(c0[1], Math.floor(sy0 * d) - 2);
+    const x1 = Math.min(c0[2], Math.ceil(sx1 * d) + 2);
+    const y1 = Math.min(c0[3], Math.ceil(sy1 * d) + 2);
     if (x1 <= x0 || y1 <= y0) return;
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(x0, this.h - y1, x1 - x0, y1 - y0);
