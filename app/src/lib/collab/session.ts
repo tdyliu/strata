@@ -210,8 +210,14 @@ export class Session {
     return m;
   }
 
+  private grantReads = 0;
+
   private async refreshGrants() {
-    this.grants = await readGrants(this.doc.ydoc, this.pubs());
+    // Reads verify signatures asynchronously and can finish out of order: only the latest may land.
+    const n = ++this.grantReads;
+    const g = await readGrants(this.doc.ydoc, this.pubs());
+    if (n !== this.grantReads || this.ended) return;
+    this.grants = g;
     for (const p of this.peerList) if (p.authed) this.reevaluate(p);
     if (!this.isMember && this.h.me.invite) {
       const mine = accessOf({ member: false, invite: this.h.me.invite, guest: this.myGuest ?? undefined }, this.grants, this.h.now(), this.pubs());

@@ -31,7 +31,7 @@ export function pair(): [Channel, Channel] {
 export async function until(cond: () => boolean, ms = 3000): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
-    if (Date.now() > end) throw new Error("timed out waiting");
+    if (Date.now() > end) throw new Error(`timed out waiting: ${cond.toString().slice(0, 120)}`);
     await new Promise((r) => setTimeout(r, 2));
   }
 }
