@@ -12,6 +12,8 @@ import { DEFAULT_SETUP, pageSize, pageSizeOf, readSetup, type Setup } from "./pa
 export const LOCAL = Symbol("local");
 /** Origin for loading a saved file: not an edit, so neither undoable nor dirtying. */
 export const LOAD = Symbol("load");
+/** Origin for ink synced from another device: dirtying (so it saves) but never undoable here. */
+export const REMOTE = Symbol("remote");
 
 export type YStroke = Y.Map<unknown>;
 
@@ -482,6 +484,54 @@ export class NoteDoc {
 
   encode(): Uint8Array {
     return Y.encodeStateAsUpdate(this.ydoc);
+  }
+
+  /** What this copy holds (`Y.encodeStateVector`), so sync sends only what it lacks. */
+  stateVector(): Uint8Array {
+    return Y.encodeStateVector(this.ydoc);
+  }
+
+  /** Applies another device's edits. They render through the usual observers but stay off the undo stack. */
+  applyRemote(update: Uint8Array) {
+    Y.applyUpdate(this.ydoc, update, REMOTE);
+  }
+
+  /** The note as it was at `snap` (from `snapshot()`), as a separate doc with its own fresh history. */
+  atSnapshot(snap: Uint8Array): NoteDoc {
+    const past = Y.createDocFromSnapshot(this.ydoc, Y.decodeSnapshot(snap));
+    const d = NoteDoc.load(Y.encodeStateAsUpdate(past));
+    past.destroy();
+    return d;
+  }
+
+  /**
+   * Makes this note look like `past`, as one undo step. Pages that match the past are left alone,
+   * so their strokes keep their history and renderer caches; the rest are deleted or replaced by copies.
+   */
+  restoreFrom(past: NoteDoc) {
+    const json = (m: Y.Map<unknown>) => JSON.stringify(m.toJSON());
+    const was = new Map(past.pages.map((p, i) => [p.get("id") as string, { page: p, i }]));
+    this.undo.stopCapturing();
+    this.ydoc.transact(() => {
+      for (const k of [...this.setupMap.keys()]) if (!past.setupMap.has(k)) this.setupMap.delete(k);
+      for (const [k, v] of past.setupMap.entries())
+        if (JSON.stringify(this.setupMap.get(k)) !== JSON.stringify(v)) this.setupMap.set(k, v instanceof Y.AbstractType ? v.clone() : v);
+      // Keep unchanged pages that are still in past order; everything else goes.
+      let last = -1;
+      for (let i = 0; i < this.pages.length; ) {
+        const p = this.pages.get(i);
+        const w = was.get(p.get("id") as string);
+        if (w && w.i > last && json(p) === json(w.page)) {
+          last = w.i;
+          i++;
+        } else this.pages.delete(i, 1);
+      }
+      // Fill the gaps with copies of the past pages.
+      past.pages.forEach((p, i) => {
+        if (this.pages.get(i)?.get("id") !== p.get("id")) this.pages.insert(i, [p.clone()]);
+      });
+    }, LOCAL);
+    this.undo.stopCapturing();
   }
 
   /** A marker of the current state; with gc off, enough to rebuild this revision later. */

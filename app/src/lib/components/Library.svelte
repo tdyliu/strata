@@ -2,6 +2,8 @@
   import { native, type LibFolder, type LibNote } from "$lib/doc/io";
   import { uiZoom } from "./zoom";
   import Settings from "./Settings.svelte";
+  import SyncBadge from "./SyncBadge.svelte";
+  import { folderStatus, syncStore } from "$lib/doc/sync.svelte";
   import { FOLDER_COLORS, type LibraryStore, type StartView } from "$lib/doc/library.svelte";
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import type { Sort } from "$lib/doc/arrange";
@@ -228,6 +230,18 @@
             <label><input type="radio" name="view" checked={store.prefs.view === "grid"} onchange={() => store.setPref("view", "grid")} />Pages</label>
             <label><input type="radio" name="view" checked={store.prefs.view === "list"} onchange={() => store.setPref("view", "list")} />List</label>
           </fieldset>
+          {#if native}
+            <fieldset>
+              <legend>Sync</legend>
+              <label
+                ><input
+                  type="checkbox"
+                  checked={syncStore.folders.includes(store.here)}
+                  onchange={(e) => void syncStore.setFolder(store.here, e.currentTarget.checked).catch((err) => (store.error = String(err)))}
+                />Sync the notes in this folder</label
+              >
+            </fieldset>
+          {/if}
           <fieldset>
             <legend>When Strata opens</legend>
             {#each STARTS as [id, label] (id)}
@@ -323,7 +337,10 @@
                 use:press={() => ({ folder: f })}
               >
                 <span class="name">{f.name}</span>
-                <span class="meta">{store.folderNoteCount(f.path)} {store.folderNoteCount(f.path) === 1 ? "note" : "notes"}</span>
+                <span class="meta"
+                  >{store.folderNoteCount(f.path)} {store.folderNoteCount(f.path) === 1 ? "note" : "notes"}
+                  {#if syncStore.folders.includes(f.path)}<SyncBadge status={folderStatus(syncStore.status, f.path) ?? { state: "queued" }} />{/if}</span
+                >
               </button>
               <button class="kebab" aria-label="Options for {f.name}" onclick={(e) => openMenu(e, { folder: f })}>
                 <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 5h.01M12 12h.01M12 19h.01" /></svg>
@@ -360,6 +377,7 @@
                 <span class="name">
                   {#if n.pinned}<svg class="pin" viewBox="0 0 24 24" width="14" height="14" aria-label="Pinned"><path d="M9 4h6l-1 5 3 3H7l3-3-1-5Zm3 8v8" /></svg>{/if}
                   {n.title}
+                  {#if syncStore.status[n.path]}<SyncBadge status={syncStore.status[n.path]} />{/if}
                 </span>
                 <span class="meta">
                   {when(store.prefs.sort === "created" ? n.created : n.modified)}{#if n.pages > 1}, {n.pages} pages{/if}{#if searching && n.folder !== store.data?.root},
@@ -410,6 +428,12 @@
           {/each}
         </div>
         <button role="menuitem" onclick={() => ((menu = null), (tplFolder = f))}>Default template…</button>
+        {#if native}
+          {@const on = syncStore.folders.includes(f.path)}
+          <button role="menuitem" onclick={() => ((menu = null), void syncStore.setFolder(f.path, !on).catch((err) => (store.error = String(err))))}
+            >{on ? "Stop syncing" : "Sync this folder"}</button
+          >
+        {/if}
         <button role="menuitem" onclick={() => ((menu = null), (picking = [f.path]))}>Move to…</button>
         <button role="menuitem" class="danger" onclick={() => remove([f.path], `the folder “${f.name}” and its notes`)}>Delete</button>
       {/if}

@@ -39,6 +39,20 @@ pub struct Manifest {
     /// Unix ms of the last save.
     #[serde(default)]
     pub modified: u64,
+    /// Identity across copies of the same note on different devices: sync merges only equal ids.
+    /// Empty in files written before v0.7.
+    #[serde(default)]
+    pub doc_id: String,
+    /// Who made each revision marker in `snapshots/` (keyed by its unix ms).
+    #[serde(default)]
+    pub revisions: Vec<Revision>,
+}
+
+/// A revision marker's origin: `snapshots/<ms>.ysnap` was written on `device`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Revision {
+    pub ms: u64,
+    pub device: String,
 }
 
 impl Manifest {
@@ -50,6 +64,8 @@ impl Manifest {
             pages: Vec::new(),
             thumbnails: BTreeMap::new(),
             modified: 0,
+            doc_id: String::new(),
+            revisions: Vec::new(),
         }
     }
 }
@@ -301,6 +317,26 @@ mod tests {
         let d = read(Cursor::new(b)).unwrap();
         assert_eq!(d.manifest.pages, ["a"]);
         assert!(d.manifest.title.is_empty() && d.manifest.thumbnails.is_empty());
+    }
+
+    #[test]
+    fn manifest_without_doc_id_reads_empty() {
+        let m = br#"{"formatVersion":5,"appVersion":"0.6.1","pages":["a"]}"#;
+        let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m), (DOC, b"x")]);
+        let d = read(Cursor::new(b)).unwrap();
+        assert!(d.manifest.doc_id.is_empty() && d.manifest.revisions.is_empty());
+    }
+
+    #[test]
+    fn doc_id_and_revisions_round_trip() {
+        let m = Manifest {
+            doc_id: "abc".into(),
+            revisions: vec![Revision { ms: 7, device: "pc".into() }],
+            ..Manifest::new("0.7.0")
+        };
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains(r#""docId":"abc""#) && json.contains(r#""revisions":[{"ms":7,"device":"pc"}]"#));
+        assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), m);
     }
 
     #[test]

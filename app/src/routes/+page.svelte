@@ -25,6 +25,7 @@
   import PasswordDialog from "$lib/components/PasswordDialog.svelte";
   import PdfSaveDialog from "$lib/components/PdfSaveDialog.svelte";
   import ExportSheet from "$lib/components/ExportSheet.svelte";
+  import RevisionBrowser from "$lib/components/RevisionBrowser.svelte";
   import AskDialog from "$lib/components/AskDialog.svelte";
   import { syncCacheCap } from "$lib/pdf/bg";
   import Library from "$lib/components/Library.svelte";
@@ -40,7 +41,8 @@
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { native, startupPaths } from "$lib/doc/io";
+  import { NOTES_MOVED, native, notesMoveResult, startupPaths } from "$lib/doc/io";
+  import { startSync } from "$lib/doc/sync.svelte";
   import { Tabs } from "$lib/doc/tabs.svelte";
   import { library as brushes } from "$lib/brush/library.svelte";
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
@@ -83,6 +85,10 @@
   tabs.templateFor = (path) => library.templateFor(path);
   let showLibrary = $state(false);
   let showPages = $state(false);
+  /** The revision browser is open over the active note. */
+  let history = $state(false);
+  /** The active tab is a note with saved revisions. */
+  const hasHistory = () => tabs.active?.kind === "note" && [...tabs.active.files.keys()].some((k) => k.startsWith("snapshots/"));
   /** Export sheet open, with the page manager's selection (if it opened it). */
   let exporting: number[] | null = $state(null);
   $effect(() => {
@@ -268,6 +274,7 @@
   /** Recovered work and files the OS handed over always open; otherwise the start option decides. */
   async function startDocuments() {
     if (!native) return void tabs.newNote(); // browser preview and smoke tests: no library
+    await followNotesMove();
     await tabs.restoreRecovery();
     await tabs.openPaths(await startupPaths());
     takeIntents();
@@ -276,6 +283,18 @@
     if (start === "resume") await tabs.openPaths(tabs.lastSession());
     else if (start === "new") tabs.newNote();
     if (!tabs.list.length) home();
+  }
+
+  /** The notes folder moved out of Documents at launch: tabs and the session follow, and the user is told once. */
+  async function followNotesMove() {
+    const m = await notesMoveResult().catch(() => null);
+    if (!m || m.kind === "nothing") return;
+    if (m.kind === "moved") tabs.retarget([[m.from, m.to]]);
+    const body =
+      m.kind === "moved"
+        ? `Your notes moved from ${m.from} to ${m.to}, out of the OneDrive-synced Documents folder.`
+        : `Strata wanted to move your notes out of Documents, but its new folder already has files in it. Your notes stay in ${m.kept}. You can pick a folder in Settings.`;
+    tabs.ask = { title: m.kind === "moved" ? "Notes folder moved" : "Notes folder not moved", body, confirm: "OK", resolve: () => (tabs.ask = null) };
   }
 
   /** A tooltip's key hint, e.g. " (Ctrl+Z)". */
@@ -294,7 +313,7 @@
 
   /** The app's keyboard commands; chords are remappable in Library options. */
   function registerCommands(): () => void {
-    const canvas = () => !!engine && !showLibrary;
+    const canvas = () => !!engine && !showLibrary && !history;
     const sel = () => canvas() && !!engine!.state.selection;
     const t = () => tabs.active;
     const list: Command[] = [
@@ -339,6 +358,7 @@
       { id: "next-tab", label: "Next tab", keys: ["Ctrl+Tab"], run: () => tabs.cycle(1) },
       { id: "prev-tab", label: "Previous tab", keys: ["Ctrl+Shift+Tab"], run: () => tabs.cycle(-1) },
       { id: "hud", label: "Performance overlay", keys: ["F3"], run: () => (hud = !hud) },
+      { id: "history", label: "Revision history…", keys: ["Ctrl+H"], when: () => !!engine && !showLibrary && hasHistory(), run: () => ((showPages = false), (history = !history)) },
       {
         id: "tool-wheel",
         label: "Tool wheel",
@@ -354,7 +374,11 @@
 
   onMount(() => {
     try {
-      engine = new InkEngine(canvas, (st) => (s = st));
+      engine = new InkEngine(canvas, (st) => {
+        s = st;
+        if (!st.drawing) tabs.flushRemote(); // other devices' ink waits for pen-up
+      });
+      tabs.busy = () => !!engine?.state.drawing;
       tabs.onActivate = (next, prev) => {
         if (prev) prev.view = engine!.view;
         engine!.load(next.doc, next.view);
@@ -366,6 +390,8 @@
         home();
       };
       startDocuments();
+      void startSync({ remote: (p, u, d) => tabs.onRemote(p, u, d), changed: () => void library.refresh() });
+      window.addEventListener(NOTES_MOVED, (e) => tabs.retarget([(e as CustomEvent<[string, string]>).detail]));
       const saved = savedPressure();
       if (saved) engine.set({ pressure: saved });
       s = engine.state;
@@ -440,6 +466,17 @@
 <CloseDialog {tabs} />
 <PasswordDialog {tabs} />
 <PdfSaveDialog ask={tabs.pdfAsk} />
+{#if history && tabs.active && engine}
+  {#key tabs.active.id}
+    <RevisionBrowser
+      {tabs}
+      tab={tabs.active}
+      {engine}
+      taken={(p) => !!library.data?.notes.some((n) => n.path === p) || tabs.list.some((t) => t.path === p)}
+      onclose={() => (history = false)}
+    />
+  {/key}
+{/if}
 {#if exporting && tabs.active && engine}
   <ExportSheet {tabs} tab={tabs.active} current={engine.state.page} selection={exporting} onclose={() => (exporting = null)} />
 {/if}
@@ -800,6 +837,7 @@
         notes={library.data?.notes ?? []}
         onclose={() => (showPages = false)}
         onexport={(p) => ((showPages = false), (exporting = p))}
+        onhistory={hasHistory() ? () => ((showPages = false), (history = true)) : undefined}
       />
     {/key}
   {/if}

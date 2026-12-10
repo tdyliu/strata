@@ -486,3 +486,24 @@ describe("rotatePages", () => {
     expect([d.pages.get(0).get("w"), d.pages.get(0).get("h")]).toEqual([794, 1123]);
   });
 });
+
+describe("remote updates", () => {
+  const mk = () => buildStroke({ id: "x", brush: "", def: LEGACY.pen, color: "#000000", size: 4, pressure: DEFAULT_PRESSURE, points: [0, 0, 0.5, 0, 0, 0, 10, 10, 0.5, 0, 0, 8] });
+
+  it("applyRemote adds strokes and Ctrl+Z does not undo them", () => {
+    const here = NoteDoc.create();
+    const there = NoteDoc.load(here.encode());
+    here.addStrokes(0, [mk()]);
+    there.addStrokes(0, [mk(), mk()]);
+    here.applyRemote(Y.encodeStateAsUpdate(there.ydoc, here.stateVector()));
+    expect(here.strokes(0).length).toBe(3);
+    here.undo.undo();
+    expect(here.strokes(0).length).toBe(2); // only the local stroke went
+    expect(here.undo.canUndo()).toBe(false);
+  });
+
+  it("stateVector matches Yjs", () => {
+    const d = NoteDoc.create();
+    expect([...d.stateVector()]).toEqual([...Y.encodeStateVector(d.ydoc)]);
+  });
+});

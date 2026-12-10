@@ -16,6 +16,7 @@
     notes,
     onclose,
     onexport,
+    onhistory,
   }: {
     engine: InkEngine;
     tabs: Tabs;
@@ -24,6 +25,8 @@
     onclose: () => void;
     /** Export the given pages. */
     onexport?: (pages: number[]) => void;
+    /** Open revision history; undefined when the note has none. */
+    onhistory?: () => void;
   } = $props();
 
   // The sheet is re-created per tab ({#key} in +page), so it reads its note once.
@@ -246,6 +249,7 @@
         <button class="quiet" disabled={!paged} title="Rotate right" aria-label="Rotate right" onclick={() => doc.rotatePages(targets, 1)}>⟳</button>
         <button class="quiet" disabled={!paged || targets.length >= ids.length} onclick={() => (moving = true)}>Move to note…</button>
         {#if onexport}<button class="quiet" onclick={() => onexport(targets)}>Export…</button>{/if}
+        <button class="quiet" disabled={!onhistory} title={onhistory ? "" : "No saved revisions yet"} onclick={() => onhistory?.()}>Revision history…</button>
         <button class="quiet danger" disabled={targets.length >= ids.length} onclick={remove}>Delete</button>
       </footer>
     {:else if tab === "style"}

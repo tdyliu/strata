@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Identity, Revision } from "./manifest";
 
 /** Mirrors `strata_format::Manifest`. */
 export interface Manifest {
@@ -8,6 +9,14 @@ export interface Manifest {
   pages: string[];
   thumbnails: Record<string, string>;
   modified: number;
+  /** Absent in files written before v0.7. */
+  docId?: string;
+  revisions?: Revision[];
+}
+
+/** A note's identity from its manifest, with defaults for older files. */
+export function identityOf(m: Manifest): Identity {
+  return { docId: m.docId ?? "", revisions: m.revisions ?? [] };
 }
 
 export interface FileData {
@@ -90,7 +99,32 @@ export async function writeZip(path: string, entries: [string, Uint8Array, boole
 export const recoveryDir = () => invoke<string>("recovery_dir");
 export const listRecovery = () => invoke<string[]>("list_recovery");
 export const discardRecovery = (path: string) => invoke<void>("discard_recovery", { path });
-/** A free path in the default notes folder (Documents/Strata on desktop). */
+/** Tells sync a tab opened (with its Yjs state vector) or closed `path`. Silent outside the app. */
+export const syncSetOpen = (path: string, open: boolean, state?: Uint8Array) =>
+  native ? invoke<void>("sync_set_open", { path, open, state: state ? [...state] : null }).catch(() => {}) : Promise.resolve();
+/** Tells sync a tab wrote `path`. */
+export const syncSaved = (path: string) => (native ? invoke<void>("sync_saved", { path }).catch(() => {}) : Promise.resolve());
+export const syncNow = () => (native ? invoke<void>("sync_now").catch(() => {}) : Promise.resolve());
+
+/** What happened when the notes folder moved (mirrors `notes_dir::MoveOutcome`). */
+export type MoveOutcome = { kind: "nothing" } | { kind: "moved"; from: string; to: string } | { kind: "targetNotEmpty"; kept: string };
+/** Window event after Settings moved the notes folder; detail is `[from, to]`. */
+export const NOTES_MOVED = "strata:notes-moved";
+export const notesDirGet = () => invoke<string>("notes_dir_get");
+export const notesDirSet = (path: string) => invoke<MoveOutcome>("notes_dir_set", { path });
+/** The launch-time move out of Documents, once; null afterwards. */
+export const notesMoveResult = () => invoke<MoveOutcome | null>("notes_move_result");
+
+/** `p` after each `[from, to]` folder move: the folder itself or anything under it. */
+export function remapPath(p: string, pairs: [string, string][]): string {
+  for (const [from, to] of pairs) {
+    if (p === from) return to;
+    if (p.startsWith(from + "\\") || p.startsWith(from + "/")) return to + p.slice(from.length);
+  }
+  return p;
+}
+
+/** A free path in the default notes folder (~/Strata on desktop). */
 export const newNotePath = (title: string, folder?: string | null) =>
   invoke<string>("new_note_path", { title, folder: folder || null });
 export const startupPaths = () => invoke<string[]>("startup_paths");

@@ -5,6 +5,9 @@ import type * as Y from "yjs";
 import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
 import { loadAsset, putAsset } from "../brush/assets";
 import * as io from "./io";
+import { deviceLabel, nextIdentity, type Revision } from "./manifest";
+import { RemoteInbox } from "./remote";
+import { copySource } from "./revisions";
 import { pageThumb } from "./thumbs";
 import { DEFAULT_SETUP } from "./paper";
 import { pdfToNote } from "../pdf/import";
@@ -74,6 +77,12 @@ export interface Tab {
   wasLocked: boolean;
   /** Redaction answered "Save anyway" (true), or Cancel, which pauses autosave ("hold"). */
   redact: false | true | "hold";
+  /** Identity across devices ("" until first written). */
+  docId: string;
+  /** Who made each revision marker in `files`' snapshots. */
+  revisions: Revision[];
+  /** Another device's ink arrived since the last write: the next write marks a revision for it. */
+  mergedFrom: string | null;
 }
 
 export type CloseChoice = "save" | "discard" | "cancel";
@@ -122,7 +131,31 @@ export class Tabs {
       notice: "",
       wasLocked: false,
       redact: false,
+      docId: "",
+      revisions: [],
+      mergedFrom: null,
     };
+  }
+
+  /** True while the pen is on the active note (set by the page); remote ink waits for pen-up. */
+  busy: () => boolean = () => false;
+  private inbox = new RemoteInbox((path, update, device) => this.applyRemote(path, update, device), () => this.busy());
+
+  /** Another device's ink for an open note (from sync). */
+  onRemote(path: string, update: Uint8Array, device: string) {
+    this.inbox.receive(path, update, device);
+  }
+
+  /** Call on pen-up. */
+  flushRemote() {
+    this.inbox.flush();
+  }
+
+  private applyRemote(path: string, update: Uint8Array, device: string) {
+    const tab = this.list.find((t) => t.path === path && t.kind === "note");
+    if (!tab) return;
+    tab.doc.applyRemote(update); // dirties the tab, so autosave writes the merge
+    tab.mergedFrom = device;
   }
 
   private add(doc: NoteDoc, init: Partial<Tab>): Tab {
@@ -146,6 +179,7 @@ export class Tabs {
     });
     this.activate(tab.id);
     this.persist();
+    if (tab.path) void io.syncSetOpen(tab.path, true, tab.kind === "note" ? doc.stateVector() : undefined);
     return tab;
   }
 
@@ -166,17 +200,19 @@ export class Tabs {
   /** Follows renames and moves made in the library, including notes inside a moved folder. */
   retarget(pairs: [string, string][]) {
     for (const t of this.list) {
-      for (const [from, to] of pairs) {
-        if (!t.path) continue;
-        if (t.path === from) t.path = to;
-        else if (t.path.startsWith(from + "\\") || t.path.startsWith(from + "/")) t.path = to + t.path.slice(from.length);
-        else continue;
-        t.title = io.titleFromPath(t.path);
-      }
+      if (!t.path) continue;
+      const to = io.remapPath(t.path, pairs);
+      if (to === t.path) continue;
+      void io.syncSetOpen(t.path, false);
+      void io.syncSetOpen(to, true, t.kind === "note" ? t.doc.stateVector() : undefined);
+      t.path = to;
+      t.title = io.titleFromPath(to);
     }
-    this.recent = this.recent.map((r) => pairs.reduce((p, [from, to]) => (p === from ? to : p.startsWith(from + "\\") || p.startsWith(from + "/") ? to + p.slice(from.length) : p), r));
+    this.recent = this.recent.map((r) => io.remapPath(r, pairs));
     localStorage.setItem(RECENT_KEY, JSON.stringify(this.recent));
-    this.persist();
+    // Before anything opens (the notes folder moved at launch) the saved session follows too.
+    if (this.list.length) this.persist();
+    else localStorage.setItem(SESSION_KEY, JSON.stringify(this.lastSession().map((p) => io.remapPath(p, pairs))));
   }
 
   /** Closes, without saving, tabs whose files (or folders) went to the bin. */
@@ -215,7 +251,7 @@ export class Tabs {
         }
         const f = await io.readNote(path);
         const title = path.startsWith("content:") && f.manifest.title ? f.manifest.title : io.titleFromPath(path);
-        this.add(NoteDoc.load(f.doc), { path, title, files: f.files });
+        this.add(NoteDoc.load(f.doc), { path, title, files: f.files, ...io.identityOf(f.manifest) });
         this.remember(path);
       } catch (e) {
         this.forget(path);
@@ -293,7 +329,7 @@ export class Tabs {
     for (const recovery of await io.listRecovery()) {
       try {
         const f = await io.readNote(recovery);
-        this.add(NoteDoc.load(f.doc), { recovery, title: f.manifest.title || "Recovered", dirty: true, files: f.files });
+        this.add(NoteDoc.load(f.doc), { recovery, title: f.manifest.title || "Recovered", dirty: true, files: f.files, ...io.identityOf(f.manifest) });
       } catch {
         await io.discardRecovery(recovery);
       }
@@ -310,8 +346,12 @@ export class Tabs {
       path = await saveDialog({ defaultPath: `${tab.title}.strata`, filters: FILTERS });
       if (!path) return false;
     }
-    if (!(await this.write(tab, path, true))) return false;
+    // Save as to another file starts a separate note: it must never merge with the original.
+    const fresh = as && tab.path !== null && path !== tab.path;
+    if (!(await this.write(tab, path, true, false, fresh))) return false;
     if (path !== tab.path) {
+      if (tab.path) void io.syncSetOpen(tab.path, false);
+      void io.syncSetOpen(path, true);
       tab.path = path;
       tab.title = io.titleFromPath(path);
       this.persist();
@@ -391,8 +431,11 @@ export class Tabs {
       tab.saving = false;
     }
     tab.error = "";
+    void io.syncSaved(path);
     if (c.mode !== "strata") return true; // a copy: the tab stays on its file
     if (path !== tab.path) {
+      if (tab.path) void io.syncSetOpen(tab.path, false);
+      void io.syncSetOpen(path, true);
       tab.path = path;
       tab.title = io.titleFromPath(path);
       this.persist();
@@ -431,6 +474,11 @@ export class Tabs {
     return false;
   }
 
+  /** Writes a past revision (`past`, from `NoteDoc.atSnapshot`) as a new note at `path`. */
+  saveRevisionCopy(tab: Tab, past: NoteDoc, path: string): Promise<boolean> {
+    return this.writeCopy({ ...tab, ...copySource(past, tab.files), title: io.titleFromPath(path) }, path);
+  }
+
   /** Writes the note as a .strata file at `path`; the tab stays on its own file. */
   writeCopy(tab: Tab, path: string): Promise<boolean> {
     return this.write(tab, path, false, true);
@@ -461,11 +509,18 @@ export class Tabs {
     return true;
   }
 
-  private async write(tab: Tab, path: string, snapshot: boolean, copy = false): Promise<boolean> {
+  private async write(tab: Tab, path: string, snapshot: boolean, copy = false, fresh = false): Promise<boolean> {
     const rev = tab.rev;
     const files = new Map(tab.files);
     const now = Date.now();
     if (snapshot) files.set(`snapshots/${now}.ysnap`, tab.doc.snapshot());
+    // A write after another device's ink arrived marks a revision for that device.
+    const merged = copy ? null : tab.mergedFrom;
+    if (merged && !snapshot) {
+      snapshot = true;
+      files.set(`snapshots/${now}.ysnap`, tab.doc.snapshot());
+    }
+    const id = nextIdentity(tab, { copy: copy || fresh, snapshot, now, device: merged ?? (await deviceLabel()) });
     tab.saving = true;
     try {
       // Thumbnails for the library and page manager; unchanged pages come from the cache.
@@ -494,6 +549,7 @@ export class Tabs {
           pages: tab.doc.pageIds,
           thumbnails,
           modified: now,
+          ...id,
         },
         doc: tab.doc.encode(),
         files,
@@ -505,6 +561,12 @@ export class Tabs {
       tab.saving = false;
     }
     if (copy) return true;
+    tab.docId = id.docId;
+    tab.revisions = id.revisions;
+    if (merged && tab.mergedFrom === merged) tab.mergedFrom = null;
+    // Sync uploads what was just written, and learns what this tab now holds.
+    void io.syncSetOpen(path, true, tab.doc.stateVector());
+    void io.syncSaved(path);
     if (snapshot) {
       tab.files = files;
       tab.lastSnapshot = now;
@@ -520,6 +582,7 @@ export class Tabs {
 
   private drop(tab: Tab) {
     clearTimeout(tab.timer);
+    if (tab.path) void io.syncSetOpen(tab.path, false);
     this.unsource.get(tab.id)?.();
     this.unsource.delete(tab.id);
     const i = this.list.indexOf(tab);

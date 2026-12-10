@@ -136,3 +136,15 @@ Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-l
 
 - `scripts/check-phase6b.mjs` against `pnpm tauri dev`: insert, lasso move, ink to image, save and reopen, Strata PDF export and reopen (9/9).
 - Android emulator `strata36` (debug APK): text box typed with the soft keyboard, style bar visible above it; image inserted through the system photo picker.
+
+## Sync and revisions (phase 7)
+
+- `crates/strata-sync`: `SyncProvider` (list/stat/get/put/mkdir/rename/delete, conditional PUT) with a WebDAV implementation on ureq; `plan()` turns what each file looks like locally, remotely and at the last sync into an action; `Engine` runs sweeps (all synced folders) and `check_open` (open notes only), merges notes with yrs (`merge.rs`), makes conflict copies, keeps an offline queue and the server trash. State (`sync-state.json`) holds each file's last etag and hash, the queue and the synced folders.
+- `app/src-tauri/src/sync.rs`: one background thread owns the engine; commands `sync_*` and events `sync://status|remote|conflict|trashed|changed|folders` connect it to the UI with absolute paths. The password lives in the keychain through `crates/tauri-plugin-strata-secrets` (keyring on desktop, AndroidKeyStore AES-GCM on Android).
+- An open note is never rewritten by sync: the engine sends the Yjs update the tab lacks (from the state vector the tab reported at its last open/save), `Tabs` applies it with origin `REMOTE` (off the undo stack) once the pen is up, and the tab's next save writes and uploads the merge with a revision marker for the other device.
+- Revisions are the `snapshots/<ms>.ysnap` files (gc is off). `NoteDoc.atSnapshot` rebuilds one as a separate doc for the browser; `restoreFrom` replaces only the pages that differ, as one undo step.
+
+### Checked (phase 7, 2026-12-10)
+
+- `scripts/check-phase7.mjs` against `pnpm tauri dev` and the `dav_server` example: upload, remote ink appearing live in the open note and surviving Ctrl+Z, PDF conflict copy, revision browser (9/9).
+- Android x86_64 debug APK builds with the Kotlin secrets plugin.

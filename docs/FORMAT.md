@@ -26,11 +26,15 @@ No other entry names are allowed. Readers reject names outside `assets/`, `thumb
   "title": "Field notes",
   "pages": ["7f0c…", "…"],
   "thumbnails": { "7f0c…": "thumbs/7f0c….png" },
-  "modified": 1796700468845
+  "modified": 1796700468845,
+  "docId": "3b1e…-…",
+  "revisions": [{ "ms": 1796700468845, "device": "DESKTOP-PC" }]
 }
 ```
 
 `pages` repeats the page order from `doc.yjs` so a library can list a note without loading Yjs. `title`, `thumbnails` and `modified` are optional on read.
+
+`docId` (since v0.7) identifies one note across devices: sync merges two copies only when their ids match, so unrelated notes with the same name never fuse. A new note gets a random UUID; "Save as" to another file and "Save as copy" get a fresh one. Files without it read as `""` and get one on their next save. `revisions` (since v0.7) records which device wrote each `snapshots/<ms>.ysnap`; markers without an entry show as an unknown device. Both are optional on read, so the format version is unchanged.
 
 ## Versioning
 

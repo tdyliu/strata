@@ -643,3 +643,41 @@ test("convert lassoed ink to an image", async ({ page }) => {
   });
   expect(u).toEqual({ items: 0, strokes: 1 });
 });
+
+test("revision browser: scrub to first tick shows the old page, Restore applies it, Ctrl+Z reverts", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
+  await page.goto("/");
+  await expect(page.getByTestId("canvas")).toBeVisible();
+  const draw = async (y: number) => {
+    await page.mouse.move(300, y);
+    await page.mouse.down();
+    await page.mouse.move(500, y + 20, { steps: 8 });
+    await page.mouse.up();
+  };
+  await draw(250);
+  // A revision with one stroke, as a save would make.
+  await page.evaluate(() => {
+    const t = (window as any).__strataTabs.active;
+    t.files.set("snapshots/1000.ysnap", t.doc.snapshot());
+  });
+  await draw(350);
+  await draw(450);
+  expect(await strokes(page)).toBe(3);
+
+  await page.keyboard.press("Control+h");
+  const bar = page.getByRole("dialog", { name: "Revision history" });
+  await expect(bar).toBeVisible();
+  const slider = bar.getByRole("slider", { name: "Revision" });
+  await slider.focus();
+  await page.keyboard.press("Home");
+  await expect(bar.getByText(/unknown device/)).toBeVisible();
+  await expect.poll(() => strokes(page)).toBe(1); // the preview
+
+  await bar.getByRole("button", { name: "Restore" }).click();
+  await expect(bar).toBeHidden();
+  expect(await strokes(page)).toBe(1);
+  await page.keyboard.press("Control+z");
+  expect(await strokes(page)).toBe(3);
+  expect(errors).toEqual([]);
+});

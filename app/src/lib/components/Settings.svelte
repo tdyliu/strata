@@ -1,6 +1,9 @@
 <script lang="ts">
   import { ANDROID, RAIL_MAX, RAIL_MIN, RAIL_SCALE, UI_MAX, UI_MIN, endPreview, holdZoom, liveSizes, previewSize, type LibraryStore } from "$lib/doc/library.svelte";
   import { measureRefresh } from "$lib/ink/fps";
+  import { NOTES_MOVED, native, notesDirGet, notesDirSet } from "$lib/doc/io";
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import SyncSettings from "./SyncSettings.svelte";
 
   // App-wide settings, shown in the library menu and in the sheet over a note.
   let {
@@ -26,6 +29,27 @@
     if (which === "ui") store.setPref("uiScale", v);
     else store.setPref("rail", { ...store.prefs.rail, scale: v });
     endPreview(which);
+  }
+  let notesDir = $state("");
+  let notesMsg = $state("");
+  if (native && !ANDROID) notesDirGet().then((d) => (notesDir = d)).catch(() => {});
+  /** Moves the notes folder to a picked folder; a folder that already holds files is refused. */
+  async function changeNotesDir() {
+    const picked = await openDialog({ directory: true, defaultPath: notesDir });
+    if (typeof picked !== "string") return;
+    try {
+      const r = await notesDirSet(picked);
+      if (r.kind === "targetNotEmpty") notesMsg = "That folder already has files in it. Pick an empty or new folder.";
+      else {
+        // Open tabs follow (the page listens), so a later save doesn't recreate the old folder.
+        if (r.kind === "moved") window.dispatchEvent(new CustomEvent(NOTES_MOVED, { detail: [r.from, r.to] }));
+        notesDir = picked;
+        notesMsg = r.kind === "moved" ? "Notes moved." : "";
+        void store.refresh();
+      }
+    } catch (e) {
+      notesMsg = `Couldn't move the notes: ${e}`;
+    }
   }
   // While the interface size is dragged this panel keeps its saved size, so the slider stays
   // under the finger instead of sliding away from it as everything else grows.
@@ -108,6 +132,19 @@
       <label><input type="checkbox" checked={store.prefs.wheelPinned} onchange={(e) => store.setPref("wheelPinned", e.currentTarget.checked)} />Keep a small wheel in the corner</label>
       <p class="aside">The Tab key opens it too (change it under Keyboard shortcuts).</p>
     </fieldset>
+    {#if native && !ANDROID}
+      <h3 class="section">Storage</h3>
+      <fieldset>
+        <legend>Notes folder</legend>
+        <p class="aside path">{notesDir}</p>
+        <button class="shortcuts" onclick={changeNotesDir}>Change…</button>
+        {#if notesMsg}<p class="aside">{notesMsg}</p>{/if}
+      </fieldset>
+    {/if}
+    {#if native}
+      <h3 class="section">Sync</h3>
+      <SyncSettings />
+    {/if}
     {#if onshortcuts}
       <button class="shortcuts" onclick={onshortcuts}>Keyboard shortcuts</button>
     {/if}
@@ -124,6 +161,9 @@
     border-top: 1px solid var(--rule);
     font-size: 13px;
     font-weight: 600;
+  }
+  .path {
+    overflow-wrap: anywhere;
   }
   .aside {
     margin: 2px 0 0;
