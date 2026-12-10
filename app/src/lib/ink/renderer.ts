@@ -1,3 +1,4 @@
+import { lodStep } from "./lod";
 import type { BrushDef } from "../brush/def";
 import { STAMP_STRIDE } from "../brush/emitter";
 import { assetBytes, imageFits, loadAsset, onAsset } from "../brush/assets";
@@ -23,6 +24,8 @@ export interface DrawItem {
   xf?: Float32Array;
   /** Multiplies the brush's opacity. */
   opacity?: number;
+  /** Widest stamp radius, world units; enables level of detail when set. */
+  reach?: number;
 }
 
 /** A run of items composited together: one layer of one page. */
@@ -348,6 +351,8 @@ interface Prog {
 
 export class Renderer implements ItemBackend {
   readonly gl: WebGL2RenderingContext;
+  /** Thin the stamps of strokes a few pixels wide in committed ink (never live ink, selections or exports). */
+  lod = false;
   readonly desynchronized: boolean;
   private w = 1;
   private h = 1;
@@ -837,14 +842,17 @@ export class Renderer implements ItemBackend {
     }
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, cacheable ? this.buffer(it) : this.upload(it));
-    const B = STAMP_STRIDE * 4;
+    // Level of detail: every k-th stamp (capsule node) of a stroke a few pixels wide.
+    const k = this.lod && (dst === this.layer || dst === this.group) ? lodStep(2 * (it.reach ?? Infinity) * xs * this.view.scale * d, it.count, def.buildup) : 1;
+    const n = Math.ceil(it.count / k);
+    const B = STAMP_STRIDE * 4 * k;
     gl.vertexAttribPointer(0, 4, gl.FLOAT, false, B, 0);
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, B, 16);
     // Capsules: B is the next node; a one-node stroke pairs the node with itself (a dot).
-    const next = it.ribbon && it.count > 1 ? B : 0;
+    const next = it.ribbon && n > 1 ? B : 0;
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, B, next);
     gl.vertexAttribPointer(3, 2, gl.FLOAT, false, B, next + 16);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, it.ribbon ? Math.max(1, it.count - 1) : it.count);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, it.ribbon ? Math.max(1, n - 1) : n);
 
     // Pass 2: composite onto the destination.
     gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.fbo : null);

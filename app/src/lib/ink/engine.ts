@@ -33,7 +33,7 @@ import { ItemTextures, zoomBucket } from "../items/textures";
 import type { ObjectDraw } from "../items/backend";
 import { imageQuality } from "../brush/quality";
 import "../items/builtins";
-import { POINT_STRIDE, buildStroke, hitStroke, strokeExtent, type Stroke } from "./stroke";
+import { POINT_STRIDE, buildStroke, hitStroke, stampReach, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
 import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } from "../doc/layers";
@@ -317,6 +317,7 @@ export class InkEngine {
     private keys = true,
   ) {
     this.renderer = new Renderer(canvas);
+    this.renderer.lod = true; // exports make their own renderer and stay at full detail
     this.renderer.onAsset = () => this.invalidate(); // an image tip or grain arrived
     this.textures = new ItemTextures(this.renderer, { bitmap: decodeAsset });
     this.textures.onReady = () => this.invalidate(); // an object finished painting
@@ -991,6 +992,7 @@ export class InkEngine {
       stamps: emitter.stamps,
       count: 0,
       bbox: emitter.bbox,
+      reach: Infinity, // set at pen-up; live ink is never thinned
     };
     const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: stroke.color, def, ribbon: emitter.ribbon, off, clip: page.rect, opacity: stroke.opacity };
     this.active = {
@@ -1164,6 +1166,7 @@ export class InkEngine {
     s.stamps = a.emitter.stamps;
     s.count = a.emitter.count;
     s.bbox = a.emitter.bbox;
+    s.reach = stampReach(s.stamps, s.count);
     this.doc.undo.stopCapturing();
     const target = a.page.y.get("strokes") as Y.Array<YStroke>;
     this.doc.ydoc.transact(() => {
