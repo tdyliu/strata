@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.0 — Phase 8: in-app updates (2026-12-10)
+- Strata updates itself from GitHub Releases. Settings > Updates: download and install automatically (default), tell me when there's an update, or don't check; check daily (default), weekly or monthly; Stable or Beta channel; Check now.
+- Checks happen at most once per chosen interval, the app's start included. A failed check (offline) tries again within the hour.
+- Desktop: the update downloads in the background, its signature is checked, and it installs when you quit, after your notes are saved. "Restart to update" applies it right away.
+- Android: the APK downloads in the background and is checked against GitHub's SHA-256; one tap opens the system installer. The first time, Android asks you to allow installs from Strata. Downloads wait for Wi-Fi unless "Download updates on mobile data" is on (tap "Waiting for Wi-Fi" to download anyway).
+- No pop-ups: update news is a small button beside the save status (and in the library), hidden while you draw.
+
 ## v0.7.0 — Phase 7: sync and revision history (2026-12-10)
 - Sync with a WebDAV server (Nextcloud, ownCloud, Synology and others): server address, user name and an app password in Settings > Sync, with Test connection. The password is kept in Windows Credential Manager or the Android Keystore.
 - Sync is off until you turn it on per folder (the folder's menu, or "Sync the notes in this folder" in the library options for loose notes). Folders and notes show a small cloud: synced, syncing, waiting or offline, or a problem.

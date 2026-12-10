@@ -148,3 +148,14 @@ Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-l
 
 - `scripts/check-phase7.mjs` against `pnpm tauri dev` and the `dav_server` example: upload, remote ink appearing live in the open note and surviving Ctrl+Z, PDF conflict copy, revision browser (9/9).
 - Android x86_64 debug APK builds with the Kotlin secrets plugin.
+
+## In-app updates (phase 8)
+
+- `app/src-tauri/src/updates/`: `pick.rs` (pure: channel filter, semver order, no downgrade, asset lookup, digest parsing), `github.rs` (release list over ureq), `mod.rs` (`update_check`, `Updates` state, `verify_file`), `desktop.rs` (Tauri updater with the picked `latest.json` as its endpoint; download, verify, install) and `android.rs` (APK download to the cache, SHA-256 check, install through `crates/tauri-plugin-strata-updater`). Progress goes out as `update://progress`.
+- `app/src/lib/updates.svelte.ts`: `Updates` decides when (prefs `updates`, `due()`, hourly tick, Wi-Fi wait) and holds the state shown by `UpdatePill.svelte` (tab strip and library header, inside the chrome that hides while drawing) and `UpdateSettings.svelte`. The window close handler installs a ready desktop update after `tabs.closeAll()`.
+
+### Checked (phase 8, 2026-12-10)
+
+- `scripts/check-phase8.mjs` against `pnpm tauri dev` with a local release-list fixture and a dummy bundle signed with the real updater key: check finds 99.0.0 on both channels, the app's own schedule downloads it and the pill reads "Restart to update", a damaged signature is refused and leaves nothing to install (6/6).
+- Android release APK builds; `aapt` shows `REQUEST_INSTALL_PACKAGES` and the install receiver merged from the plugin.
+- Not yet run: a real install on quit (desktop) and the installer hand-off on the `strata36` emulator.

@@ -8,6 +8,8 @@ use super::{PROGRESS_EVENT, Progress, Updates};
 
 #[tauri::command]
 pub async fn update_download(app: AppHandle) -> Result<(), String> {
+    // A new download replaces any earlier one, even if it fails.
+    app.state::<Updates>().ready.lock().unwrap().take();
     let url = {
         let picked = app.state::<Updates>().picked.lock().unwrap().clone();
         let r = picked.ok_or("no update picked")?;
