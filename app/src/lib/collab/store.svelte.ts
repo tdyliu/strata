@@ -91,10 +91,70 @@ function linksArray(doc: Y.Doc): Y.Array<LinkInfo> {
   return a;
 }
 
+type Aw = Session["awareness"];
+
+/**
+ * Cursors and live strokes over one session's awareness. Follows the session's current awareness (a guest's is
+ * replaced when its note reloads) and re-announces this person's name and colour on each.
+ */
+export class Presence {
+  tick = $state(0);
+  private aw: Aw | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private bump = () => queueMicrotask(() => this.tick++);
+
+  constructor(
+    private get: () => Aw | null | undefined,
+    private me: () => { name: string; color: string },
+    private show: () => boolean,
+  ) {
+    this.timer = setInterval(this.bump, 1000); // fades
+  }
+
+  private sync(): Aw | null {
+    const aw = this.get() ?? null;
+    if (aw !== this.aw) {
+      this.aw?.off("change", this.bump);
+      this.aw = aw;
+      aw?.on("change", this.bump);
+      aw?.setLocalState({ ...this.me() });
+    }
+    return aw;
+  }
+
+  /** Other people's cursors and live strokes; faded ones are left out. */
+  cursors(): Cursor[] {
+    void this.tick;
+    const aw = this.sync();
+    if (!aw || !this.show()) return [];
+    const now = Date.now();
+    const out: Cursor[] = [];
+    for (const [client, s] of aw.getStates()) {
+      const st = s as { name?: string; color?: string; live?: LivePoint & { at: number } };
+      if (client === aw.clientID || !st.live || now - st.live.at > CURSOR_FADE_MS) continue;
+      out.push({ ...st.live, client, name: st.name ?? "", color: st.color ?? PERSON_COLORS[0] });
+    }
+    return out;
+  }
+
+  /** This device's pointer (the engine throttles it to about 20 Hz, 30 Hz while drawing). */
+  pointer(p: LivePoint | null) {
+    const aw = this.sync();
+    if (aw && this.show()) aw.setLocalStateField("live", p && { ...p, at: Date.now() });
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.aw?.off("change", this.bump);
+    this.aw = null;
+  }
+}
+
 interface Open {
   live: Live;
   codes?: { putCode(code: string, token: string): void; close(): void };
-  offAware: () => void;
+  presence: Presence;
 }
 
 export class CollabStore {
@@ -148,14 +208,15 @@ export class CollabStore {
       now: () => Date.now(),
     };
     const live = await this.d.start(h, room, groups);
-    const bump = () => this.tick++;
-    const aw = live.session.awareness;
-    aw?.on("change", bump);
-    aw?.setLocalState({ name: h.name, color: h.color });
+    const presence = new Presence(
+      () => live.session.awareness,
+      () => ({ name: h.name, color: h.color }),
+      () => this.d.prefs().showCursors,
+    );
     this.sessions.set(tab.id, live.session);
-    this.open_.set(tab.id, { live, offAware: () => aw?.off("change", bump) });
-    this.timer ??= setInterval(bump, 1000); // peers joining or leaving, cursor fades
-    bump();
+    this.open_.set(tab.id, { live, presence });
+    this.timer ??= setInterval(() => this.tick++, 1000); // peers joining or leaving
+    this.tick++;
   }
 
   /** Leaves the tab's room (tab closed, or sharing reset). */
@@ -164,7 +225,7 @@ export class CollabStore {
     if (!o) return;
     this.open_.delete(tab.id);
     this.sessions.delete(tab.id);
-    o.offAware();
+    o.presence.stop();
     o.codes?.close();
     o.live.close();
     if (!this.open_.size) {
@@ -213,7 +274,7 @@ export class CollabStore {
   }
 
   links(tab: CollabTab): LinkInfo[] {
-    this.tick; // re-read when the doc changes
+    void this.tick; // re-read when the doc changes
     const a = tab.doc.ydoc.getMap("collab").get("links") as Y.Array<LinkInfo> | undefined;
     return a?.toArray() ?? [];
   }
@@ -246,30 +307,13 @@ export class CollabStore {
   }
 
   people(tabId: string): PeerInfo[] {
-    this.tick;
+    void this.tick;
     return this.sessions.get(tabId)?.peers() ?? [];
   }
 
-  /** Other people's cursors and live strokes, newest first; faded ones are left out. */
-  cursors(tabId: string): Cursor[] {
-    this.tick;
-    const aw = this.sessions.get(tabId)?.awareness;
-    if (!aw || !this.d.prefs().showCursors) return [];
-    const now = Date.now();
-    const out: Cursor[] = [];
-    for (const [client, s] of aw.getStates()) {
-      const st = s as { name?: string; color?: string; live?: LivePoint & { at: number } };
-      if (client === aw.clientID || !st.live || now - st.live.at > CURSOR_FADE_MS) continue;
-      out.push({ ...st.live, client, name: st.name ?? "", color: st.color ?? PERSON_COLORS[0] });
-    }
-    return out;
-  }
-
-  /** This device's pointer (the engine throttles it to about 20 Hz, 30 Hz while drawing). */
-  pointer(tabId: string, p: LivePoint | null) {
-    const aw = this.sessions.get(tabId)?.awareness;
-    if (!aw || !this.d.prefs().showCursors) return;
-    aw.setLocalStateField("live", p && { ...p, at: Date.now() });
+  presence(tabId: string): Presence | null {
+    void this.tick;
+    return this.open_.get(tabId)?.presence ?? null;
   }
 
   /** Pen-up: remote work held while drawing is applied. */

@@ -256,6 +256,8 @@ export class InkEngine {
   /** Where the pointer is (page-local) and the stroke being drawn, for collaborators: about 20 Hz, 30 Hz while drawing. */
   onLive?: (p: LivePointer | null) => void;
   private liveAt = -Infinity;
+  /** Which tools may mark the page (a guest's permissions); unset allows all. */
+  allow?: (tool: Tool) => boolean;
 
   private emitLive(e: PointerEvent) {
     const a = this.active?.pointerId === e.pointerId ? this.active : null;
@@ -891,6 +893,11 @@ export class InkEngine {
       return;
     }
     if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
+    if (this.allow && !this.allow(this.tool)) {
+      this.canvas.setPointerCapture(e.pointerId);
+      this.panning = { pointerId: e.pointerId, last: p }; // a tool this person may not use: the pen pans instead
+      return;
+    }
     if (this.cropping && e.button === 0) {
       this.endCrop(); // a tap outside the crop handles finishes cropping
       return;

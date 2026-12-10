@@ -531,6 +531,7 @@ pub fn run() {
     }
     builder
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_strata_secrets::init())
@@ -542,6 +543,12 @@ pub fn run() {
             app.manage(root);
             app.manage(sync::SyncService::start(app.handle()));
             app.manage(lan_signal::LanState::default());
+            // Installers register strata:// links; a dev or portable build registers itself at launch.
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let _ = app.deep_link().register_all();
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

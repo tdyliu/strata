@@ -17,8 +17,13 @@ const LISTS = new Set(["strokes", "items", "layers"]);
 
 export function checkUpdate(doc: Y.Doc, update: Uint8Array, access: Access, guest: string, authors: Map<number, string>): Check {
   if (access.role === "member") return { ok: true, update };
-  if (access.role !== "edit") return { ok: false, need: "view" };
   const own = (client: number) => authors.get(client) === guest;
+  if (access.role !== "edit") {
+    // A catch-up with nothing of the guest's own (after every handshake) is fine: there is nothing to apply.
+    const d = Y.decodeUpdate(update);
+    if (!d.structs.some((s) => own(s.id.client)) && d.ds.clients.size === 0) return { ok: true, update: Y.encodeStateAsUpdate(new Y.Doc()) };
+    return { ok: false, need: "view" };
+  }
 
   // Keep only the guest's own structs.
   let decoded = Y.decodeUpdate(update);

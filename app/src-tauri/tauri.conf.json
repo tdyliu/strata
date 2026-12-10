@@ -60,7 +60,24 @@
       "endpoints": [
         "https://github.com/tdyliu/strata/releases/latest/download/latest.json"
       ],
-      "windows": { "installMode": "passive" }
+      "windows": {
+        "installMode": "passive"
+      }
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "strata"
+        ]
+      },
+      "mobile": [
+        {
+          "scheme": [
+            "strata"
+          ],
+          "appLink": false
+        }
+      ]
     }
   }
 }

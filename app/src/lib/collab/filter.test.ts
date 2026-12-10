@@ -43,6 +43,14 @@ describe("checkUpdate", () => {
     expect(checkUpdate(member.ydoc, diff(), { role: "view", perms: new Set(), until: null }, "g", authors)).toEqual({ ok: false, need: "view" });
   });
 
+  it("a view guest's empty catch-up (nothing new) passes, so it isn't sent back to reload", () => {
+    const { member, authors, diff } = setup();
+    const view: Access = { role: "view", perms: new Set(), until: null };
+    const r = checkUpdate(member.ydoc, diff(), view, "g", authors);
+    expect(r.ok).toBe(true);
+    expect(checkUpdate(member.ydoc, Y.encodeStateAsUpdate(new Y.Doc()), view, "g", authors).ok).toBe(true);
+  });
+
   it("stroke with ink perm passes; without ink fails ink", () => {
     const { member, guest, authors, diff } = setup();
     guest.addStrokes(0, [stroke("g1")]);

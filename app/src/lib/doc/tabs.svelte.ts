@@ -83,6 +83,8 @@ export interface Tab {
   revisions: Revision[];
   /** Collaboration keys from the manifest (phase 9). */
   shareKeys: ShareKey[];
+  /** Someone else's shared note: never autosaved, closes without asking. */
+  guest: boolean;
   /** Another device's ink arrived since the last write: the next write marks a revision for it. */
   mergedFrom: string | null;
 }
@@ -140,6 +142,7 @@ export class Tabs {
       docId: "",
       revisions: [],
       shareKeys: [],
+      guest: false,
       mergedFrom: null,
     };
   }
@@ -165,6 +168,20 @@ export class Tabs {
     tab.mergedFrom = device;
   }
 
+  /** A shared note opened as a guest. */
+  openGuest(doc: NoteDoc, title: string): Tab {
+    return this.add(doc, { title, guest: true, autosave: false });
+  }
+
+  /** Swaps a tab's note (a guest's copy replaced by a member's), keeping the tab. */
+  replaceDoc(tab: Tab, doc: NoteDoc) {
+    const old = tab.doc;
+    tab.doc = doc;
+    this.watch(tab, doc);
+    if (this.activeId === tab.id) this.onActivate(tab, tab);
+    old.destroy();
+  }
+
   private add(doc: NoteDoc, init: Partial<Tab>): Tab {
     const raw: Tab = { ...this.blank(), doc, ...init };
     // Brush images the note carries, for the renderer.
@@ -175,8 +192,17 @@ export class Tabs {
     this.list.push(raw);
     const tab = this.list.at(-1)!; // the reactive proxy
     this.unsource.set(tab.id, addSource(() => tab.files));
+    this.watch(tab, doc);
+    this.activate(tab.id);
+    this.persist();
+    if (tab.path) void io.syncSetOpen(tab.path, true, tab.kind === "note" ? doc.stateVector() : undefined);
+    this.onOpened(tab);
+    return tab;
+  }
+
+  private watch(tab: Tab, doc: NoteDoc) {
     doc.ydoc.on("update", (_u: Uint8Array, origin: unknown) => {
-      if (origin === LOAD) return;
+      if (origin === LOAD || tab.doc !== doc) return;
       tab.dirty = true;
       tab.rev++;
       if (io.native) {
@@ -184,11 +210,6 @@ export class Tabs {
         tab.timer = window.setTimeout(() => this.autosave(tab), AUTOSAVE_MS);
       }
     });
-    this.activate(tab.id);
-    this.persist();
-    if (tab.path) void io.syncSetOpen(tab.path, true, tab.kind === "note" ? doc.stateVector() : undefined);
-    this.onOpened(tab);
-    return tab;
   }
 
   /** Remembers which files are open, for resuming next launch. */
@@ -373,7 +394,7 @@ export class Tabs {
   }
 
   private async autosave(tab: Tab) {
-    if (!this.list.includes(tab) || !tab.dirty) return;
+    if (!this.list.includes(tab) || !tab.dirty || tab.guest) return;
     if (tab.kind === "pdf") {
       // Waits for the redaction answer; after Cancel only an explicit save asks again.
       if (tab.autosave && tab.path && tab.redact !== "hold" && !tab.saving) await this.save(tab);
@@ -632,6 +653,7 @@ export class Tabs {
 
   /** Makes a tab safe to close: true once its work is saved or the user chose to drop it. */
   private async settle(tab: Tab): Promise<boolean> {
+    if (tab.guest) return true; // "Save a copy" is the guest's explicit save
     const empty = !tab.path && tab.doc.pageIds.every((_, i) => tab.doc.strokes(i).length === 0 && tab.doc.items(i).length === 0);
     if (!tab.dirty || empty) return true;
     // Autosaving: finish the pending write instead of asking.

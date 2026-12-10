@@ -12,6 +12,8 @@ const config = {
     adapter: adapter({
       fallback: "index.html",
     }),
+    // GitHub Pages serves the browser guest page under /strata (STRATA_BASE=/strata); the app uses "".
+    paths: { base: process.env.STRATA_BASE ?? "" },
   },
 };
 

@@ -1,14 +1,14 @@
 <script lang="ts">
-  import type { CollabStore } from "$lib/collab";
+  import type { Presence } from "$lib/collab";
   import type { InkEngine } from "$lib/ink/engine";
   import type { View } from "$lib/ink/camera";
 
   // `view` is passed only so cursors move with pan and zoom.
-  let { store, tabId, engine, view }: { store: CollabStore; tabId: string; engine: InkEngine; view: View } = $props();
+  let { presence, engine, view }: { presence: Presence; engine: InkEngine; view: View } = $props();
 
   const shown = $derived.by(() => {
     void view;
-    return store.cursors(tabId).flatMap((c) => {
+    return presence.cursors().flatMap((c) => {
       const at = engine.pageToScreen(c.page, c.x, c.y);
       if (!at) return [];
       let path = "";
