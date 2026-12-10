@@ -5,6 +5,7 @@ import type * as Y from "yjs";
 import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
 import { loadAsset, putAsset } from "../brush/assets";
 import * as io from "./io";
+import { deviceLabel, nextIdentity, type Revision } from "./manifest";
 import { pageThumb } from "./thumbs";
 import { DEFAULT_SETUP } from "./paper";
 import { pdfToNote } from "../pdf/import";
@@ -74,6 +75,10 @@ export interface Tab {
   wasLocked: boolean;
   /** Redaction answered "Save anyway" (true), or Cancel, which pauses autosave ("hold"). */
   redact: false | true | "hold";
+  /** Identity across devices ("" until first written). */
+  docId: string;
+  /** Who made each revision marker in `files`' snapshots. */
+  revisions: Revision[];
 }
 
 export type CloseChoice = "save" | "discard" | "cancel";
@@ -122,6 +127,8 @@ export class Tabs {
       notice: "",
       wasLocked: false,
       redact: false,
+      docId: "",
+      revisions: [],
     };
   }
 
@@ -215,7 +222,7 @@ export class Tabs {
         }
         const f = await io.readNote(path);
         const title = path.startsWith("content:") && f.manifest.title ? f.manifest.title : io.titleFromPath(path);
-        this.add(NoteDoc.load(f.doc), { path, title, files: f.files });
+        this.add(NoteDoc.load(f.doc), { path, title, files: f.files, ...io.identityOf(f.manifest) });
         this.remember(path);
       } catch (e) {
         this.forget(path);
@@ -293,7 +300,7 @@ export class Tabs {
     for (const recovery of await io.listRecovery()) {
       try {
         const f = await io.readNote(recovery);
-        this.add(NoteDoc.load(f.doc), { recovery, title: f.manifest.title || "Recovered", dirty: true, files: f.files });
+        this.add(NoteDoc.load(f.doc), { recovery, title: f.manifest.title || "Recovered", dirty: true, files: f.files, ...io.identityOf(f.manifest) });
       } catch {
         await io.discardRecovery(recovery);
       }
@@ -310,7 +317,9 @@ export class Tabs {
       path = await saveDialog({ defaultPath: `${tab.title}.strata`, filters: FILTERS });
       if (!path) return false;
     }
-    if (!(await this.write(tab, path, true))) return false;
+    // Save as to another file starts a separate note: it must never merge with the original.
+    const fresh = as && tab.path !== null && path !== tab.path;
+    if (!(await this.write(tab, path, true, false, fresh))) return false;
     if (path !== tab.path) {
       tab.path = path;
       tab.title = io.titleFromPath(path);
@@ -461,11 +470,12 @@ export class Tabs {
     return true;
   }
 
-  private async write(tab: Tab, path: string, snapshot: boolean, copy = false): Promise<boolean> {
+  private async write(tab: Tab, path: string, snapshot: boolean, copy = false, fresh = false): Promise<boolean> {
     const rev = tab.rev;
     const files = new Map(tab.files);
     const now = Date.now();
     if (snapshot) files.set(`snapshots/${now}.ysnap`, tab.doc.snapshot());
+    const id = nextIdentity(tab, { copy: copy || fresh, snapshot, now, device: await deviceLabel() });
     tab.saving = true;
     try {
       // Thumbnails for the library and page manager; unchanged pages come from the cache.
@@ -494,6 +504,7 @@ export class Tabs {
           pages: tab.doc.pageIds,
           thumbnails,
           modified: now,
+          ...id,
         },
         doc: tab.doc.encode(),
         files,
@@ -505,6 +516,8 @@ export class Tabs {
       tab.saving = false;
     }
     if (copy) return true;
+    tab.docId = id.docId;
+    tab.revisions = id.revisions;
     if (snapshot) {
       tab.files = files;
       tab.lastSnapshot = now;

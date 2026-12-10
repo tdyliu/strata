@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Identity, Revision } from "./manifest";
 
 /** Mirrors `strata_format::Manifest`. */
 export interface Manifest {
@@ -8,6 +9,14 @@ export interface Manifest {
   pages: string[];
   thumbnails: Record<string, string>;
   modified: number;
+  /** Absent in files written before v0.7. */
+  docId?: string;
+  revisions?: Revision[];
+}
+
+/** A note's identity from its manifest, with defaults for older files. */
+export function identityOf(m: Manifest): Identity {
+  return { docId: m.docId ?? "", revisions: m.revisions ?? [] };
 }
 
 export interface FileData {
