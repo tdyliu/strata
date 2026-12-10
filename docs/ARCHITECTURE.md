@@ -123,3 +123,16 @@ Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-l
 ### Checked (phase 6a, 2026-12-08)
 
 `app/scripts/check-phase6a.mjs` passes natively over CDP: a PDF opened through the OS "open-paths" event, drawn on with a pen, saved as a Strata PDF and reopened with the stroke editable; all three PDF kinds and OpenRaster exported through the native writers; the redacted copy has no text; the OpenRaster zip starts with a stored `mimetype`. GIMP 3.2 opens the PSD and OpenRaster files with layers, opacity and visibility intact.
+
+## Objects (phase 6b)
+
+- Page objects live in `pages[i].items` (format 5): text boxes, images (assets by sha-256, crop as fractions) and sticky notes. Each kind is an `ItemKind` in `items/kinds.ts` (builtins in `items/builtins.ts`); plugins add kinds with `registerItemKind`. A kind gives its box, hit test, paint, and optionally `svg` and `pdf` forms.
+- Drawing order everywhere is the same: each layer's objects under that layer's ink, sticky notes above all. The renderer draws objects as textures through `ItemBackend`, so a WebGPU backend can replace WebGL2 later. `paintItem` (`items/paint.ts`) paints one object to a canvas for textures, raster export and thumbnails.
+- Text editing is a textarea over the page (`TextEditor.svelte`) with `TextStyleBar.svelte` above the keyboard; committing measures lines with `layoutText` and writes one undo step.
+- The lasso selects objects with ink: `itemEdits` turns the selection transform into object edits (text size scales; a folded sticky only moves). Crop is its own mode with edge handles.
+- Export: raster and SVG draw objects in order; Universal PDF writes text as real text in a font subset (WOFF 1.0 files in `static/fonts/pdf/`), images as images, other kinds as pictures; Strata PDF writes each object as an annotation (`/NM strata:item:<id>`) with the same drawing as its appearance and attaches image assets.
+
+### Checked (phase 6b, 2026-12-09)
+
+- `scripts/check-phase6b.mjs` against `pnpm tauri dev`: insert, lasso move, ink to image, save and reopen, Strata PDF export and reopen (9/9).
+- Android emulator `strata36` (debug APK): text box typed with the soft keyboard, style bar visible above it; image inserted through the system photo picker.
