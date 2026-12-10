@@ -65,6 +65,12 @@ Phase 10 is split. 10a (this doc) is the engine work. 10b (settings, dark theme,
 - **Margin:** while panning, the area just outside the view (about half a screen each side) is drawn in the reduced mode during progressive rebuilds, so a short pan shows ink immediately, then sharpens.
 - At rest, after the progressive rebuild completes, everything on screen is full quality (goal 4).
 
+### 4b. Overview picture (setting)
+
+- A single low-resolution picture of the whole page set or canvas (about 1024 px on its long side, roughly 4 MB of GPU memory), refreshed in the background after edits, off the pen path.
+- Drawn under the layer while the view moves, so any area not yet redrawn shows a blurry version of the real ink instead of blank paper, then sharpens. On a very large canvas it is coarse but still shows where ink is.
+- GPU memory only; note files do not change. A setting placed with the other performance settings (Settings > Display, beside image quality and frame rate): "Rough preview while moving (uses about 4 MB of graphics memory)". On by default; turning it off frees the memory on weak devices.
+
 ### 5. Lazy pages
 
 - A `PageView` has a light form (rect, template, stroke count) and a full form (derived stamps, spatial index). Full forms exist for pages within about one screen of the view, and are dropped (LRU, page count and stamp-byte budget) when far away.
