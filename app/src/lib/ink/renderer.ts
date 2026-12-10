@@ -1,5 +1,6 @@
 import { lodStep } from "./lod";
 import { Slicer } from "./slicer";
+import { OVERVIEW_MAX, overviewSize } from "./overview";
 import type { BrushDef } from "../brush/def";
 import { STAMP_STRIDE } from "../brush/emitter";
 import { assetBytes, imageFits, loadAsset, onAsset } from "../brush/assets";
@@ -331,11 +332,12 @@ const BLIT_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uTex;
 uniform mat3 uM;    // current device px -> layer device px (identity when the layer is fresh)
-uniform vec2 uSize;
+uniform vec2 uSize;  // source size, device px
+uniform float uH;    // screen height, device px
 uniform vec4 uOutside; // paper for the layer; transparent for a selection
 out vec4 o;
 void main() {
-  vec2 q = (uM * vec3(gl_FragCoord.x, uSize.y - gl_FragCoord.y, 1.0)).xy;
+  vec2 q = (uM * vec3(gl_FragCoord.x, uH - gl_FragCoord.y, 1.0)).xy;
   if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, uSize))) { o = uOutside; return; }
   o = texture(uTex, vec2(q.x / uSize.x, 1.0 - q.y / uSize.y));
 }`;
@@ -354,6 +356,15 @@ export class Renderer implements ItemBackend {
   readonly gl: WebGL2RenderingContext;
   /** Thin the stamps of strokes a few pixels wide in committed ink (never live ink, selections or exports). */
   lod = false;
+  /** Keep a rough overview picture (the "Rough preview while moving" setting); off frees its memory. */
+  get overview(): boolean {
+    return this.ovOn;
+  }
+  set overview(on: boolean) {
+    this.ovOn = on;
+    if (!on) this.dropOverview();
+  }
+  private ovOn = false;
   readonly desynchronized: boolean;
   private w = 1;
   private h = 1;
@@ -380,6 +391,9 @@ export class Renderer implements ItemBackend {
   private back?: Target;
   /** While a dirty rectangle is redrawn: the device-pixel box [x0, y0, x1, y1] every pass is held to. */
   private clip: [number, number, number, number] | null = null;
+  /** Rough picture of the area around the view, shown where the layer has nothing yet (`overview`). */
+  private ov?: { front: Target; back: Target; w: number; h: number; mat: Float32Array };
+  private ovJob?: { slicer: Slicer<() => void>; view: View; mat: Float32Array };
   private job?: { view: View; mat: Float32Array; backdrop: number[]; slicer: Slicer<() => void> };
   /** A selection's picture, and the world to device matrix it was drawn with. */
   private sel?: Target;
@@ -435,7 +449,7 @@ export class Renderer implements ItemBackend {
     this.quad = program(gl, QUAD_VS, QUAD_FS, ["uQ", "uUv", "uView", "uSize", "uTex", "uClip", "uOpacity"]);
     this.objTex = new Map();
     this.composite = program(gl, FULL_VS, COMPOSITE_FS, ["uCov", "uOpacity"]);
-    this.blit = program(gl, FULL_VS, BLIT_FS, ["uTex", "uM", "uSize", "uOutside"]);
+    this.blit = program(gl, FULL_VS, BLIT_FS, ["uTex", "uM", "uSize", "uH", "uOutside"]);
     this.vao = gl.createVertexArray()!;
     this.stream = gl.createBuffer()!;
     gl.bindVertexArray(this.vao);
@@ -447,6 +461,8 @@ export class Renderer implements ItemBackend {
     this.scratch = target(gl, gl.RGBA8, this.w, this.h);
     this.group = this.sel = this.back = undefined;
     this.job = undefined; // a context restore drops any rebuild in flight
+    this.ov = undefined;
+    this.ovJob = undefined;
   }
 
   get size() {
@@ -548,6 +564,68 @@ export class Renderer implements ItemBackend {
       this.clip = null;
       this.gl.disable(this.gl.SCISSOR_TEST);
     }
+  }
+
+  /**
+   * Start redrawing the overview of world rectangle `bounds` (level of detail forced), in slices
+   * run by `stepOverview`; it swaps in when done, so a half-drawn overview never shows.
+   */
+  refreshOverview(bounds: Rect, pages: PageDraw[], groups: Iterable<DrawGroup>, top: ObjectDraw[] = []) {
+    if (!this.ovOn) return;
+    const gl = this.gl;
+    const [w, h] = overviewSize(bounds, Math.min(OVERVIEW_MAX, this.w, this.h)); // the scratch target must cover it
+    if (!this.ov || this.ov.w !== w || this.ov.h !== h) {
+      this.dropOverview();
+      this.ov = { front: target(gl, gl.RGBA8, w, h, gl.LINEAR), back: target(gl, gl.RGBA8, w, h, gl.LINEAR), w, h, mat: new Float32Array(9) };
+      const g = this.gl;
+      g.bindFramebuffer(g.FRAMEBUFFER, this.ov.front.fbo);
+      g.clearColor(this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
+      g.clear(g.COLOR_BUFFER_BIT);
+    }
+    const scale = w / bounds.w / this.dpr;
+    const view: View = { x: -bounds.x * scale, y: -bounds.y * scale, scale, angle: 0 };
+    this.ovJob = { view, mat: viewMatrix(view, this.dpr), slicer: new Slicer(this.ops(pages, groups, top)) };
+  }
+
+  /** Runs the overview redraw for about `budgetMs`; true when there is nothing left to do. */
+  stepOverview(budgetMs: number): boolean {
+    const job = this.ovJob, ov = this.ov;
+    if (!job || !ov) return true;
+    const saved = { layer: this.layer, w: this.w, h: this.h, view: this.view, lod: this.lod };
+    this.layer = ov.back;
+    this.w = ov.w;
+    this.h = ov.h;
+    this.lod = true;
+    this.setView(job.view);
+    let done: boolean;
+    try {
+      done = job.slicer.step(budgetMs, (op) => op());
+    } finally {
+      this.layer = saved.layer;
+      this.w = saved.w;
+      this.h = saved.h;
+      this.lod = saved.lod;
+      this.setView(saved.view);
+    }
+    if (!done) return false;
+    [ov.front, ov.back] = [ov.back, ov.front];
+    ov.mat = job.mat;
+    this.ovJob = undefined;
+    return true;
+  }
+
+  get overviewBusy(): boolean {
+    return !!this.ovJob;
+  }
+
+  private dropOverview() {
+    const gl = this.gl;
+    for (const t of this.ov ? [this.ov.front, this.ov.back] : []) {
+      gl.deleteTexture(t.tex);
+      gl.deleteFramebuffer(t.fbo);
+    }
+    this.ov = undefined;
+    this.ovJob = undefined;
   }
 
   /** Full-target passes: the whole target, or just the dirty box while one is redrawn. */
@@ -815,12 +893,27 @@ export class Renderer implements ItemBackend {
     gl.bindVertexArray(null); // full-screen passes take no attributes
     gl.useProgram(this.blit.p);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.layer.tex);
     gl.uniform1i(this.blit.u.uTex, 0);
+    gl.uniform1f(this.blit.u.uH, this.h);
+    // While the layer is stale (resampled after a move, or rebuilding), the overview fills in around it.
+    const under = this.ov && (this.job || !sameMat(this.layerMat, this.mat));
+    if (under) {
+      gl.bindTexture(gl.TEXTURE_2D, this.ov!.front.tex);
+      gl.uniformMatrix3fv(this.blit.u.uM, false, mul3(this.ov!.mat, this.inv));
+      gl.uniform2f(this.blit.u.uSize, this.ov!.w, this.ov!.h);
+      gl.uniform4f(this.blit.u.uOutside, this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.layer.tex);
     gl.uniformMatrix3fv(this.blit.u.uM, false, mul3(this.layerMat, this.inv));
     gl.uniform2f(this.blit.u.uSize, this.w, this.h);
-    gl.uniform4f(this.blit.u.uOutside, this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
+    if (under) gl.uniform4f(this.blit.u.uOutside, 0, 0, 0, 0);
+    else gl.uniform4f(this.blit.u.uOutside, this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.BLEND);
     if (selXf && this.sel) {
       // Moving a selection: show its cached picture under the drag transform (world space).
       gl.enable(gl.BLEND);
@@ -1011,6 +1104,11 @@ function xfBounds(m: Float32Array, b: ArrayLike<number>): number[] {
 }
 
 /** Inverse of a column-major 3x3 affine. */
+function sameMat(a: Float32Array, b: Float32Array): boolean {
+  for (let i = 0; i < 9; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 function inv3(m: Float32Array): Float32Array {
   const det = m[0] * m[4] - m[1] * m[3] || 1e-12;
   const a = m[4] / det, b = -m[1] / det, c = -m[3] / det, d = m[0] / det;

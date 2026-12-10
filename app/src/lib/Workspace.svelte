@@ -321,7 +321,7 @@
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
     syncCacheCap();
-    engine?.set({ penButton: library.prefs.penButton, maxFps: library.prefs.fps, fingerMode: library.prefs.finger, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
+    engine?.set({ penButton: library.prefs.penButton, maxFps: library.prefs.fps, overview: library.prefs.overview, fingerMode: library.prefs.finger, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
   });
   // Pen-down on the page closes the picker.
   $effect(() => {

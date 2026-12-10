@@ -103,6 +103,7 @@
       {#each caps as r (r)}
         <label><input type="radio" name="fps" checked={store.prefs.fps === r} onchange={() => store.setPref("fps", r)} />{r} fps (saves battery)</label>
       {/each}
+      <label><input type="checkbox" checked={store.prefs.overview} onchange={(e) => store.setPref("overview", e.currentTarget.checked)} />Rough preview while moving (uses up to 8 MB of graphics memory)</label>
     </fieldset>
     <h3 class="section">Input</h3>
     <fieldset>

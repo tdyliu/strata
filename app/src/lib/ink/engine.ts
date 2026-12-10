@@ -35,6 +35,7 @@ import { imageQuality } from "../brush/quality";
 import "../items/builtins";
 import { SYNC_COST, estimateCost } from "./slicer";
 import { intersects, strokeDiff, unionRect } from "./dirty";
+import { overviewBounds } from "./overview";
 import { POINT_STRIDE, buildStroke, hitStroke, stampReach, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
@@ -242,6 +243,16 @@ export class InkEngine {
   private lastFrame = 0;
   /** Frame rate cap for panning and zooming; 0 = as fast as the display refreshes. */
   maxFps = 0;
+  /** "Rough preview while moving": keep an overview picture under the layer. */
+  get overview(): boolean {
+    return this.renderer.overview;
+  }
+  set overview(on: boolean) {
+    if (on === this.renderer.overview) return;
+    this.renderer.overview = on;
+    this.ovStale = true;
+    this.schedule();
+  }
   private layerDirty = true;
   /** View moved since the last rebuild; the layer is being resampled. */
   private viewStale = false;
@@ -577,6 +588,7 @@ export class InkEngine {
 
   /** Any change to pages or strokes: local, undo/redo, or (later) remote. */
   private onPages = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+    this.ovStale = true;
     // A restyled stroke (brush, colour, size) must be derived again.
     for (const ev of events) if (ev.target instanceof Y.Map) this.derived.delete(ev.target as YStroke);
     const old = this.pages;
@@ -626,6 +638,7 @@ export class InkEngine {
   };
 
   private onSetup = () => {
+    this.ovStale = true;
     this.sync();
     this.invalidate();
   };
@@ -693,7 +706,7 @@ export class InkEngine {
     return !l?.locked && !l?.hidden;
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "opacity" | "pressure" | "penButton" | "maxFps" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "opacity" | "pressure" | "penButton" | "maxFps" | "overview" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
     Object.assign(this, patch);
     if (patch.opacity !== undefined) this.opacity = Math.min(1, Math.max(0.05, patch.opacity));
     if (patch.pressure) this.curve = compile(patch.pressure);
@@ -799,7 +812,7 @@ export class InkEngine {
     const deps = this.objectDeps(live);
     for (const it of this.selectedItems()) if (it.kind !== "image") deps.texture(it); // keep the moving copy's texture
     for (const pg of this.pages) {
-      if (!this.visible(pg)) continue;
+      if (!this.within(pg, world)) continue;
       const off = origin(pg.rect);
       const objs = pg.items.length ? objectDraws(pg.items, pg.layers, off, pg.rect, deps, this.excluded) : null;
       const byLayer = new Map<string, DrawItem[]>(pg.layers.map((l) => [l.id, []]));
@@ -819,12 +832,17 @@ export class InkEngine {
     return { groups, top };
   }
 
-  private pageDraws(): PageDraw[] {
+  /** True if a page overlaps a world rectangle (always, on an infinite canvas). */
+  private within(pg: PageView, world: Rect): boolean {
+    return unbounded(this.setup) || intersects(world, [pg.rect.x, pg.rect.y, pg.rect.x + pg.rect.w, pg.rect.y + pg.rect.h], [0, 0]);
+  }
+
+  private pageDraws(world: Rect = this.viewWorld()): PageDraw[] {
     const u = unbounded(this.setup);
     bgCache.frame();
     const px = this.view.scale * (devicePixelRatio || 1);
     return this.pages
-      .filter((pg) => this.visible(pg))
+      .filter((pg) => this.within(pg, world))
       .map((pg) => {
         const bg = readBg(pg.y);
         const rotate = Number(pg.y.get("rotate")) || 0;
@@ -861,6 +879,7 @@ export class InkEngine {
         this.selDirty = true;
       } else this.schedule();
     }
+    this.overviewTick();
     if (this.sel && this.selDirty) {
       const pg = this.pages[this.sel.page];
       const ids = new Set(this.sel.ids);
@@ -875,6 +894,46 @@ export class InkEngine {
       this.latency.add(performance.now() - this.pendingInput);
       this.pendingInput = -1;
     }
+  }
+
+  /** Overview: refreshed in idle frames (no pen, no move, layer settled) after edits or moves. */
+  private ovStale = true;
+  private ovWindow: Rect | null = null;
+
+  private overviewTick() {
+    const r = this.renderer;
+    if (!r.overview || this.active || this.erasing || this.viewStale || r.rebuilding) return;
+    if (!r.overviewBusy) {
+      const view = this.viewWorld();
+      const w = this.ovWindow;
+      // The window moved more than a screen since the last overview: centre a new one.
+      const moved = !w || Math.abs(view.x + view.w / 2 - (w.x + w.w / 2)) > view.w || Math.abs(view.y + view.h / 2 - (w.y + w.h / 2)) > view.h || Math.abs(view.w - w.w) > view.w / 2;
+      if (!this.ovStale && !moved) return;
+      this.ovStale = false;
+      this.ovWindow = view;
+      const b = overviewBounds(this.contentBounds(), view);
+      if (!b) return;
+      const { groups, top } = this.drawList(b);
+      r.refreshOverview(b, this.pageDraws(b), groups, top);
+    }
+    if (!r.stepOverview(4)) this.schedule();
+  }
+
+  /** World area with something to show: the page stack, or on an infinite canvas the ink. */
+  private contentBounds(): Rect | null {
+    if (!unbounded(this.setup)) {
+      let r: Rect | null = null;
+      for (const pg of this.pages) r = unionRect(r, pg.rect);
+      return r;
+    }
+    const b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const s of this.pages[0]?.strokes ?? []) {
+      b[0] = Math.min(b[0], s.bbox[0]);
+      b[1] = Math.min(b[1], s.bbox[1]);
+      b[2] = Math.max(b[2], s.bbox[2]);
+      b[3] = Math.max(b[3], s.bbox[3]);
+    }
+    return b[0] < b[2] ? { x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1] } : null;
   }
 
   private resize() {
