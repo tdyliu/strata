@@ -219,6 +219,7 @@
       pagesBase: PAGES_BASE,
     });
     collab = store;
+    Object.assign(window, { __strataCollab: store }); // scripts/check-phase9.mjs
     tabs.onOpened = (t) => void (t.guest || store.open(t));
     for (const t of tabs.list) if (!t.guest) void store.open(t);
   }
