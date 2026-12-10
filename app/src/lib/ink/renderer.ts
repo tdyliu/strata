@@ -1062,6 +1062,14 @@ export class Renderer implements ItemBackend {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
+  /** Frees a stroke's cached vertex buffer (its page went out of memory). */
+  forget(stamps: Float32Array) {
+    const c = this.cache.get(stamps);
+    if (!c) return;
+    this.gl.deleteBuffer(c.buf);
+    this.cache.delete(stamps);
+  }
+
   private upload(it: DrawItem): WebGLBuffer {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.stream);

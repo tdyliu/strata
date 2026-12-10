@@ -36,6 +36,8 @@ import "../items/builtins";
 import { SYNC_COST, estimateCost } from "./slicer";
 import { intersects, strokeDiff, unionRect } from "./dirty";
 import { overviewBounds } from "./overview";
+import { PageCache, STAMP_BUDGET, nearPages } from "./pagecache";
+import { Slicer } from "./slicer";
 import { POINT_STRIDE, buildStroke, hitStroke, stampReach, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
@@ -141,6 +143,8 @@ export interface PageView {
   layers: Layer[];
   rect: Rect;
   template: Template;
+  /** False while a far page's strokes are not derived (`strokes` is empty until it comes near). */
+  loaded: boolean;
 }
 
 /** A collaborator-visible pointer: page-local position, and the stroke in progress (x, y pairs). */
@@ -204,13 +208,64 @@ const FIT_X = 76;
 const FIT_TOP = 56;
 
 /** Input pipeline: pointer events → smoothed world points → stamps → renderer. */
+/** The page map a stored stroke lives in (stroke -> page's strokes array -> page). */
+const pageMapOf = (m: YStroke) => (m.parent?.parent ?? null) as Y.Map<unknown> | null;
+
 export class InkEngine {
   /** Every page with derived stamps, mirrored from the Yjs doc and laid out top to bottom. */
   pages: PageView[] = [];
   setup: Setup = LEGACY_SETUP;
   doc!: NoteDoc;
-  /** Derived render data per stored stroke; Y.Maps are stable, so this survives undo and redo. */
-  private derived = new WeakMap<YStroke, Stroke>();
+  /**
+   * Derived render data per stored stroke, kept per page: pages near the view stay, the rest go
+   * least recently used first once their stamps pass the budget. Y.Maps are stable, so this
+   * survives undo and redo. A stroke not yet in a page (being committed) waits in `loose`.
+   */
+  private pageCache = new PageCache<Y.Map<unknown>, Map<YStroke, Stroke>>(
+    STAMP_BUDGET,
+    (m) => {
+      let n = 0;
+      for (const s of m.values()) n += s.stamps.byteLength;
+      return n;
+    },
+    (_, m) => {
+      for (const s of m.values()) this.renderer.forget(s.stamps);
+    },
+  );
+  private loose = new WeakMap<YStroke, Stroke>();
+  private derived = {
+    get: (m: YStroke): Stroke | undefined => {
+      const pm = pageMapOf(m);
+      const map = pm && this.pageCache.get(pm);
+      const s = map?.get(m) ?? this.loose.get(m);
+      if (s && map && !map.has(m)) {
+        map.set(m, s);
+        this.loose.delete(m);
+      }
+      return s;
+    },
+    set: (m: YStroke, s: Stroke) => {
+      const pm = pageMapOf(m);
+      const map = pm && this.pageCache.get(pm);
+      if (map) map.set(m, s);
+      else this.loose.set(m, s);
+    },
+    delete: (m: YStroke) => {
+      const pm = pageMapOf(m);
+      if (pm) this.pageCache.get(pm)?.delete(m);
+      this.loose.delete(m);
+    },
+  };
+  private lastNear = "";
+  /** True when the set of pages near the view differs from the last check. */
+  private nearChanged(): boolean {
+    const key = nearPages(this.pages.map((p) => p.rect), this.viewWorld()).join(",");
+    if (key === this.lastNear) return false;
+    this.lastNear = key;
+    return true;
+  }
+  /** Pages near the view still waiting to be derived, loaded a few per frame. */
+  private loading?: Slicer<Y.Map<unknown>>;
   readonly latency = new LatencyMeter();
   readonly renderer: Renderer;
   view: View = IDENTITY;
@@ -370,6 +425,8 @@ export class InkEngine {
     this.sync();
     this.view = view ?? this.fitView();
     this.renderer.setView(this.view);
+    this.lastNear = "";
+    if (this.nearChanged()) this.sync(); // the pages near the note's own view
     this.invalidate();
   }
 
@@ -390,25 +447,79 @@ export class InkEngine {
     return best;
   }
 
-  /** Rebuilds the page list from the doc. Derived strokes are reused, so this is cheap. */
+  /**
+   * Rebuilds the page list from the doc. Only pages near the view (and ones still cached) get
+   * their strokes derived; derived strokes are reused, so this is cheap. Far pages wait, empty.
+   */
   private sync() {
     this.setup = this.doc.setup;
     const ys = this.doc.pages.toArray();
     const layers = ys.map(readLayers);
-    const strokes = ys.map((p, i) => drawOrder((p.get("strokes") as Y.Array<YStroke>).map(this.derive), layers[i]));
+    const arr = (p: Y.Map<unknown>) => p.get("strokes") as Y.Array<YStroke>;
+    // Endless paper grows with its ink, so its one page is always derived first.
+    const endless = this.setup.paper === "endless";
+    if (endless && ys[0]) this.loadPage(ys[0]);
     let bottom = 0;
-    if (this.setup.paper === "endless") for (const s of strokes[0] ?? []) bottom = Math.max(bottom, s.bbox[3]);
+    if (endless) for (const m of arr(ys[0])?.toArray() ?? []) bottom = Math.max(bottom, this.derive(m).bbox[3]);
     const rects = layoutPages(this.setup, ys.map((p) => pageSizeOf(this.setup, p)), bottom);
+    const near = new Set((unbounded(this.setup) ? [0] : nearPages(rects, this.viewWorld())).map((i) => ys[i]).filter(Boolean));
+    this.pageCache.pin(near);
+    const waiting: Y.Map<unknown>[] = [];
+    for (const y of near) if (!this.pageCache.get(y)) waiting.push(y);
+    // The page under the view loads now; its neighbours over the next frames.
+    const shown = ys.filter((y, i) => near.has(y) && rects[i] && this.within({ rect: rects[i] } as PageView, this.viewWorld()));
+    for (const y of shown) this.loadPage(y);
+    const rest = waiting.filter((y) => !shown.includes(y));
+    this.loading = rest.length ? new Slicer(rest) : undefined;
     // Infinite and endless notes show one page; extra pages wait until the paper is paged again.
-    this.pages = rects.map((rect, i) => ({
-      id: String(ys[i].get("id")),
-      y: ys[i],
-      strokes: strokes[i],
-      items: (ys[i].get("items") as Y.Array<Y.Map<unknown>> | undefined)?.map(readItem) ?? [],
-      layers: layers[i],
-      rect,
-      template: template(ys[i].get("template") as string | undefined),
-    }));
+    this.pages = rects.map((rect, i) => {
+      const loaded = !!this.pageCache.get(ys[i]);
+      return {
+        id: String(ys[i].get("id")),
+        y: ys[i],
+        strokes: loaded ? drawOrder(arr(ys[i]).map(this.derive), layers[i]) : [],
+        loaded,
+        items: (ys[i].get("items") as Y.Array<Y.Map<unknown>> | undefined)?.map(readItem) ?? [],
+        layers: layers[i],
+        rect,
+        template: template(ys[i].get("template") as string | undefined),
+      };
+    });
+  }
+
+  /** Derives a page's strokes into the cache (if it isn't there) and marks it used. */
+  private loadPage(y: Y.Map<unknown>) {
+    if (this.pageCache.get(y)) return this.pageCache.touch(y);
+    const map = new Map<YStroke, Stroke>();
+    for (const m of (y.get("strokes") as Y.Array<YStroke>).toArray()) map.set(m, this.loose.get(m) ?? fromY(m));
+    this.pageCache.set(y, map);
+  }
+
+  /** Makes sure page `i` has its strokes (the pen is about to touch it). */
+  ensure(i: number) {
+    const pg = this.pages[i];
+    if (!pg || pg.loaded) return;
+    this.loadPage(pg.y);
+    this.sync();
+    this.invalidate();
+  }
+
+  /** Loads near pages still waiting, within `budgetMs`; redraws if one of them is on screen. */
+  private loadTick(budgetMs: number) {
+    const q = this.loading;
+    if (!q) return;
+    let shown = false;
+    const world = this.viewWorld();
+    const done = q.step(budgetMs, (y) => {
+      this.loadPage(y);
+      const pg = this.pages.find((p) => p.y === y);
+      if (pg && this.within(pg, world)) shown = true;
+    });
+    const rest = this.loading;
+    this.sync();
+    this.loading = done ? undefined : rest; // sync() queued from scratch; keep the queue in flight
+    if (shown) this.invalidate();
+    else if (!done) this.schedule();
   }
 
   /** How objects find their textures and bitmaps at the current zoom; `live` collects the texture keys used. */
@@ -586,9 +697,17 @@ export class InkEngine {
     return s;
   };
 
+  /** Pen, eraser and lasso go through here: the page they touch must have its strokes. */
+  private pageUnder(wx: number, wy: number): number {
+    const i = pageAt(this.pages.map((p) => p.rect), wx, wy);
+    this.ensure(i);
+    return i;
+  }
+
   /** Any change to pages or strokes: local, undo/redo, or (later) remote. */
   private onPages = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
     this.ovStale = true;
+    for (const p of this.pages) if (p.loaded) this.pageCache.resize(p.y);
     // A restyled stroke (brush, colour, size) must be derived again.
     for (const ev of events) if (ev.target instanceof Y.Map) this.derived.delete(ev.target as YStroke);
     const old = this.pages;
@@ -669,7 +788,7 @@ export class InkEngine {
       canRedo: this.doc.undo.canRedo(),
       view: this.view,
       drawing: !!(this.active || this.erasing),
-      strokes: this.pages.reduce((n, p) => n + p.strokes.length, 0),
+      strokes: this.pages.reduce((n, p) => n + ((p.y.get("strokes") as Y.Array<YStroke> | undefined)?.length ?? 0), 0),
       desynchronized: this.renderer.desynchronized,
       page: this.currentPage(),
       fitted: Math.abs(this.view.scale - (unbounded(this.setup) ? 1 : this.fitView().scale)) < 0.005 && this.view.angle === 0,
@@ -744,6 +863,9 @@ export class InkEngine {
     this.view = v;
     this.renderer.cancelRebuild(); // a new one starts once the view rests
     this.renderer.setView(v);
+    if (this.doc && !unbounded(this.setup) && this.nearChanged()) {
+      this.sync(); // pages that came near start loading; far ones may be dropped
+    }
     this.viewStale = true;
     clearTimeout(this.settle);
     this.settle = window.setTimeout(() => {
@@ -879,6 +1001,7 @@ export class InkEngine {
         this.selDirty = true;
       } else this.schedule();
     }
+    if (!this.active && !this.erasing) this.loadTick(this.renderer.rebuilding ? 2 : 4);
     this.overviewTick();
     if (this.sel && this.selDirty) {
       const pg = this.pages[this.sel.page];
@@ -1013,14 +1136,14 @@ export class InkEngine {
     }
     if (this.tool !== "textbox") {
       const [wx, wy] = toWorld(this.view, ...p);
-      const page = pageAt(this.pages.map((q) => q.rect), wx, wy);
+      const page = this.pageUnder(wx, wy);
       const [ox, oy] = page >= 0 ? origin(this.pages[page].rect) : [0, 0];
       const hit = page >= 0 ? this.pages[page].items.findLast((it) => it.kind === "sticky" && stickyHit(it as StickyItem, wx - ox, wy - oy)) : undefined;
       this.stickyTap = hit ? { pointerId: e.pointerId, page, id: hit.id, x: p[0], y: p[1], t: e.timeStamp } : null;
     }
     if (this.tool === "textbox" && e.button === 0) {
       const [wx, wy] = toWorld(this.view, ...p);
-      const page = pageAt(this.pages.map((q) => q.rect), wx, wy);
+      const page = this.pageUnder(wx, wy);
       if (page < 0) return;
       const [ox, oy] = origin(this.pages[page].rect);
       const at: [number, number] = [wx - ox, wy - oy];
@@ -1062,7 +1185,7 @@ export class InkEngine {
 
   /** Starts a stroke on the page under the pointer; false over the gap between pages. */
   private begin(e: PointerEvent): boolean {
-    const i = pageAt(this.pages.map((p) => p.rect), ...toWorld(this.view, ...this.local(e)));
+    const i = this.pageUnder(...toWorld(this.view, ...this.local(e)));
     if (i < 0) return false;
     const page = this.pages[i];
     const layer = this.layerFor(page);
@@ -1298,7 +1421,7 @@ export class InkEngine {
       this.select(null);
     }
     const [wx, wy] = toWorld(this.view, ...p);
-    const i = pageAt(this.pages.map((q) => q.rect), wx, wy);
+    const i = this.pageUnder(wx, wy);
     if (i < 0) {
       this.panning = { pointerId: e.pointerId, last: p };
       return;
@@ -1429,7 +1552,7 @@ export class InkEngine {
     const off = origin(pg.rect);
     const b = sel.box;
     const [cx, cy] = apply(xf, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
-    const to = pageAt(this.pages.map((q) => q.rect), cx + off[0], cy + off[1]);
+    const to = this.pageUnder(cx + off[0], cy + off[1]);
     const ids = sel.ids;
     const items = sel.items;
     const objEdits = itemEdits(this.selectedItems(), xf);
