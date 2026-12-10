@@ -1,5 +1,6 @@
 import { arrange, type Sort } from "./arrange";
 import { migratePrefs } from "./prefs";
+import { UPDATE_DEFAULTS, withUpdateDefaults, type UpdatePrefs } from "../updates.svelte";
 import { folderTemplate } from "./folders";
 import { lib, native, type LibFolder, type LibNote, type Library, type Trashed } from "./io";
 
@@ -38,6 +39,8 @@ interface Prefs {
   wheelPinned: boolean;
   /** A hovering pen has reported its side button here, so the hover option works on this device. */
   hoverButtonSeen: boolean;
+  /** In-app updates: mode, channel, how often to check. */
+  updates: UpdatePrefs;
 }
 
 /** The toolbar's default size: about Samsung Notes' (40 px buttons). */
@@ -77,9 +80,10 @@ export function holdZoom(saved: number): number {
 export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS };
   try {
-    return { ...d, ...migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}")) };
+    const saved = migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}"));
+    return { ...d, ...saved, updates: withUpdateDefaults(saved.updates as Partial<UpdatePrefs> | undefined) };
   } catch {
     return d;
   }
