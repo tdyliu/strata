@@ -37,13 +37,28 @@ class FakeWS {
 describe("SignalClient", () => {
   it("falls back to the second URL when the first refuses, and joins there", async () => {
     FakeWS.all = [];
-    FakeWS.refuse = new Set(["wss://down"]);
+    FakeWS.refuse = new Set(["wss://down?room=room1"]);
     const s = new SignalClient(["wss://down", "wss://up"], FakeWS as never);
     s.join("room1", "me");
-    await until(() => FakeWS.all.some((w) => w.url === "wss://up" && w.sent.length > 0));
-    const up = FakeWS.all.find((w) => w.url === "wss://up")!;
+    await until(() => FakeWS.all.some((w) => w.url.startsWith("wss://up") && w.sent.length > 0));
+    const up = FakeWS.all.find((w) => w.url.startsWith("wss://up"))!;
     expect(JSON.parse(up.sent[0])).toEqual({ t: "join", room: "room1", peer: "me" });
     s.close();
+  });
+
+  it("adds the room to the URL (the Worker routes by it), or lobby before a join", async () => {
+    FakeWS.all = [];
+    FakeWS.refuse = new Set();
+    const s = new SignalClient(["wss://up/ws"], FakeWS as never);
+    s.join("abc", "me");
+    await until(() => FakeWS.all.length > 0);
+    expect(FakeWS.all[0].url).toBe("wss://up/ws?room=abc");
+    s.close();
+    const t = new SignalClient(["wss://up/ws?x=1"], FakeWS as never);
+    void t.getCode("ABCD2345", 10);
+    await until(() => FakeWS.all.length > 1);
+    expect(FakeWS.all[1].url).toBe("wss://up/ws?x=1&room=lobby");
+    t.close();
   });
 
   it("emits peers, joined and signal events, and resolves codes", async () => {

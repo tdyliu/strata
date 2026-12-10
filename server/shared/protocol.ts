@@ -43,6 +43,11 @@ export class Room {
     return true;
   }
 
+  /** Adds a peer already in the room without announcing it (rebuilding a room from live sockets). */
+  restore(peer: string, send: (m: ServerMsg) => void) {
+    this.peers.set(peer, send);
+  }
+
   leave(peer: string) {
     if (!this.peers.delete(peer)) return;
     for (const s of this.peers.values()) s({ t: "left", id: peer });

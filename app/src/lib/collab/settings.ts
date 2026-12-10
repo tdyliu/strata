@@ -11,7 +11,7 @@ export interface CollabPrefs {
 }
 
 /** The hosted signaling Worker (set at deploy, Task 10). */
-export const DEFAULT_SIGNALING = "wss://strata-signal.workers.dev";
+export const DEFAULT_SIGNALING = "wss://strata-signal.workers.dev/ws"; // replace with the deployed URL
 
 const KEY = "strata.collab";
 const DEFAULTS: CollabPrefs = { mode: "host", signaling: "", showCursors: true, maxPeople: 12 };

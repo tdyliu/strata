@@ -25,9 +25,7 @@ export class SignalClient {
   constructor(
     private urls: string[],
     private WS: new (url: string) => WebSocket = WebSocket,
-  ) {
-    this.open();
-  }
+  ) {}
 
   on<K extends keyof Events>(ev: K, f: Events[K]) {
     this.handlers[ev].push(f);
@@ -37,6 +35,8 @@ export class SignalClient {
     this.joinMsg = { t: "join", room, peer };
     this.post(this.joinMsg, false);
   }
+
+  private started = false;
 
   send(to: string, data: unknown) {
     this.post({ t: "signal", to, data });
@@ -72,13 +72,20 @@ export class SignalClient {
   }
 
   private post(m: ClientMsg, queue = true) {
+    if (!this.started) {
+      this.started = true;
+      this.open();
+    }
     if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m));
     else if (queue) this.outbox.push(m);
   }
 
   private open() {
     if (this.closed || !this.urls.length) return;
-    const url = this.urls[this.i % this.urls.length];
+    // The Worker routes by room; servers that don't care ignore the query.
+    const base = this.urls[this.i % this.urls.length];
+    const room = this.joinMsg?.t === "join" ? this.joinMsg.room : "lobby";
+    const url = `${base}${base.includes("?") ? "&" : "?"}room=${encodeURIComponent(room)}`;
     let opened = false;
     let ws: WebSocket;
     try {
