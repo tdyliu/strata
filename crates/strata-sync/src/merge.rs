@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use strata_format::{Document, Revision, ShareKey};
+use strata_format::{Document, Revision};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Array, Doc, Map, Options, Out, ReadTxn, StateVector, Transact, Update};
@@ -160,7 +160,7 @@ pub fn state_vector(doc_yjs: &[u8]) -> Result<Vec<u8>, MergeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use strata_format::Manifest;
+    use strata_format::{Manifest, ShareKey};
 
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(format!(
