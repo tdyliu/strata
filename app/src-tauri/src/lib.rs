@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
 mod brushlib;
+mod lan_signal;
 mod library;
 mod notes_dir;
 mod sync;
@@ -540,10 +541,13 @@ pub fn run() {
             let root = notes_dir::startup(app.handle());
             app.manage(root);
             app.manage(sync::SyncService::start(app.handle()));
+            app.manage(lan_signal::LanState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             format_info,
+            lan_signal::lan_signal_start,
+            lan_signal::lan_signal_stop,
             updates::update_check,
             #[cfg(desktop)]
             updates::desktop::update_download,
