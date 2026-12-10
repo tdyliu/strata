@@ -13,7 +13,7 @@
   onMount(async () => {
     token = location.hash.slice(1);
     const q = new URLSearchParams(location.search);
-    if (import.meta.env.DEV && q.has("fixture")) {
+    if ((import.meta.env.DEV || import.meta.env.VITE_STRATA_FIXTURE === "1") && q.has("fixture")) {
       const { fixture } = await import("$lib/collab/fixture");
       const f = await fixture(q);
       if (f) ({ token, deps } = f);
