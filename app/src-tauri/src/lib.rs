@@ -11,6 +11,7 @@ use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 mod brushlib;
 mod library;
 mod notes_dir;
+mod sync;
 
 /// Emitted with `Vec<String>` when the OS asks a running app to open files.
 const OPEN_EVENT: &str = "open-paths";
@@ -529,10 +530,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_strata_secrets::init())
         .manage(Pending::default())
         .setup(|app| {
             let root = notes_dir::startup(app.handle());
             app.manage(root);
+            app.manage(sync::SyncService::start(app.handle()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -540,6 +543,16 @@ pub fn run() {
             notes_dir_get,
             notes_dir_set,
             notes_move_result,
+            sync::sync_config_get,
+            sync::sync_config_set,
+            sync::sync_test,
+            sync::sync_set_folder,
+            sync::sync_folders,
+            sync::sync_status,
+            sync::sync_set_open,
+            sync::sync_saved,
+            sync::sync_now,
+            sync::device_label,
             open_document,
             save_document,
             read_bytes,
