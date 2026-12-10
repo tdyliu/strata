@@ -131,7 +131,7 @@ describe("checkUpdate", () => {
     expect(checkUpdate(member.ydoc, u, edit("ink"), "g", authors)).toEqual({ ok: false, need: "unknown" });
   });
 
-  it.skipIf(!!process.env.CI)("checks a 200-point stroke quickly", () => {
+  it.skipIf(!!import.meta.env.CI)("checks a 200-point stroke quickly", () => {
     const { member, guest, authors, diff } = setup();
     guest.addStrokes(0, [stroke("g1", 200)]);
     const u = diff();
