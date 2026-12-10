@@ -27,6 +27,8 @@ strata-format = { path = "../../crates/strata-format" }
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-fs = "2.8.0"
 serde = { version = "1.0.229", features = ["derive"] }
+tauri-plugin-strata-secrets = { version = "0.1.0", path = "../../crates/tauri-plugin-strata-secrets" }
+strata-sync = { version = "0.1.0", path = "../../crates/strata-sync" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
