@@ -33,6 +33,7 @@ import { ItemTextures, zoomBucket } from "../items/textures";
 import type { ObjectDraw } from "../items/backend";
 import { imageQuality } from "../brush/quality";
 import "../items/builtins";
+import { SYNC_COST, estimateCost } from "./slicer";
 import { POINT_STRIDE, buildStroke, hitStroke, stampReach, strokeExtent, type Stroke } from "./stroke";
 import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
@@ -714,6 +715,7 @@ export class InkEngine {
   /** Moves are drawn by resampling the cached layer; a sharp rebuild follows once the view rests. */
   setView(v: View) {
     this.view = v;
+    this.renderer.cancelRebuild(); // a new one starts once the view rests
     this.renderer.setView(v);
     this.viewStale = true;
     clearTimeout(this.settle);
@@ -809,12 +811,23 @@ export class InkEngine {
   render() {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
-    if (this.layerDirty || (this.viewStale && (this.active || this.erasing))) {
+    // The pen needs the layer under the current view now; otherwise big rebuilds are spread over frames.
+    const urgent = this.viewStale && (this.active || this.erasing);
+    if (this.layerDirty || urgent) {
       const { groups, top } = this.drawList();
-      this.renderer.rebuild(this.pageDraws(), groups, top);
-      this.layerDirty = this.viewStale = false;
-      this.selDirty = true;
       clearTimeout(this.settle);
+      this.layerDirty = false;
+      if (urgent || estimateCost(groups) < SYNC_COST) {
+        this.renderer.rebuild(this.pageDraws(), groups, top);
+        this.viewStale = false;
+        this.selDirty = true;
+      } else this.renderer.beginRebuild(this.pageDraws(), groups, top);
+    }
+    if (this.renderer.rebuilding) {
+      if (this.renderer.stepRebuild(this.active ? 3 : 6)) {
+        this.viewStale = false;
+        this.selDirty = true;
+      } else this.schedule();
     }
     if (this.sel && this.selDirty) {
       const pg = this.pages[this.sel.page];

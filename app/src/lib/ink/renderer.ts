@@ -1,4 +1,5 @@
 import { lodStep } from "./lod";
+import { Slicer } from "./slicer";
 import type { BrushDef } from "../brush/def";
 import { STAMP_STRIDE } from "../brush/emitter";
 import { assetBytes, imageFits, loadAsset, onAsset } from "../brush/assets";
@@ -375,6 +376,9 @@ export class Renderer implements ItemBackend {
   private scratch!: Target;
   /** Translucent layers draw here before compositing; created on first use. */
   private group?: Target;
+  /** A progressive rebuild draws here until it swaps with `layer`; created on first use. */
+  private back?: Target;
+  private job?: { view: View; mat: Float32Array; backdrop: number[]; slicer: Slicer<() => void> };
   /** A selection's picture, and the world to device matrix it was drawn with. */
   private sel?: Target;
   private selMat = viewMatrix(IDENTITY, 1);
@@ -439,7 +443,8 @@ export class Renderer implements ItemBackend {
     }
     this.layer = target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
     this.scratch = target(gl, gl.RGBA8, this.w, this.h);
-    this.group = this.sel = undefined;
+    this.group = this.sel = this.back = undefined;
+    this.job = undefined; // a context restore drops any rebuild in flight
   }
 
   get size() {
@@ -454,12 +459,13 @@ export class Renderer implements ItemBackend {
     this.w = this.canvas.width = w;
     this.h = this.canvas.height = h;
     this.dpr = dpr;
-    for (const t of [this.layer, this.scratch, this.group, this.sel]) {
+    this.cancelRebuild();
+    for (const t of [this.layer, this.scratch, this.group, this.sel, this.back]) {
       if (!t) continue;
       gl.deleteTexture(t.tex);
       gl.deleteFramebuffer(t.fbo);
     }
-    this.group = this.sel = undefined;
+    this.group = this.sel = this.back = undefined;
     this.layer = target(gl, gl.RGBA8, w, h, gl.LINEAR);
     this.scratch = target(gl, gl.RGBA8, w, h);
     this.setView(this.view);
@@ -482,51 +488,107 @@ export class Renderer implements ItemBackend {
    * composites at its opacity, so its own strokes don't show through each other.
    */
   rebuild(pages: PageDraw[], groups: Iterable<DrawGroup>, top: ObjectDraw[] = []) {
-    const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
-    gl.viewport(0, 0, this.w, this.h);
-    gl.disable(gl.SCISSOR_TEST);
-    gl.disable(gl.BLEND);
-    this.backdrop = pages[0]?.unbounded ? this.rgb(pages[0].color) : DESK;
-    gl.clearColor(this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.cancelRebuild();
+    this.backdrop = this.backdropOf(pages);
     this.layerMat = this.mat.slice();
-    this.dropClosedBgs();
-    for (const pg of pages) this.drawPage(pg);
+    for (const op of this.ops(pages, groups, top)) op();
+  }
+
+  /**
+   * Start a full rebuild spread over frames: it draws into a back target while the current
+   * layer stays on screen (resampled), and swaps in when `stepRebuild` finishes it.
+   */
+  beginRebuild(pages: PageDraw[], groups: Iterable<DrawGroup>, top: ObjectDraw[] = []) {
+    this.cancelRebuild();
+    const gl = this.gl;
+    this.back ??= target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
+    this.job = { view: this.view, mat: this.mat.slice(), backdrop: this.backdropOf(pages), slicer: new Slicer(this.ops(pages, groups, top)) };
+  }
+
+  /** Runs the rebuild for about `budgetMs`; true once it is done and showing. */
+  stepRebuild(budgetMs: number): boolean {
+    const job = this.job;
+    if (!job) return true;
+    if (job.view !== this.view) {
+      this.cancelRebuild(); // the view moved: the caller starts again once it rests
+      return true;
+    }
+    [this.layer, this.back] = [this.back!, this.layer]; // ops draw into `layer`
+    const done = job.slicer.step(budgetMs, (op) => op());
+    [this.layer, this.back] = [this.back!, this.layer];
+    if (!done) return false;
+    [this.layer, this.back] = [this.back!, this.layer];
+    this.layerMat = job.mat;
+    this.backdrop = job.backdrop;
+    this.job = undefined;
+    return true;
+  }
+
+  cancelRebuild() {
+    this.job?.slicer.clear();
+    this.job = undefined;
+  }
+
+  get rebuilding(): boolean {
+    return !!this.job;
+  }
+
+  private backdropOf(pages: PageDraw[]): number[] {
+    return pages[0]?.unbounded ? this.rgb(pages[0].color) : DESK;
+  }
+
+  /** The steps of a full rebuild, each drawing into whatever `layer` is when it runs. */
+  private ops(pages: PageDraw[], groups: Iterable<DrawGroup>, top: ObjectDraw[]): (() => void)[] {
+    const gl = this.gl;
+    const backdrop = this.backdropOf(pages);
+    const ops: (() => void)[] = [
+      () => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
+        gl.viewport(0, 0, this.w, this.h);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.disable(gl.BLEND);
+        gl.clearColor(backdrop[0], backdrop[1], backdrop[2], 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        this.dropClosedBgs();
+        for (const pg of pages) this.drawPage(pg);
+      },
+    ];
     for (const g of groups) {
       if (g.opacity <= 0) continue;
       if (g.opacity >= 1) {
-        if (g.objects?.length) this.drawObjects(this.layer, g.objects);
-        for (const it of g.items) this.draw(this.layer, it, true);
+        if (g.objects?.length) ops.push(() => this.drawObjects(this.layer, g.objects!));
+        for (const it of g.items) ops.push(() => this.draw(this.layer, it, true));
         continue;
       }
-      this.group ??= target(gl, gl.RGBA8, this.w, this.h);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.group.fbo);
-      gl.disable(gl.SCISSOR_TEST);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      let any = !!g.objects?.length;
-      if (any) this.drawObjects(this.group, g.objects!);
-      for (const it of g.items) {
-        this.draw(this.group, it, true);
-        any = true;
-      }
-      if (!any) continue;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
-      gl.viewport(0, 0, this.w, this.h);
-      gl.disable(gl.SCISSOR_TEST);
-      gl.enable(gl.BLEND);
-      gl.blendEquation(gl.FUNC_ADD);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.bindVertexArray(null);
-      gl.useProgram(this.composite.p);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.group.tex);
-      gl.uniform1i(this.composite.u.uCov, 0);
-      gl.uniform1f(this.composite.u.uOpacity, g.opacity);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const items = [...g.items];
+      if (!items.length && !g.objects?.length) continue;
+      ops.push(() => {
+        this.group ??= target(gl, gl.RGBA8, this.w, this.h);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.group.fbo);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (g.objects?.length) this.drawObjects(this.group, g.objects);
+      });
+      for (const it of items) ops.push(() => this.draw(this.group!, it, true));
+      ops.push(() => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
+        gl.viewport(0, 0, this.w, this.h);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendEquation(gl.FUNC_ADD);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bindVertexArray(null);
+        gl.useProgram(this.composite.p);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.group!.tex);
+        gl.uniform1i(this.composite.u.uCov, 0);
+        gl.uniform1f(this.composite.u.uOpacity, g.opacity);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      });
     }
-    if (top.length) this.drawObjects(this.layer, top);
+    if (top.length) ops.push(() => this.drawObjects(this.layer, top));
+    return ops;
   }
 
   // ---- page objects (ItemBackend) ----------------------------------------
@@ -701,6 +763,7 @@ export class Renderer implements ItemBackend {
   /** Add one finished stroke to the committed layer. */
   append(item: DrawItem) {
     this.draw(this.layer, item, true);
+    if (this.job) this.job.slicer.push(() => this.draw(this.layer, item, true)); // and onto the picture being built
   }
 
   /**
