@@ -46,6 +46,18 @@ pub struct Manifest {
     /// Who made each revision marker in `snapshots/` (keyed by its unix ms).
     #[serde(default)]
     pub revisions: Vec<Revision>,
+    /// Collaboration share keys (phase 9); more than one after two members shared at once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub share_keys: Vec<ShareKey>,
+}
+
+/// A note's collaboration key: base64url SPKI public and PKCS#8 private ECDSA P-256 keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareKey {
+    #[serde(rename = "pub")]
+    pub pub_key: String,
+    #[serde(rename = "priv")]
+    pub priv_key: String,
 }
 
 /// A revision marker's origin: `snapshots/<ms>.ysnap` was written on `device`.
@@ -66,6 +78,7 @@ impl Manifest {
             modified: 0,
             doc_id: String::new(),
             revisions: Vec::new(),
+            share_keys: Vec::new(),
         }
     }
 }
@@ -325,6 +338,27 @@ mod tests {
         let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m), (DOC, b"x")]);
         let d = read(Cursor::new(b)).unwrap();
         assert!(d.manifest.doc_id.is_empty() && d.manifest.revisions.is_empty());
+    }
+
+    #[test]
+    fn manifest_without_share_keys_reads_empty() {
+        let m = br#"{"formatVersion":5,"appVersion":"0.8.0","pages":["a"]}"#;
+        let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m), (DOC, b"x")]);
+        assert!(read(Cursor::new(b)).unwrap().manifest.share_keys.is_empty());
+    }
+
+    #[test]
+    fn share_keys_serialize_as_pub_and_priv() {
+        let mut m = Manifest::new("t");
+        m.share_keys = vec![ShareKey {
+            pub_key: "P".into(),
+            priv_key: "S".into(),
+        }];
+        let j = serde_json::to_value(&m).unwrap();
+        assert_eq!(
+            j["shareKeys"],
+            serde_json::json!([{"pub": "P", "priv": "S"}])
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ import type * as Y from "yjs";
 import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
 import { loadAsset, putAsset } from "../brush/assets";
 import * as io from "./io";
-import { deviceLabel, nextIdentity, type Revision } from "./manifest";
+import { deviceLabel, nextIdentity, type Revision, type ShareKey } from "./manifest";
 import { RemoteInbox } from "./remote";
 import { copySource } from "./revisions";
 import { pageThumb } from "./thumbs";
@@ -81,6 +81,8 @@ export interface Tab {
   docId: string;
   /** Who made each revision marker in `files`' snapshots. */
   revisions: Revision[];
+  /** Collaboration keys from the manifest (phase 9). */
+  shareKeys: ShareKey[];
   /** Another device's ink arrived since the last write: the next write marks a revision for it. */
   mergedFrom: string | null;
 }
@@ -133,6 +135,7 @@ export class Tabs {
       redact: false,
       docId: "",
       revisions: [],
+      shareKeys: [],
       mergedFrom: null,
     };
   }
@@ -563,6 +566,7 @@ export class Tabs {
     if (copy) return true;
     tab.docId = id.docId;
     tab.revisions = id.revisions;
+    tab.shareKeys = id.shareKeys;
     if (merged && tab.mergedFrom === merged) tab.mergedFrom = null;
     // Sync uploads what was just written, and learns what this tab now holds.
     void io.syncSetOpen(path, true, tab.doc.stateVector());

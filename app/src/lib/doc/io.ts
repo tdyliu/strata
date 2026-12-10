@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Identity, Revision } from "./manifest";
+import type { Identity, Revision, ShareKey } from "./manifest";
 
 /** Mirrors `strata_format::Manifest`. */
 export interface Manifest {
@@ -12,11 +12,13 @@ export interface Manifest {
   /** Absent in files written before v0.7. */
   docId?: string;
   revisions?: Revision[];
+  /** Absent until the note is first shared (phase 9). */
+  shareKeys?: ShareKey[];
 }
 
 /** A note's identity from its manifest, with defaults for older files. */
 export function identityOf(m: Manifest): Identity {
-  return { docId: m.docId ?? "", revisions: m.revisions ?? [] };
+  return { docId: m.docId ?? "", revisions: m.revisions ?? [], shareKeys: m.shareKeys ?? [] };
 }
 
 export interface FileData {
