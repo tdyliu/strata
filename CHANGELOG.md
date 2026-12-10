@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.7.0 — Phase 7: sync and revision history (2026-12-10)
+- Sync with a WebDAV server (Nextcloud, ownCloud, Synology and others): server address, user name and an app password in Settings > Sync, with Test connection. The password is kept in Windows Credential Manager or the Android Keystore.
+- Sync is off until you turn it on per folder (the folder's menu, or "Sync the notes in this folder" in the library options for loose notes). Folders and notes show a small cloud: synced, syncing, waiting or offline, or a problem.
+- Edits to the same note on two devices merge: nothing is lost. Ink from another device appears in an open note within seconds, waits while the pen is down, and isn't undone by Ctrl+Z. PDFs and other files changed on both sides keep both, as "name (conflict <device> <date>)".
+- Offline changes wait in a queue and upload when the server is back. Deletes go to the server's `.strata-trash` for 30 days, and to the library bin on other devices; an edit on one device beats a delete on another.
+- Revision history (Ctrl+H, or the page manager): scrub a timeline of saved revisions on the page, then Restore (one undo step) or Save as copy (a new note next to this one). Each revision shows when and on which device it was made.
+- The notes folder moves out of Documents (which OneDrive may sync) to `Strata` in your home folder on first start; open tabs follow. Settings > Storage changes it.
+- Notes now carry an identity, so two different notes with the same name never merge.
+- OneDrive and Google Drive sync come after phase 10.
+
 ## v0.6.1 — Phase 6b: objects (2026-12-09)
 - Text boxes (T): tap or drag a width and type. Font, size, colour, alignment, bold and italic per box. Pasted text becomes a text box.
 - Images: insert or paste, then crop from any edge.

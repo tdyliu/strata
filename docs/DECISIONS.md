@@ -89,3 +89,10 @@ Newest last. Each entry gives the date, the decision and the reason.
 - **2026-12-09: The renderer reaches objects through `ItemBackend`,** so a WebGPU backend (phase 10) can replace the WebGL2 one; faster renderers will sit behind a setting for weaker devices.
 - **2026-12-09: Kinds without a native export form go in as a picture.** Sticky notes are pictures in Universal PDF; text a bundled face can't show is a picture too.
 - **2026-12-09: Strata PDF stores objects as annotations tagged `strata:item:<id>`,** with image assets attached as `strata-assets/<sha>.<ext>`.
+- **2026-12-09: Notes merge in Rust with yrs, not in the webview.** yrs 0.28 reads and writes Yjs v1 updates and snapshots (checked both ways with fixtures), so the sync thread merges files without a page open, including on Android in the background.
+- **2026-12-09: A note's `docId` gates merging.** Different ids (or, for old notes without one, different bytes) mean different notes: they become a conflict copy instead of a merge. Copies and Save as to a new file get a fresh id.
+- **2026-12-09: Edit beats delete.** A delete on one device and an edit on another keeps the edited file; an open note is never deleted by sync.
+- **2026-12-09: The notes folder moves to `~/Strata`,** out of the Documents folder OneDrive redirects, so two sync systems never fight over the same files. Moving falls back to copy-then-delete across drives and refuses a non-empty target.
+- **2026-12-09: Polling, not push.** Open notes are checked every 5 s (one PROPFIND each), everything every 60 s and when the app regains focus; 60 s backoff while offline. WebDAV has no portable change notifications.
+- **2026-12-09: OneDrive and Google Drive wait until after phase 10.** `SyncProvider` keeps them a provider each.
+- **2026-12-10: A download re-checks the local file before writing,** and defers when the note was opened or a file was saved at that name meanwhile (found by the native check).
