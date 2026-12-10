@@ -158,4 +158,6 @@ Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-l
 
 - `scripts/check-phase8.mjs` against `pnpm tauri dev` with a local release-list fixture and a dummy bundle signed with the real updater key: check finds 99.0.0 on both channels, the app's own schedule downloads it and the pill reads "Restart to update", a damaged signature is refused and leaves nothing to install (6/6).
 - Android release APK builds; `aapt` shows `REQUEST_INSTALL_PACKAGES` and the install receiver merged from the plugin.
-- Not yet run: a real install on quit (desktop) and the installer hand-off on the `strata36` emulator.
+- Install test with real builds (a 0.7.99 test build made with `STRATA_UPDATE_API_BUILD` pointing at `check-phase8.mjs --serve`):
+  - Windows: the installed 0.7.99 found, downloaded and verified the signed 0.8.0 NSIS installer; closing the window ran it, and Strata came back as 0.8.0 (which then found nothing newer on GitHub).
+  - Android (`strata36`): on the emulator's metered network the download waited ("Waiting for Wi-Fi") until tapped; the APK passed its SHA-256 check; the first tap opened Install unknown apps, the next the system update dialog, and 0.8.0 installed. An APK signed with another key is refused by Android (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`).
