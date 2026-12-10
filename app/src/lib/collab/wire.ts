@@ -13,9 +13,11 @@ export type Msg =
   | { t: "chunk"; hash: string; i: number; n: number; data: Uint8Array }
   | { t: "ack"; sv: Uint8Array; assets: string[] }
   | { t: "denied"; need: string }
-  | { t: "bye"; reason: string };
+  | { t: "bye"; reason: string }
+  /** Asks the peer for a fresh hello, so this side can authenticate again (after a reset). */
+  | { t: "again" };
 
-const TAGS = ["hello", "auth", "sync1", "sync2", "update", "aware", "need", "chunk", "ack", "denied", "bye"] as const;
+const TAGS = ["hello", "auth", "sync1", "sync2", "update", "aware", "need", "chunk", "ack", "denied", "bye", "again"] as const;
 
 const opt = (s: string) => (s === "" ? undefined : s);
 
@@ -58,6 +60,8 @@ export function encode(m: Msg): Uint8Array {
       break;
     case "bye":
       enc.writeVarString(e, m.reason);
+      break;
+    case "again":
       break;
   }
   return enc.toUint8Array(e);
@@ -103,6 +107,9 @@ export function decode(b: Uint8Array): Msg | null {
         break;
       case "bye":
         m = { t, reason: dec.readVarString(d) };
+        break;
+      case "again":
+        m = { t };
         break;
       default:
         return null;

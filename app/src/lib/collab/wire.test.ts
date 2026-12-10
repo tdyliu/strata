@@ -16,6 +16,7 @@ const samples: Msg[] = [
   { t: "ack", sv: b(13), assets: ["x", "y"] },
   { t: "denied", need: "pages" },
   { t: "bye", reason: "removed" },
+  { t: "again" },
 ];
 
 describe("wire", () => {
