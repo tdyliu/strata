@@ -4,10 +4,12 @@
 mod merge;
 pub mod plan;
 mod provider;
+mod state;
 mod webdav;
 
 pub use merge::{MergeError, Merged, merge_notes, missing_update, state_vector};
 pub use provider::{Cond, MakeProvider, ProviderError, RemoteEntry, SyncProvider, registry};
+pub use state::{QueuedOp, SyncState};
 pub use webdav::{WebDav, WebDavConfig};
 
 /// The providers Strata plans to ship.
