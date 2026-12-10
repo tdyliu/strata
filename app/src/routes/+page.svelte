@@ -40,7 +40,7 @@
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { native, startupPaths } from "$lib/doc/io";
+  import { NOTES_MOVED, native, notesMoveResult, startupPaths } from "$lib/doc/io";
   import { Tabs } from "$lib/doc/tabs.svelte";
   import { library as brushes } from "$lib/brush/library.svelte";
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
@@ -268,6 +268,7 @@
   /** Recovered work and files the OS handed over always open; otherwise the start option decides. */
   async function startDocuments() {
     if (!native) return void tabs.newNote(); // browser preview and smoke tests: no library
+    await followNotesMove();
     await tabs.restoreRecovery();
     await tabs.openPaths(await startupPaths());
     takeIntents();
@@ -276,6 +277,18 @@
     if (start === "resume") await tabs.openPaths(tabs.lastSession());
     else if (start === "new") tabs.newNote();
     if (!tabs.list.length) home();
+  }
+
+  /** The notes folder moved out of Documents at launch: tabs and the session follow, and the user is told once. */
+  async function followNotesMove() {
+    const m = await notesMoveResult().catch(() => null);
+    if (!m || m.kind === "nothing") return;
+    if (m.kind === "moved") tabs.retarget([[m.from, m.to]]);
+    const body =
+      m.kind === "moved"
+        ? `Your notes moved from ${m.from} to ${m.to}, out of the OneDrive-synced Documents folder.`
+        : `Strata wanted to move your notes out of Documents, but its new folder already has files in it. Your notes stay in ${m.kept}. You can pick a folder in Settings.`;
+    tabs.ask = { title: m.kind === "moved" ? "Notes folder moved" : "Notes folder not moved", body, confirm: "OK", resolve: () => (tabs.ask = null) };
   }
 
   /** A tooltip's key hint, e.g. " (Ctrl+Z)". */
@@ -366,6 +379,7 @@
         home();
       };
       startDocuments();
+      window.addEventListener(NOTES_MOVED, (e) => tabs.retarget([(e as CustomEvent<[string, string]>).detail]));
       const saved = savedPressure();
       if (saved) engine.set({ pressure: saved });
       s = engine.state;

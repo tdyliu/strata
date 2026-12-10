@@ -173,17 +173,17 @@ export class Tabs {
   /** Follows renames and moves made in the library, including notes inside a moved folder. */
   retarget(pairs: [string, string][]) {
     for (const t of this.list) {
-      for (const [from, to] of pairs) {
-        if (!t.path) continue;
-        if (t.path === from) t.path = to;
-        else if (t.path.startsWith(from + "\\") || t.path.startsWith(from + "/")) t.path = to + t.path.slice(from.length);
-        else continue;
-        t.title = io.titleFromPath(t.path);
-      }
+      if (!t.path) continue;
+      const to = io.remapPath(t.path, pairs);
+      if (to === t.path) continue;
+      t.path = to;
+      t.title = io.titleFromPath(to);
     }
-    this.recent = this.recent.map((r) => pairs.reduce((p, [from, to]) => (p === from ? to : p.startsWith(from + "\\") || p.startsWith(from + "/") ? to + p.slice(from.length) : p), r));
+    this.recent = this.recent.map((r) => io.remapPath(r, pairs));
     localStorage.setItem(RECENT_KEY, JSON.stringify(this.recent));
-    this.persist();
+    // Before anything opens (the notes folder moved at launch) the saved session follows too.
+    if (this.list.length) this.persist();
+    else localStorage.setItem(SESSION_KEY, JSON.stringify(this.lastSession().map((p) => io.remapPath(p, pairs))));
   }
 
   /** Closes, without saving, tabs whose files (or folders) went to the bin. */

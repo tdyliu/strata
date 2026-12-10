@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frame, titleFromPath, unframe, type FileData } from "./io";
+import { frame, remapPath, titleFromPath, unframe, type FileData } from "./io";
 
 describe("frame", () => {
   it("round-trips doc and files", () => {
@@ -18,6 +18,18 @@ describe("frame", () => {
       ["snapshots/1.ysnap", [7, 8]],
       ["thumbs/p.png", []],
     ]);
+  });
+});
+
+describe("remapPath", () => {
+  const pairs: [string, string][] = [["C:\\Users\\a\\Documents\\Strata", "C:\\Users\\a\\Strata"]];
+  it("moves the folder itself and anything under it", () => {
+    expect(remapPath("C:\\Users\\a\\Documents\\Strata", pairs)).toBe("C:\\Users\\a\\Strata");
+    expect(remapPath("C:\\Users\\a\\Documents\\Strata\\Work\\x.strata", pairs)).toBe("C:\\Users\\a\\Strata\\Work\\x.strata");
+  });
+  it("leaves lookalike siblings and other paths alone", () => {
+    expect(remapPath("C:\\Users\\a\\Documents\\Strata2\\x.strata", pairs)).toBe("C:\\Users\\a\\Documents\\Strata2\\x.strata");
+    expect(remapPath("D:\\x.pdf", pairs)).toBe("D:\\x.pdf");
   });
 });
 

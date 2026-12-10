@@ -10,6 +10,7 @@ use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
 mod brushlib;
 mod library;
+mod notes_dir;
 
 /// Emitted with `Vec<String>` when the OS asks a running app to open files.
 const OPEN_EVENT: &str = "open-paths";
@@ -256,14 +257,49 @@ fn discard_recovery(app: AppHandle, path: String) -> Result<(), String> {
     }
 }
 
-/// Where notes go unless the user picks a place: `Documents/Strata`, or app storage on Android.
+/// Where notes go unless the user picks a place: `~/Strata` (or the folder chosen in settings),
+/// app storage on Android. Resolved once at launch by `notes_dir::startup`.
 fn notes_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    #[cfg(desktop)]
-    let dir = app.path().document_dir().map_err(err)?.join("Strata");
-    #[cfg(mobile)]
-    let dir = app.path().app_data_dir().map_err(err)?.join("Notes");
+    let dir = app
+        .state::<notes_dir::NotesRoot>()
+        .dir
+        .lock()
+        .unwrap()
+        .clone();
     std::fs::create_dir_all(&dir).map_err(err)?;
     Ok(dir)
+}
+
+#[tauri::command]
+fn notes_dir_get(app: AppHandle) -> Result<String, String> {
+    Ok(notes_dir(&app)?.to_string_lossy().into_owned())
+}
+
+/// The launch-time move's outcome, handed out once so the UI can remap tabs and say what happened.
+#[tauri::command]
+fn notes_move_result(root: tauri::State<notes_dir::NotesRoot>) -> Option<notes_dir::MoveOutcome> {
+    root.moved.lock().unwrap().take()
+}
+
+/// Moves the notes folder to `path` (never into a folder that already holds files) and uses it.
+#[tauri::command]
+fn notes_dir_set(app: AppHandle, path: String) -> Result<notes_dir::MoveOutcome, String> {
+    let root = app.state::<notes_dir::NotesRoot>();
+    let old = root.dir.lock().unwrap().clone();
+    let new = std::path::PathBuf::from(path);
+    if new == old {
+        return Ok(notes_dir::MoveOutcome::Nothing);
+    }
+    let r = notes_dir::migrate(&old, &new).map_err(err)?;
+    if !matches!(r, notes_dir::MoveOutcome::TargetNotEmpty { .. }) {
+        *root.dir.lock().unwrap() = new.clone();
+        let c = notes_dir::Config {
+            path: Some(new),
+            ..notes_dir::load_config(&app)
+        };
+        notes_dir::save_config(&app, &c).map_err(err)?;
+    }
+    Ok(r)
 }
 
 /// A free path for a note titled `title` ("Trip.strata", "Trip 2.strata", ...): in `folder`
@@ -494,8 +530,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(Pending::default())
+        .setup(|app| {
+            let root = notes_dir::startup(app.handle());
+            app.manage(root);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             format_info,
+            notes_dir_get,
+            notes_dir_set,
+            notes_move_result,
             open_document,
             save_document,
             read_bytes,
