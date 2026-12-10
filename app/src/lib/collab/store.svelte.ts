@@ -81,14 +81,9 @@ export function makeCode(): string {
   return [...r].map((b) => CODE_ABC[b & 31]).join("");
 }
 
+/** Share links (members write them; any guest write under `collab:` is dropped). A root array, like the grants. */
 function linksArray(doc: Y.Doc): Y.Array<LinkInfo> {
-  const m = doc.getMap("collab");
-  let a = m.get("links") as Y.Array<LinkInfo> | undefined;
-  if (!a) {
-    a = new Y.Array<LinkInfo>();
-    m.set("links", a);
-  }
-  return a;
+  return doc.getArray<LinkInfo>("collab:links");
 }
 
 type Aw = Session["awareness"];
@@ -275,8 +270,7 @@ export class CollabStore {
 
   links(tab: CollabTab): LinkInfo[] {
     void this.tick; // re-read when the doc changes
-    const a = tab.doc.ydoc.getMap("collab").get("links") as Y.Array<LinkInfo> | undefined;
-    return a?.toArray() ?? [];
+    return linksArray(tab.doc.ydoc).toArray();
   }
 
   async revoke(tab: CollabTab, linkId: string) {

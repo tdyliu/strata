@@ -89,7 +89,7 @@ export function checkUpdate(doc: Y.Doc, update: Uint8Array, access: Access, gues
 
   const classify = (loc: Loc, it: Y.Item, deleting: boolean) => {
     const { root, chain } = loc;
-    if (root === "collab") return needs.add("collab");
+    if (root === "collab" || root.startsWith("collab:")) return needs.add("collab");
     if (root === "setup") return needs.add("pages");
     if (root === "brushes") return needs.add("ink");
     if (root !== "pages") return needs.add("pages");

@@ -60,6 +60,8 @@ setup: Y.Map                (absent before v0.3: read as an infinite canvas)
   color: "#RRGGBB"          paper colour
   template: string          template id for new pages
 brushes: Y.Map<string>    brush key -> brush definition JSON (see "Brushes")
+collab:grants: Y.Array     (v0.9) signed sharing grants { g, at, sig }: revoke, role, remove, client, reset; trusted only if signed by a manifest share key
+collab:links: Y.Array      (v0.9) share links made: { linkId, role, perms, expires }; written by members only
 pages: Y.Array<Y.Map>
   id: string (UUID)
   template: string          "blank" | "lined" | "grid" | "dots" | "cornell" | "music" | a plugin's id; absent = blank

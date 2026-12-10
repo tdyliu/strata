@@ -104,6 +104,9 @@ describe("checkUpdate", () => {
     const { member, guest, authors, diff } = setup();
     guest.ydoc.getMap("collab").set("links", "x");
     expect(checkUpdate(member.ydoc, diff(), ALL, "g", authors)).toEqual({ ok: false, need: "collab" });
+    const s2 = setup();
+    s2.guest.ydoc.getArray("collab:grants").push([{ forged: true }]);
+    expect(checkUpdate(s2.member.ydoc, s2.diff(), ALL, "g", s2.authors)).toEqual({ ok: false, need: "collab" });
   });
 
   it("mixed update (stroke + page delete) with ink only fails pages", () => {

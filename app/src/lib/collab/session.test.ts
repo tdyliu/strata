@@ -95,7 +95,7 @@ describe("Session", () => {
     expect(m.host.doc.strokes(0).length).toBe(0);
   });
 
-  it("revoke grant disconnects the guest on every peer", async () => {
+  it("revoke grant disconnects the guest on every peer", { repeats: 20 }, async () => {
     const k = await makeShareKey();
     const m1 = member(k);
     const m2 = member(k, NoteDoc.load(m1.host.doc.encode()));

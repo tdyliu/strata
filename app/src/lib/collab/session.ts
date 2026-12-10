@@ -8,7 +8,7 @@ import type { ShareKey } from "$lib/doc/manifest";
 import { REMOTE, type NoteDoc } from "$lib/doc/note";
 import { AssetAssembler, chunks } from "./assets";
 import { checkUpdate } from "./filter";
-import { accessOf, addGrant, authorOf, readGrants, type Access, type Grant } from "./grants";
+import { accessOf, addGrant, authorOf, grantsArray, readGrants, type Access, type Grant } from "./grants";
 import { checkMember, guestId, proveMember, readInvite, signWith, verifyWith, type Invite } from "./keys";
 import type { Channel } from "./registry";
 import { decode, encode, type Msg } from "./wire";
@@ -106,10 +106,10 @@ export class Session {
       if (origin === REMOTE || this.joining) return;
       this.broadcast({ t: "update", update: u });
     };
-    const collab = doc.ydoc.getMap("collab");
+    const grants = grantsArray(doc.ydoc);
     const onCollab = () => void this.refreshGrants();
     doc.ydoc.on("update", onUpdate);
-    collab.observeDeep(onCollab);
+    grants.observe(onCollab);
     this.awareness?.destroy();
     const aw = new awarenessProtocol.Awareness(doc.ydoc);
     aw.on("update", ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
@@ -119,7 +119,7 @@ export class Session {
     this.awareness = aw;
     this.unbind = () => {
       doc.ydoc.off("update", onUpdate);
-      collab.unobserveDeep(onCollab);
+      grants.unobserve(onCollab);
     };
     void this.refreshGrants();
   }
@@ -266,7 +266,8 @@ export class Session {
   }
 
   private async handle(p: Peer, m: Msg) {
-    if (p.closed || this.ended) return;
+    // A member's goodbye still counts when the channel closed right behind it (it says why: removed, expired…).
+    if (this.ended || (p.closed && m.t !== "bye")) return;
     switch (m.t) {
       case "hello":
         return this.send(p, await this.authMsg(m.challenge));

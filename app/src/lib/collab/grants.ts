@@ -20,12 +20,13 @@ interface Signed {
 
 const bytes = (g: Grant, at: number) => new TextEncoder().encode(JSON.stringify({ g, at }));
 
-/** The `collab.grants` array, created on first use. */
+/**
+ * The grants: a root array, so two members adding the first grant at once merge. (An array created under a map
+ * key would conflict, and the losing array's grants, a revoke among them, would vanish.)
+ */
+export const GRANTS = "collab:grants";
 export function grantsArray(doc: Y.Doc): Y.Array<Signed> {
-  const m = doc.getMap<unknown>("collab");
-  let a = m.get("grants");
-  if (!(a instanceof Y.Array)) doc.transact(() => m.set("grants", (a = new Y.Array<Signed>())));
-  return a as Y.Array<Signed>;
+  return doc.getArray<Signed>(GRANTS);
 }
 
 export async function addGrant(doc: Y.Doc, g: Grant, key: { pub: string; priv: string }): Promise<void> {
@@ -36,8 +37,7 @@ export async function addGrant(doc: Y.Doc, g: Grant, key: { pub: string; priv: s
 
 /** Grants with a valid signature from one of `pubs`, oldest first. */
 export async function readGrants(doc: Y.Doc, pubs: string[]): Promise<Grant[]> {
-  const a = doc.getMap<unknown>("collab").get("grants");
-  if (!(a instanceof Y.Array)) return [];
+  const a = grantsArray(doc);
   const ok: Signed[] = [];
   for (const s of a.toArray() as Signed[]) {
     if (!s || typeof s.sig !== "string" || typeof s.at !== "number" || !s.g) continue;

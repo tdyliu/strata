@@ -21,9 +21,20 @@ describe("grants", () => {
     const k = await makeShareKey();
     const doc = new Y.Doc();
     await addGrant(doc, { t: "revoke", linkId: "L1" }, k);
-    const grants = doc.getMap("collab").get("grants") as Y.Array<{ g: Grant; at: number; sig: string }>;
+    const grants = doc.getArray<{ g: Grant; at: number; sig: string }>("collab:grants");
     grants.push([{ g: { t: "remove", guest: "g1" }, at: 5, sig: "AAAA" }]);
     expect(await readGrants(doc, [k.pub])).toEqual([{ t: "revoke", linkId: "L1" }]);
+  });
+
+  it("keeps both members' grants when each adds the first grant before they sync", async () => {
+    const k = await makeShareKey();
+    const a = new Y.Doc();
+    const b = new Y.Doc();
+    await addGrant(a, { t: "client", client: 1, guest: "g" }, k);
+    await addGrant(b, { t: "revoke", linkId: "L1" }, k);
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    for (const d of [a, b]) expect((await readGrants(d, [k.pub])).map((g) => g.t).sort()).toEqual(["client", "revoke"]);
   });
 
   it("reads grants signed by any trusted key", async () => {

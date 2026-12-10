@@ -3,7 +3,8 @@ import { NoteDoc } from "../doc/note";
 import { referencedAssets } from "../items/intake";
 import { pair, until } from "./fake";
 import * as grants from "./grants";
-import { makeGuestKey, makeShareKey, PERMS, readInvite, signInvite, type ShareKey } from "./keys";
+import type { ShareKey } from "../doc/manifest";
+import { makeGuestKey, makeShareKey, PERMS, readInvite, signInvite } from "./keys";
 import { Session, type SessionHost } from "./session";
 
 vi.mock("./grants", async (orig) => {
