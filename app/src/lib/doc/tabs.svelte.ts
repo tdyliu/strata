@@ -7,6 +7,7 @@ import { loadAsset, putAsset } from "../brush/assets";
 import * as io from "./io";
 import { deviceLabel, nextIdentity, type Revision } from "./manifest";
 import { RemoteInbox } from "./remote";
+import { copySource } from "./revisions";
 import { pageThumb } from "./thumbs";
 import { DEFAULT_SETUP } from "./paper";
 import { pdfToNote } from "../pdf/import";
@@ -471,6 +472,11 @@ export class Tabs {
     tab.redact = "hold";
     if (answer === "alt") void this.save(tab, true);
     return false;
+  }
+
+  /** Writes a past revision (`past`, from `NoteDoc.atSnapshot`) as a new note at `path`. */
+  saveRevisionCopy(tab: Tab, past: NoteDoc, path: string): Promise<boolean> {
+    return this.writeCopy({ ...tab, ...copySource(past, tab.files), title: io.titleFromPath(path) }, path);
   }
 
   /** Writes the note as a .strata file at `path`; the tab stays on its own file. */
