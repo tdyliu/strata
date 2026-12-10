@@ -16,7 +16,7 @@ pub const EXTENSION: &str = "strata";
 pub const MIME: &str = "application/vnd.strata.notes+zip";
 /// Current on-disk schema version. Bump on breaking changes and add a step to `migrate`.
 /// 2 (phase 4): strokes name brushes by snapshot hash in the doc's `brushes` map. The container is unchanged.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 const MIMETYPE: &str = "mimetype";
 const MANIFEST: &str = "manifest.json";
@@ -108,6 +108,7 @@ fn migrate(mut m: serde_json::Value) -> Result<Manifest> {
     // 1 -> 2: nothing to do here. v1 strokes keep brush ids "pen" / "pencil" / "marker", which the app reads as its legacy brushes.
     // 2 -> 3: nothing to do here. Layers, stroke opacity and shapes are optional keys in doc.yjs; v2 strokes read as the bottom layer.
     // 3 -> 4: nothing to do here. Page backgrounds, sizes, rotation, form values and highlights are optional keys.
+    // 4 -> 5: nothing to do here. Page objects (`items`) are an optional key.
     m["formatVersion"] = FORMAT_VERSION.into();
     Ok(serde_json::from_value(m)?)
 }
@@ -277,14 +278,14 @@ mod tests {
     }
 
     #[test]
-    fn reads_v3_as_4_refuses_v5() {
-        for (v, ok) in [(2, true), (3, true), (4, true), (5, false)] {
+    fn reads_older_versions_as_current() {
+        for (v, ok) in [(2, true), (3, true), (4, true), (5, true), (6, false)] {
             let m = format!(r#"{{"formatVersion":{v},"appVersion":"0.4.0","pages":["a"]}}"#);
             let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m.as_bytes()), (DOC, b"x")]);
             let r = read(Cursor::new(b));
             assert_eq!(r.is_ok(), ok, "version {v}");
             if ok {
-                assert_eq!(r.unwrap().manifest.format_version, 4);
+                assert_eq!(r.unwrap().manifest.format_version, FORMAT_VERSION);
             }
         }
     }
@@ -303,6 +304,20 @@ mod tests {
         let m = br#"{"formatVersion":1,"appVersion":"0.3.0","pages":["a"]}"#;
         let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m), (DOC, b"x")]);
         assert_eq!(read(Cursor::new(b)).unwrap().manifest.format_version, FORMAT_VERSION);
+    }
+
+    #[test]
+    fn reads_format_4_as_5() {
+        let m = br#"{"formatVersion":4,"appVersion":"0.6.0","pages":["a"]}"#;
+        let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m), (DOC, b"x")]);
+        assert_eq!(read(Cursor::new(b)).unwrap().manifest.format_version, 5);
+    }
+
+    #[test]
+    fn refuses_format_6() {
+        let m = br#"{"formatVersion":6,"appVersion":"9.0.0","pages":["a"]}"#;
+        let b = rezip(&[(MIMETYPE, MIME.as_bytes()), (MANIFEST, m), (DOC, b"x")]);
+        assert!(matches!(read(Cursor::new(b)), Err(Error::TooNew(6))));
     }
 
     #[test]

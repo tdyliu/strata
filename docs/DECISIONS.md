@@ -83,3 +83,9 @@ Newest last. Each entry gives the date, the decision and the reason.
 - **2026-12-08: Add page uses the note's default template at once; the page style menu changes a page's look later.** Each folder can set a default template, and subfolders inherit it.
 - **2026-12-08: PDF page pictures live in an LRU cache capped at 96 MB (Standard quality) or 256 MB (High).** It follows the brush image quality option, for low-end devices.
 - **2026-12-08: PDF and image pages carry no ruling**, whatever the note's template.
+- **2026-12-09: Text boxes use bundled IBM Plex Sans, Serif and Mono (OFL), named "Strata Sans/Serif/Mono".** Twelve woff2 files, 768 KB, in `app/static/fonts/`. They cover Latin, Cyrillic and (Sans, Serif) Greek. Other scripts use the system font on screen; a PDF export draws such a box as a picture, since the font it would embed lacks the glyphs. PDF embedding uses the WOFF 1.0 copies in `app/static/fonts/pdf/` (~1 MB, fetched only at export), because pdf-lib's subsetter writes empty glyph outlines from woff2.
+- **2026-12-09: Objects draw under their layer's ink; sticky notes sit above everything.** The same order holds on screen, in thumbnails, raster, SVG and both PDF kinds.
+- **2026-12-09: One style per text box.** Rich text can come later as an item kind registered through `registerItemKind`.
+- **2026-12-09: The renderer reaches objects through `ItemBackend`,** so a WebGPU backend (phase 10) can replace the WebGL2 one; faster renderers will sit behind a setting for weaker devices.
+- **2026-12-09: Kinds without a native export form go in as a picture.** Sticky notes are pictures in Universal PDF; text a bundled face can't show is a picture too.
+- **2026-12-09: Strata PDF stores objects as annotations tagged `strata:item:<id>`,** with image assets attached as `strata-assets/<sha>.<ext>`.

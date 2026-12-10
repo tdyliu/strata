@@ -8,6 +8,11 @@
  * `preparePdf` (main thread: pdf.js, WebGL pictures) produces a plain job; `assemblePdf`
  * (pdf-lib, run in a worker) turns it into bytes.
  */
+import { itemAssets, itemCorners, type Item, type TextStyle } from "../doc/items";
+import { cssFont } from "../items/textlayout";
+import { covers, type Font } from "../items/fonts";
+import { kindOf, shownSize, type PdfEnv } from "../items/kinds";
+import { objectsFor } from "./objects";
 import {
   BlendMode,
   PDFDocument,
@@ -15,10 +20,14 @@ import {
   PDFName,
   PDFString,
   StandardFonts,
+  clip,
   concatTransformationMatrix,
+  endPath,
+  rectangle,
   degrees,
   drawImage,
   drawSvgPath,
+  drawText,
   popGraphicsState,
   pushGraphicsState,
   rgb,
@@ -50,8 +59,8 @@ export interface PictureReq {
   dpi: number;
   /** Paper, background, form values and highlights under the ink. */
   background: boolean;
-  /** Only this stroke. */
-  only?: string;
+  /** Only these strokes (and no objects); undefined: everything. */
+  ids?: string[];
   /** Highlights in the picture (with `background`); default true. */
   marks?: boolean;
   /** Crop to this page-local box. */
@@ -64,7 +73,36 @@ export interface Picture {
 }
 export interface PdfDeps {
   picture(req: PictureReq): Promise<Picture>;
+  /** An object painted on its own (kinds with no vector form). */
+  itemPicture?(it: Item): Promise<Picture>;
+  /** Width of one line of text, world units. */
+  measure?(text: string, style: TextStyle): number;
+  /** A bundled font face's file. */
+  font?(font: Font, bold: boolean, italic: boolean): Promise<Uint8Array>;
 }
+
+/** Where an object sits: page-local world units, centre and turn, as on the page. */
+interface Placed {
+  id: string;
+  /** Layer position, bottom 0; Infinity for sticky notes (above every layer). */
+  layerIndex: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  opacity: number;
+  /** What a Strata PDF annotation says about the object. */
+  meta: { kind: string; text?: string; color?: string; open?: boolean };
+}
+/** An object as the PDF builder draws it. */
+export type JobObject =
+  | (Placed & { kind: "text"; lines: string[]; style: TextStyle; fontKey: string; font: Uint8Array })
+  | (Placed & { kind: "image"; asset: string; ext: "png" | "jpg"; crop?: [number, number, number, number] })
+  | (Placed & { kind: "picture"; picture: Picture });
+
+/** Objects with no vector form are embedded at this many px per world unit. */
+export const ITEM_PICTURE_SCALE = 300 / 96;
 
 /** Highlight opacity, as on screen. */
 const MARK_ALPHA = 0.35;
@@ -74,6 +112,7 @@ const STROKE_DPI = 200;
 type Value = string | boolean;
 interface JobStroke {
   id: string;
+  layerIndex: number;
   color: string;
   opacity: number;
   multiply: boolean;
@@ -101,6 +140,7 @@ export interface JobPage {
   paper?: string;
   ruling?: { lines: string; dots: string; color: string };
   strokes: JobStroke[];
+  objects: JobObject[];
   marks: { id: string; quads: number[]; color: string; text: string }[];
   /** Values for the source PDF's live fields (first copy of a source page). */
   values?: Record<string, Value>;
@@ -143,7 +183,7 @@ export async function preparePdf(doc: NoteDoc, files: Map<string, Uint8Array>, m
     if (i) await idle();
     const y = doc.pages.get(i);
     const [w, h] = pageSizeOf(setup, y);
-    const jp: JobPage = { size: [w / PT, h / PT], strokes: [], marks: [] };
+    const jp: JobPage = { size: [w / PT, h / PT], strokes: [], objects: [], marks: [] };
     job.pages.push(jp);
     if (mode === "redact") {
       jp.picture = await deps.picture({ doc, files, page: i, dpi: opts.dpi ?? 300, background: true, kind: "jpg" });
@@ -157,7 +197,7 @@ export async function preparePdf(doc: NoteDoc, files: Map<string, Uint8Array>, m
       if (await encrypted(bytes)) {
         // pdf-lib can't copy encrypted pages: the page (and its form values) goes in as a picture.
         jp.image = { asset: `pic:${i}`, rotate: 0 };
-        const pic = await deps.picture({ doc, files, page: i, dpi: opts.dpi ?? 300, background: true, only: "", kind: "png" });
+        const pic = await deps.picture({ doc, files, page: i, dpi: opts.dpi ?? 300, background: true, ids: [], kind: "png" });
         job.images[jp.image.asset] = pic.bytes;
       } else {
         job.sources[bg.asset] = bytes;
@@ -194,6 +234,7 @@ export async function preparePdf(doc: NoteDoc, files: Map<string, Uint8Array>, m
       for (let k = 0; k < s.points.length; k += POINT_STRIDE) ink.push(s.points[k], s.points[k + 1]);
       const js: JobStroke = {
         id: s.id,
+        layerIndex: layers.indexOf(layer),
         color: s.color,
         opacity: s.def.opacity * (s.opacity ?? 1) * layer.opacity,
         multiply: s.def.blend === "multiply",
@@ -206,22 +247,53 @@ export async function preparePdf(doc: NoteDoc, files: Map<string, Uint8Array>, m
         const pad = s.size;
         const b = s.bbox;
         const clip: [number, number, number, number] = [b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad];
-        js.picture = { ...(await deps.picture({ doc, files, page: i, dpi: STROKE_DPI, background: false, only: s.id, clip, kind: "png" })), rect: clip };
+        js.picture = { ...(await deps.picture({ doc, files, page: i, dpi: STROKE_DPI, background: false, ids: [s.id], clip, kind: "png" })), rect: clip };
         js.opacity = layer.opacity * (s.opacity ?? 1); // the picture already carries the brush's own opacity
       }
       jp.strokes.push(js);
     }
     jp.marks = readMarks(y);
+    jp.objects = await jobObjects(doc, files, i, deps, job);
   }
   if (mode === "strata") {
     job.attachments.push({ name: "strata.yjs", bytes: doc.encode(), mime: "application/octet-stream" });
     job.attachments.push({ name: "strata.json", bytes: new TextEncoder().encode(JSON.stringify({ v: 1, pages: doc.pages.length, app: "Strata" })), mime: "application/json" });
-    for (const sha of noteAssets(doc.ydoc)) {
-      const b = files.get(`assets/${sha}.png`);
-      if (b) job.attachments.push({ name: `strata-assets/${sha}.png`, bytes: b, mime: "image/png" });
+    const names = new Set(noteAssets(doc.ydoc).map((sha) => `assets/${sha}.png`));
+    for (let i = 0; i < doc.pages.length; i++) for (const m of doc.items(i)) for (const n of itemAssets(m)) names.add(n);
+    for (const name of names) {
+      const b = files.get(name);
+      if (b) job.attachments.push({ name: name.replace(/^assets\//, "strata-assets/"), bytes: b, mime: name.endsWith(".jpg") ? "image/jpeg" : "image/png" });
     }
   }
   return job;
+}
+
+/** The page's shown objects, each in its vector form or else as a picture of its painting. */
+async function jobObjects(doc: NoteDoc, files: Map<string, Uint8Array>, page: number, deps: PdfDeps, job: PdfJob): Promise<JobObject[]> {
+  const layers = doc.layers(page);
+  const objs = objectsFor(doc, page, {});
+  const env: PdfEnv = {
+    measure: (t, st) => (deps.measure ?? defaultDeps.measure!)(t, st),
+    font: (f, b, it) => (deps.font ?? defaultDeps.font!)(f, b, it),
+    covers: (f, t) => covers(f, t, (ff, b, it) => (deps.font ?? defaultDeps.font!)(ff, b, it)),
+  };
+  const out: JobObject[] = [];
+  const all = [...layers.flatMap((l, li) => (objs.byLayer.get(l.id) ?? []).map((it) => [it, li] as const)), ...objs.top.map((it) => [it, Infinity] as const)];
+  for (const [it, li] of all) {
+    const [w, h] = shownSize(it);
+    const layerOpacity = Number.isFinite(li) ? layers[li].opacity : 1;
+    const t = it as Item & { text?: string; color?: string; open?: boolean };
+    const meta = { kind: it.kind, ...(typeof t.text === "string" ? { text: t.text } : {}), ...(it.kind === "sticky" ? { color: t.color, open: !!t.open } : {}) };
+    const base = { id: it.id, layerIndex: li, x: it.x, y: it.y, w, h, rot: it.rot, opacity: it.opacity * layerOpacity, meta };
+    const o = await kindOf(it).pdf?.(it, env);
+    if (o?.kind === "image") {
+      const b = files.get(`assets/${o.asset}.${o.ext}`);
+      if (!b) continue;
+      job.images[o.asset] = b;
+    }
+    out.push(o ? ({ ...o, ...base } as JobObject) : { ...base, kind: "picture", picture: await (deps.itemPicture ?? defaultDeps.itemPicture!)(it) });
+  }
+  return out;
 }
 
 async function encrypted(bytes: Uint8Array): Promise<boolean> {
@@ -293,6 +365,7 @@ export async function assemblePdf(job: PdfJob): Promise<Uint8Array> {
   let font: Awaited<ReturnType<PDFDocument["embedFont"]>> | null = null;
   const form = job.mode === "redact" ? null : out.getForm();
   const values: Record<string, Value> = {};
+  const fonts = new Map<string, PDFFont>();
 
   for (const jp of job.pages) {
     const [W, H] = jp.size;
@@ -343,12 +416,21 @@ export async function assemblePdf(job: PdfJob): Promise<Uint8Array> {
         for (const mk of jp.marks)
           for (let k = 0; k + 7 < mk.quads.length; k += 8) page.drawSvgPath(quadPath(mk.quads.slice(k, k + 8)), { ...shown, color: markColor(mk.color), blendMode: BlendMode.Multiply });
       });
-      for (const s of jp.strokes) await drawStroke(out, page, m, s, H);
+      // Layer by layer: its objects under its ink; sticky notes (Infinity) last.
+      const levels = [...new Set([...jp.strokes.map((s) => s.layerIndex), ...jp.objects.map((o) => o.layerIndex)])].sort((a, b) => a - b);
+      for (const li of levels) {
+        for (const o of jp.objects) if (o.layerIndex === li) await drawObject(out, page, m, o, H, job, fonts);
+        for (const s of jp.strokes) if (s.layerIndex === li) await drawStroke(out, page, m, s, H);
+      }
       continue;
     }
-    // strata: annotations
+    // strata: annotations, objects under their layer's ink as on screen
     for (const mk of jp.marks) addHighlight(out, page, m, mk, H);
-    for (const s of jp.strokes) await addInk(out, page, m, s, H);
+    const levels = [...new Set([...jp.strokes.map((s) => s.layerIndex), ...jp.objects.map((o) => o.layerIndex)])].sort((a, b) => a - b);
+    for (const li of levels) {
+      for (const o of jp.objects) if (o.layerIndex === li) await addObject(out, page, m, o, H, job, fonts);
+      for (const s of jp.strokes) if (s.layerIndex === li) await addInk(out, page, m, s, H);
+    }
   }
 
   if (form) {
@@ -372,6 +454,99 @@ function inShown(page: PDFPage, m: M6, fn: () => void) {
   page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...m));
   fn();
   page.pushOperators(popGraphicsState());
+}
+
+/** Object-local text space (x right, y up from the box's top-left) -> page-local shown space in points. */
+function objMatrix(o: { x: number; y: number; w: number; h: number; rot: number }, H: number): M6 {
+  const a = (o.rot * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const ex = o.x - (o.w / 2) * c + (o.h / 2) * s;
+  const ey = o.y - (o.w / 2) * s - (o.h / 2) * c;
+  return [c / PT, -s / PT, s / PT, c / PT, ex / PT, H - ey / PT].map((v) => +v.toFixed(6)) as M6;
+}
+
+async function drawObject(out: PDFDocument, page: PDFPage, m: M6, o: JobObject, H: number, job: PdfJob, fonts: Map<string, PDFFont>) {
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...m), concatTransformationMatrix(...objMatrix(o, H)));
+  if (o.kind === "text") {
+    const font = await embedFor(out, o, fonts);
+    const { size, align, color: c } = o.style;
+    const lh = 1.3 * size;
+    o.lines.forEach((line, i) => {
+      if (!line) return;
+      const lw = font.widthOfTextAtSize(line, size);
+      const x = align === "center" ? (o.w - lw) / 2 : align === "right" ? o.w - lw : 0;
+      page.drawText(line, { x, y: -(i * lh + (lh - size) / 2 + size * 0.8), size, font, color: pdfColor(c), opacity: o.opacity });
+    });
+  } else if (o.kind === "image") {
+    const bytes = job.images[o.asset];
+    const img = o.ext === "jpg" ? await out.embedJpg(bytes) : await out.embedPng(bytes);
+    const [cx, cy, cw, ch] = o.crop ?? [0, 0, 1, 1];
+    const W = o.w / cw, Hf = o.h / ch;
+    page.pushOperators(rectangle(0, -o.h, o.w, o.h), clip(), endPath());
+    page.drawImage(img, { x: -cx * W, y: cy * Hf - Hf, width: W, height: Hf, opacity: o.opacity });
+  } else {
+    const img = o.picture.kind === "jpg" ? await out.embedJpg(o.picture.bytes) : await out.embedPng(o.picture.bytes);
+    page.drawImage(img, { x: 0, y: -o.h, width: o.w, height: o.h, opacity: o.opacity });
+  }
+  page.pushOperators(popGraphicsState());
+}
+
+async function embedFor(out: PDFDocument, o: Extract<JobObject, { kind: "text" }>, fonts: Map<string, PDFFont>): Promise<PDFFont> {
+  let font = fonts.get(o.fontKey);
+  if (!font) {
+    if (!fonts.size) out.registerFontkit((await import("@pdf-lib/fontkit")).default);
+    fonts.set(o.fontKey, (font = await out.embedFont(o.font, { subset: true })));
+  }
+  return font;
+}
+
+const NO_TURN = { rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0) };
+
+/** An object's annotation appearance: the same drawing as Universal PDF, as a form XObject over its Rect. */
+async function objectAppearance(out: PDFDocument, o: JobObject, m: M6, H: number, job: PdfJob, fonts: Map<string, PDFFont>): Promise<{ ap: PDFRef; rect: number[] }> {
+  const corners = itemCorners(o);
+  const rect = userRect(m, H, corners.map((c) => c[0]), corners.map((c) => c[1]));
+  const gs = o.opacity < 1 ? "GS0" : undefined;
+  const res: Record<string, unknown> = gs ? { ExtGState: { GS0: { Type: "ExtGState", CA: o.opacity, ca: o.opacity } } } : {};
+  const ops = [pushGraphicsState(), concatTransformationMatrix(...objMatrix(o, H))];
+  if (o.kind === "text") {
+    const font = await embedFor(out, o, fonts);
+    res.Font = { F0: font.ref };
+    const { size, align, color: c } = o.style;
+    const lh = 1.3 * size;
+    o.lines.forEach((line, i) => {
+      if (!line) return;
+      const lw = font.widthOfTextAtSize(line, size);
+      const x = align === "center" ? (o.w - lw) / 2 : align === "right" ? o.w - lw : 0;
+      ops.push(...drawText(font.encodeText(line), { ...NO_TURN, x, y: -(i * lh + (lh - size) / 2 + size * 0.8), size, font: "F0", color: pdfColor(c), graphicsState: gs }));
+    });
+  } else {
+    const bytes = o.kind === "image" ? job.images[o.asset] : o.picture.bytes;
+    const jpg = o.kind === "image" ? o.ext === "jpg" : o.picture.kind === "jpg";
+    const img = jpg ? await out.embedJpg(bytes) : await out.embedPng(bytes);
+    res.XObject = { Im0: img.ref };
+    if (o.kind === "image") {
+      const [cx, cy, cw, ch] = o.crop ?? [0, 0, 1, 1];
+      const W = o.w / cw, Hf = o.h / ch;
+      ops.push(rectangle(0, -o.h, o.w, o.h), clip(), endPath(), ...drawImage("Im0", { ...NO_TURN, x: -cx * W, y: cy * Hf - Hf, width: W, height: Hf, graphicsState: gs }));
+    } else ops.push(...drawImage("Im0", { ...NO_TURN, x: 0, y: -o.h, width: o.w, height: o.h, graphicsState: gs }));
+  }
+  ops.push(popGraphicsState());
+  return { ap: appearance(out, rect, m, ops as never, res), rect };
+}
+
+/** An object as a Strata annotation tagged strata:item:<id>: text boxes /FreeText, sticky notes /Text, the rest /Stamp. */
+async function addObject(out: PDFDocument, page: PDFPage, m: M6, o: JobObject, H: number, job: PdfJob, fonts: Map<string, PDFFont>) {
+  const ctx = out.context;
+  const { ap, rect } = await objectAppearance(out, o, m, H, job, fonts);
+  const base = { Type: "Annot", Rect: rect, NM: PDFString.of(`strata:item:${o.id}`), F: 4, AP: { N: ap }, ...(o.meta.text !== undefined ? { Contents: PDFHexString.fromText(o.meta.text) } : {}) };
+  const kind = o.meta.kind;
+  const annot =
+    kind === "text"
+      ? { ...base, Subtype: "FreeText", DA: PDFString.of("/Helv 12 Tf 0 g") }
+      : kind === "sticky"
+        ? { ...base, Subtype: "Text", Name: "Comment", Open: !!o.meta.open, C: [...color(o.meta.color ?? "#FFE58A")] }
+        : { ...base, Subtype: "Stamp", Name: "Strata" };
+  page.node.addAnnot(ctx.register(ctx.obj(annot as never)));
 }
 
 const quadPath = (q: number[]) => `M${q[0]} ${q[1]}L${q[2]} ${q[3]}L${q[6]} ${q[7]}L${q[4]} ${q[5]}Z`;
@@ -517,11 +692,28 @@ function drawFields(page: PDFPage, font: PDFFont, fields: JobField[], H: number)
   }
 }
 
+let measurer: OffscreenCanvasRenderingContext2D | null = null;
+
 /** Default pictures: the page renderer (browser only). */
 export const defaultDeps: PdfDeps = {
+  async itemPicture(it) {
+    const { paintItem, decodeAsset } = await import("../items/paint");
+    const c = await paintItem(it, ITEM_PICTURE_SCALE, { bitmap: decodeAsset }, 4096);
+    const blob = c instanceof OffscreenCanvas ? await c.convertToBlob({ type: "image/png" }) : await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("picture failed"))), "image/png"));
+    return { kind: "png", bytes: new Uint8Array(await blob.arrayBuffer()) };
+  },
+  async font(f, b, i) {
+    const { fontBytes } = await import("../items/fonts");
+    return fontBytes(f, b, i);
+  },
+  measure(text, style) {
+    measurer ??= new OffscreenCanvas(1, 1).getContext("2d")!;
+    measurer.font = cssFont(style);
+    return measurer.measureText(text).width;
+  },
   async picture(r) {
     const { renderPage } = await import("./raster");
-    const c = await renderPage(r.doc, r.files, r.page, { dpi: r.dpi, background: r.background, marks: r.marks, strokes: r.only !== undefined ? (s) => s.id === r.only : undefined });
+    const c = await renderPage(r.doc, r.files, r.page, { dpi: r.dpi, background: r.background, marks: r.marks, strokes: r.ids ? (s) => r.ids!.includes(s.id) : undefined });
     let src: HTMLCanvasElement = c;
     if (r.clip) {
       const k = c.width / pageSizeOf(r.doc.setup, r.doc.pages.get(r.page))[0];

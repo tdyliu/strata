@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.1 — Phase 6b: objects (2026-12-09)
+- Text boxes (T): tap or drag a width and type. Font, size, colour, alignment, bold and italic per box. Pasted text becomes a text box.
+- Images: insert or paste, then crop from any edge.
+- Sticky notes: tap to fold and unfold; they sit above the ink.
+- The lasso selects objects too: move, scale, rotate, recolour, duplicate, change layer, delete, edit text.
+- Convert selected ink to an image (200 dpi, 300 at High quality).
+- Objects appear in thumbnails and every export. Universal PDF text is real, searchable text; Strata PDF reopens with objects editable.
+- Closing an untitled note that holds only objects now asks before discarding it.
+
 ## v0.6.0 — Phase 6a: PDFs (2026-12-08)
 - Open PDFs (also with "Open with" on Windows, macOS, Linux and Android) and write on them. Password-protected PDFs ask for the password.
 - Select and copy a PDF's text, and highlight it. Fill in PDF forms.

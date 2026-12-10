@@ -9,6 +9,7 @@ Status: **v0.6.0** (phase 6a of 10). See [CHANGELOG.md](CHANGELOG.md) for detail
 - **Brushes:** 15 built-in brushes and a brush editor (tips, grain, dynamics, stabilizer, taper). Notes keep a copy of every brush they use, so ink never changes when you edit a brush. Brushes can be shared as `.strata-brushes` packs.
 - **Editing:** layers, a lasso to move, scale, rotate and recolour ink, shapes that snap when you hold still, touch gestures, a tool wheel, and remappable shortcuts.
 - **Library:** tabs, notes in folders under Documents/Strata, tags, a page manager, autosave, and crash recovery. Each folder can have its own default template.
+- **Objects:** text boxes (Strata Sans, Serif and Mono), images you can crop, sticky notes that fold, and turning ink into an image; the lasso moves and edits them like ink.
 - **PDFs:** open and write on PDFs, select and highlight text, fill in forms, add signatures and redaction marks, and add pages to finish worksheets. PDFs save in place as Strata PDFs: they look right in any viewer, and the ink stays editable when Strata reopens them.
 - **Export:** Strata PDF, Universal PDF (everything flattened into the page), Flatten & redact (every page a picture), PNG, JPEG, SVG, PSD and OpenRaster with layers, and `.strata`.
 

@@ -115,3 +115,43 @@ export function invert(m: Affine): Affine {
   const a = m[4] / det, b = -m[1] / det, c = -m[3] / det, d = m[0] / det;
   return new Float32Array([a, b, 0, c, d, 0, -(a * m[6] + c * m[7]), -(b * m[6] + d * m[7]), 1]);
 }
+
+interface Placed {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+}
+
+const cornersOf = (it: Omit<Placed, "id">): [number, number][] => {
+  const a = (it.rot * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), hw = it.w / 2, hh = it.h / 2;
+  return [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([dx, dy]) => [it.x + dx * c - dy * s, it.y + dx * s + dy * c]);
+};
+
+/** Objects the lasso takes: centre or any corner inside. */
+export function lassoPickItems(poly: number[], items: Placed[]): string[] {
+  return items.filter((it) => [[it.x, it.y], ...cornersOf(it)].some(([x, y]) => pointInPolygon(poly, x, y))).map((it) => it.id);
+}
+
+/** An object's place after the map: centre moved, turned by the map's rotation, sized by its uniform scale. */
+export function applyToItem(m: Affine, it: Omit<Placed, "id">): Omit<Placed, "id"> {
+  const [x, y] = apply(m, it.x, it.y);
+  const k = uniformScale(m);
+  const turn = (Math.atan2(m[1], m[0]) * 180) / Math.PI;
+  return { x, y, w: it.w * k, h: it.h * k, rot: (((it.rot + turn) % 360) + 360) % 360 };
+}
+
+/** Bounds of objects' corners, merged into a box (or a fresh box when `into` is empty). */
+export function itemsBox(items: Omit<Placed, "id">[], into: Box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }): Box {
+  const b = { ...into };
+  for (const it of items)
+    for (const [x, y] of cornersOf(it)) {
+      b.x0 = Math.min(b.x0, x);
+      b.y0 = Math.min(b.y0, y);
+      b.x1 = Math.max(b.x1, x);
+      b.y1 = Math.max(b.y1, y);
+    }
+  return b;
+}

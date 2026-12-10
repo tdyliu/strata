@@ -1,4 +1,5 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { referencedAssets } from "../items/intake";
 import type { View } from "../ink/camera";
 import type * as Y from "yjs";
 import { LOAD, NoteDoc, noteAssets, type PageExport } from "./note";
@@ -476,6 +477,9 @@ export class Tabs {
         const png = files.has(name) ? null : await loadAsset(sha);
         if (png) files.set(name, png);
       }
+      // Pictures and PDFs no longer used anywhere in the note stay out of the file.
+      const keep = referencedAssets(tab.doc);
+      for (const k of [...files.keys()]) if (k.startsWith("assets/") && !keep.has(k)) files.delete(k);
       const setup = tab.doc.setup;
       for (const page of tab.doc.pages.toArray()) {
         const name = `thumbs/${page.get("id")}.png`;
@@ -484,7 +488,7 @@ export class Tabs {
       }
       await io.writeNote(path, {
         manifest: {
-          formatVersion: 4, // keep in step with strata_format::FORMAT_VERSION
+          formatVersion: 5, // keep in step with strata_format::FORMAT_VERSION
           appVersion: APP_VERSION,
           title: tab.title,
           pages: tab.doc.pageIds,
@@ -555,7 +559,7 @@ export class Tabs {
 
   /** Makes a tab safe to close: true once its work is saved or the user chose to drop it. */
   private async settle(tab: Tab): Promise<boolean> {
-    const empty = !tab.path && tab.doc.pageIds.every((_, i) => tab.doc.strokes(i).length === 0);
+    const empty = !tab.path && tab.doc.pageIds.every((_, i) => tab.doc.strokes(i).length === 0 && tab.doc.items(i).length === 0);
     if (!tab.dirty || empty) return true;
     // Autosaving: finish the pending write instead of asking.
     if (tab.autosave && io.native && (await this.save(tab))) return true;

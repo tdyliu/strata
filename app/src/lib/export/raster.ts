@@ -9,6 +9,12 @@ import { fromY, type NoteDoc } from "../doc/note";
 import { pageSizeOf } from "../doc/paper";
 import { template } from "../doc/templates";
 import { Renderer, type DrawItem, type PageDraw } from "../ink/renderer";
+import { itemCorners, type Item } from "../doc/items";
+import type { ObjectDraw } from "../items/backend";
+import { shownSize } from "../items/kinds";
+import { objectsFor } from "./objects";
+import { decodeAsset, paintItem } from "../items/paint";
+import "../items/builtins";
 import type { Stroke } from "../ink/stroke";
 import { addSource, pdfDoc, renderBg } from "../pdf/bg";
 import { fieldValue, pageFields, type Field } from "../pdf/forms";
@@ -26,7 +32,23 @@ export interface RenderOpts {
   strokes?: (s: Stroke) => boolean;
   /** Apply each layer's opacity (default); layered exports keep it as a property instead. */
   layerOpacity?: boolean;
+  /** Sticky notes on top; default: when all shown layers are drawn. */
+  stickies?: boolean;
 }
+
+/** Objects painted at the export scale, as quads in page units. */
+async function paintObjects(items: Item[], k: number, rect: { x: number; y: number; w: number; h: number }): Promise<ObjectDraw[]> {
+  const out: ObjectDraw[] = [];
+  for (const it of items) {
+    const c = await paintItem(it, k, { bitmap: decodeAsset }, MAX_SIDE);
+    const src = await createImageBitmap(c);
+    const [w, h] = shownSize(it);
+    out.push({ src, corners: itemCorners({ x: it.x, y: it.y, w, h, rot: it.rot }).flat(), uv: [0, 0, 1, 1], clip: rect, opacity: it.opacity });
+  }
+  return out;
+}
+
+export { objectsFor };
 
 export async function renderPage(doc: NoteDoc, files: Map<string, Uint8Array>, page: number, opts: RenderOpts): Promise<HTMLCanvasElement> {
   const y = doc.pages.get(page);
@@ -43,37 +65,48 @@ export async function renderPage(doc: NoteDoc, files: Map<string, Uint8Array>, p
     .toArray()
     .map(fromY)
     .filter((s) => want.has(layerOf(s.layer, layers)) && (opts.strokes?.(s) ?? true));
-  const groups = layers
-    .filter((l) => want.has(l.id))
-    .map((l) => ({
-      opacity: opts.layerOpacity === false ? 1 : l.opacity,
-      items: strokes.filter((s) => layerOf(s.layer, layers) === l.id).map((s): DrawItem => ({ ...s, off: [0, 0], clip: rect })),
-    }))
-    .filter((g) => g.items.length);
-
-  if (opts.background) {
-    const off = addSource(() => files);
+  const off = addSource(() => files);
+  try {
+    const objs = objectsFor(doc, page, opts);
+    const groups: Group[] = [];
+    for (const l of layers.filter((l) => want.has(l.id)))
+      groups.push({
+        opacity: opts.layerOpacity === false ? 1 : l.opacity,
+        objects: await paintObjects(objs.byLayer.get(l.id) ?? [], k, rect),
+        items: strokes.filter((s) => layerOf(s.layer, layers) === l.id).map((s): DrawItem => ({ ...s, off: [0, 0], clip: rect })),
+      });
+    const top = await paintObjects(objs.top, k, rect);
     try {
-      const bg = await background(doc, page, W);
-      const pg: PageDraw = {
-        rect,
-        color: doc.setup.color,
-        template: template(y.get("template") as string | undefined),
-        unbounded: false,
-        bg,
-        marks: opts.marks === false ? [] : readMarks(y).map((m) => ({ color: m.color, quads: m.quads })),
-      };
-      const out = draw(W, H, k, pg, groups);
-      bg?.close();
-      return out;
+      return await drawAll(doc, page, y, opts, W, H, k, rect, groups.filter((g) => g.items.length || g.objects.length), top);
     } finally {
-      off();
+      for (const d of [...groups.flatMap((g) => g.objects), ...top]) (d.src as ImageBitmap).close();
     }
+  } finally {
+    off();
+  }
+}
+
+type Group = { opacity: number; objects: ObjectDraw[]; items: DrawItem[] };
+
+async function drawAll(doc: NoteDoc, page: number, y: ReturnType<NoteDoc["pages"]["get"]>, opts: RenderOpts, W: number, H: number, k: number, rect: { x: number; y: number; w: number; h: number }, groups: Group[], top: ObjectDraw[]): Promise<HTMLCanvasElement> {
+  if (opts.background) {
+    const bg = await background(doc, page, W);
+    const pg: PageDraw = {
+      rect,
+      color: doc.setup.color,
+      template: template(y.get("template") as string | undefined),
+      unbounded: false,
+      bg,
+      marks: opts.marks === false ? [] : readMarks(y).map((m) => ({ color: m.color, quads: m.quads })),
+    };
+    const out = draw(W, H, k, pg, groups, top);
+    bg?.close();
+    return out;
   }
   // Ink alone: drawn on white and on black, alpha from the difference (the GL canvas is opaque).
   const plain = (color: string): PageDraw => ({ rect, color, template: template("blank"), unbounded: false });
-  const white = draw(W, H, k, plain("#ffffff"), groups);
-  const black = draw(W, H, k, plain("#000000"), groups);
+  const white = draw(W, H, k, plain("#ffffff"), groups, top);
+  const black = draw(W, H, k, plain("#000000"), groups, top);
   const a = white.getContext("2d")!.getImageData(0, 0, W, H);
   const b = black.getContext("2d")!.getImageData(0, 0, W, H).data;
   const px = a.data;
@@ -89,13 +122,13 @@ export async function renderPage(doc: NoteDoc, files: Map<string, Uint8Array>, p
   return white;
 }
 
-function draw(W: number, H: number, k: number, pg: PageDraw, groups: { opacity: number; items: DrawItem[] }[]): HTMLCanvasElement {
+function draw(W: number, H: number, k: number, pg: PageDraw, groups: Group[], top: ObjectDraw[]): HTMLCanvasElement {
   const gl = document.createElement("canvas");
   const r = new Renderer(gl);
   try {
     r.resize(W, H, 1);
     r.setView({ x: 0, y: 0, scale: k, angle: 0 });
-    r.rebuild([pg], groups);
+    r.rebuild([pg], groups, top);
     r.present([]);
     const out = document.createElement("canvas");
     out.width = W;

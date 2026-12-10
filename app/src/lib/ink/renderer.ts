@@ -4,6 +4,7 @@ import { assetBytes, imageFits, loadAsset, onAsset } from "../brush/assets";
 import { imageMax } from "../brush/quality";
 import { IDENTITY, screenBounds, viewMatrix, type View } from "./camera";
 import type { Rect } from "../doc/paper";
+import type { ItemBackend, ObjectDraw } from "../items/backend";
 import { ruleColor, type Template } from "../doc/templates";
 
 export interface DrawItem {
@@ -27,6 +28,8 @@ export interface DrawItem {
 /** A run of items composited together: one layer of one page. */
 export interface DrawGroup {
   opacity: number;
+  /** The layer's page objects, drawn under its ink. */
+  objects?: ObjectDraw[];
   items: Iterable<DrawItem>;
 }
 
@@ -235,6 +238,35 @@ void main() {
   gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
 }`;
 
+// Page objects: a textured world-space quad, clipped to its page. Pixels arrive straight; output premultiplied.
+const QUAD_VS = `#version 300 es
+uniform vec2 uQ[4];
+uniform vec2 uUv[4];
+uniform mat3 uView;
+uniform vec2 uSize;
+out vec2 vUv;
+out vec2 vWorld;
+void main() {
+  vWorld = uQ[gl_VertexID];
+  vUv = uUv[gl_VertexID];
+  vec2 p = (uView * vec3(vWorld, 1.0)).xy;
+  gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
+}`;
+
+const QUAD_FS = `#version 300 es
+precision mediump float;
+in vec2 vUv;
+in vec2 vWorld;
+uniform sampler2D uTex;
+uniform vec4 uClip;
+uniform float uOpacity;
+out vec4 o;
+void main() {
+  if (vWorld.x < uClip.x || vWorld.y < uClip.y || vWorld.x > uClip.z || vWorld.y > uClip.w) discard;
+  vec4 c = texture(uTex, vUv);
+  o = vec4(c.rgb * c.a, c.a) * uOpacity;
+}`;
+
 const MARK_FS = `#version 300 es
 precision mediump float;
 uniform vec4 uColor;
@@ -314,7 +346,7 @@ interface Prog {
   u: Record<string, WebGLUniformLocation | null>;
 }
 
-export class Renderer {
+export class Renderer implements ItemBackend {
   readonly gl: WebGL2RenderingContext;
   readonly desynchronized: boolean;
   private w = 1;
@@ -389,6 +421,8 @@ export class Renderer {
     ]);
     this.bgTex = new Map();
     this.mark = program(gl, MARK_VS, MARK_FS, ["uQ", "uView", "uSize", "uColor"]);
+    this.quad = program(gl, QUAD_VS, QUAD_FS, ["uQ", "uUv", "uView", "uSize", "uTex", "uClip", "uOpacity"]);
+    this.objTex = new Map();
     this.composite = program(gl, FULL_VS, COMPOSITE_FS, ["uCov", "uOpacity"]);
     this.blit = program(gl, FULL_VS, BLIT_FS, ["uTex", "uM", "uSize", "uOutside"]);
     this.vao = gl.createVertexArray()!;
@@ -442,7 +476,7 @@ export class Renderer {
    * straight in; a translucent one (a layer below 100%) draws into the group target first, then
    * composites at its opacity, so its own strokes don't show through each other.
    */
-  rebuild(pages: PageDraw[], groups: Iterable<DrawGroup>) {
+  rebuild(pages: PageDraw[], groups: Iterable<DrawGroup>, top: ObjectDraw[] = []) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
     gl.viewport(0, 0, this.w, this.h);
@@ -457,6 +491,7 @@ export class Renderer {
     for (const g of groups) {
       if (g.opacity <= 0) continue;
       if (g.opacity >= 1) {
+        if (g.objects?.length) this.drawObjects(this.layer, g.objects);
         for (const it of g.items) this.draw(this.layer, it, true);
         continue;
       }
@@ -465,7 +500,8 @@ export class Renderer {
       gl.disable(gl.SCISSOR_TEST);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      let any = false;
+      let any = !!g.objects?.length;
+      if (any) this.drawObjects(this.group, g.objects!);
       for (const it of g.items) {
         this.draw(this.group, it, true);
         any = true;
@@ -485,6 +521,76 @@ export class Renderer {
       gl.uniform1f(this.composite.u.uOpacity, g.opacity);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
+    if (top.length) this.drawObjects(this.layer, top);
+  }
+
+  // ---- page objects (ItemBackend) ----------------------------------------
+
+  private quad!: Prog;
+  private objTex = new Map<string, WebGLTexture>();
+
+  texture(key: string, src: TexImageSource) {
+    const gl = this.gl;
+    let tex = this.objTex.get(key);
+    if (!tex) {
+      tex = gl.createTexture()!;
+      this.objTex.set(key, tex);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  has(key: string): boolean {
+    return this.objTex.has(key);
+  }
+
+  drop(key: string) {
+    const tex = this.objTex.get(key);
+    if (tex) this.gl.deleteTexture(tex);
+    this.objTex.delete(key);
+  }
+
+  /** Draws into the layer target with the current view (used outside rebuild, e.g. by exports). */
+  drawQuad(src: string | ImageBitmap, corners: number[], uv: [number, number, number, number], clip: Rect, opacity: number) {
+    this.drawObjects(this.layer, [{ src, corners, uv, clip, opacity }]);
+  }
+
+  private drawObjects(dst: Target, objs: ObjectDraw[]) {
+    const gl = this.gl;
+    const u = this.quad.u;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+    gl.viewport(0, 0, this.w, this.h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(null);
+    gl.useProgram(this.quad.p);
+    gl.uniformMatrix3fv(u.uView, false, this.mat);
+    gl.uniform2f(u.uSize, this.w, this.h);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(u.uTex, 0);
+    for (const o of objs) {
+      const tex = typeof o.src === "string" ? this.objTex.get(o.src) : o.src.width ? this.bgTexture(o.src) : undefined;
+      if (!tex) continue;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      const c = o.corners;
+      const [u0, v0, u1, v1] = o.uv;
+      // Strip order: top-left, top-right, bottom-left, bottom-right.
+      gl.uniform2fv(u.uQ, [c[0], c[1], c[2], c[3], c[6], c[7], c[4], c[5]]);
+      gl.uniform2fv(u.uUv, [u0, v0, u1, v0, u0, v1, u1, v1]);
+      gl.uniform4f(u.uClip, o.clip.x, o.clip.y, o.clip.x + o.clip.w, o.clip.y + o.clip.h);
+      gl.uniform1f(u.uOpacity, o.opacity);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    gl.disable(gl.BLEND);
   }
 
   private drawPage(pg: PageDraw) {
@@ -574,7 +680,7 @@ export class Renderer {
    * selection is dragged, `present` shows that picture under the drag transform instead of
    * redrawing every stroke each frame.
    */
-  drawSelection(items: Iterable<DrawItem>) {
+  drawSelection(items: Iterable<DrawItem>, objects: ObjectDraw[] = []) {
     const gl = this.gl;
     this.sel ??= target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sel.fbo);
@@ -583,6 +689,7 @@ export class Renderer {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.selMat = this.mat.slice();
+    if (objects.length) this.drawObjects(this.sel, objects);
     for (const it of items) this.draw(this.sel, { ...it, def: it.def.blend === "multiply" ? { ...it.def, blend: "normal" } : it.def }, true);
   }
 
@@ -626,7 +733,7 @@ export class Renderer {
     gl.flush();
   }
 
-  private texture(sha: string | null): WebGLTexture | null {
+  private brushTexture(sha: string | null): WebGLTexture | null {
     if (!sha) return null;
     const t = this.textures.get(sha);
     if (t) return typeof t === "string" ? null : t;
@@ -716,13 +823,13 @@ export class Renderer {
     const c = it.clip ?? NO_CLIP;
     gl.uniform4f(s.u.uClip, c.x, c.y, c.x + c.w, c.y + c.h);
     gl.uniform3fv(s.u.uColor, this.rgb(it.color));
-    const grainTex = this.texture(def.grain.image);
+    const grainTex = this.brushTexture(def.grain.image);
     gl.uniform4f(s.u.uGrain, def.grain.strength, def.grain.scale, def.grain.mode === "stamped" ? 1 : 0, grainTex ? 1 : 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, grainTex);
     gl.uniform1i(s.u.uGrainTex, 1);
     if (!it.ribbon) {
-      const tipTex = this.texture(def.tip.image);
+      const tipTex = this.brushTexture(def.tip.image);
       gl.uniform3f(s.u.uTip, def.tip.hardness, def.tip.roundness, tipTex ? 1 : 0);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, tipTex);

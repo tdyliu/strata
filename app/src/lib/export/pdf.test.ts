@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFString } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream } from "pdf-lib";
 import { LEGACY } from "../brush/defaults";
 import { addMark } from "../doc/marks";
 import { NoteDoc } from "../doc/note";
@@ -10,6 +10,9 @@ import { setField } from "../pdf/forms";
 import { pdfToNote } from "../pdf/import";
 import { openPdf, PT } from "../pdf/pdfjs";
 import { buildPdf, type PdfDeps } from "./pdf";
+import { FIXTURE_STYLE, RED_PNG, RED_SHA, objectsFixture } from "../doc/fixtures";
+import type { Item } from "../doc/items";
+import "../items/builtins";
 
 const pen = (pts: number[]) => buildStroke({ id: "x", brush: "", def: LEGACY.pen, color: "#C8412E", size: 4, pressure: DEFAULT_PRESSURE, points: pts });
 const seg = (x0: number, y0: number, x1: number, y1: number) => pen([x0, y0, 0.6, 0, 0, 0, x1, y1, 0.6, 0, 0, 40]);
@@ -142,5 +145,131 @@ describe("buildPdf redact", () => {
     const p = out.getPage(0);
     expect(p.getRotation().angle).toBe(0);
     expect([p.getWidth(), p.getHeight()]).toEqual([792, 612]);
+  });
+});
+
+// ---- objects (Universal PDF) ---------------------------------------------------
+
+const nodeFs = (): Promise<{ readFileSync(p: string): Uint8Array }> => import(/* @vite-ignore */ "node:" + "fs");
+const FILE = { sans: "IBMPlexSans", serif: "IBMPlexSerif", mono: "IBMPlexMono" } as const;
+const objDeps = (pictures: Item[] = []): PdfDeps => ({
+  picture: async () => ({ kind: "png", bytes: RED_PNG }),
+  itemPicture: async (it) => (pictures.push(it), { kind: "png", bytes: RED_PNG }),
+  measure: (t) => t.length * 9,
+  font: async (f, b, i) => new Uint8Array((await nodeFs()).readFileSync(`static/fonts/pdf/${FILE[f]}-${b ? (i ? "BoldItalic" : "Bold") : i ? "Italic" : "Regular"}.woff`)),
+});
+
+/** Page 1's content streams, decoded and joined. */
+async function content(bytes: Uint8Array): Promise<string> {
+  const d = await PDFDocument.load(bytes);
+  const node = d.getPage(0).node;
+  const c = node.get(PDFName.of("Contents"));
+  const refs = c instanceof PDFArray ? c.asArray() : [c];
+  return refs
+    .map((r) => d.context.lookup(r as PDFRef) as PDFRawStream)
+    .map((st) => new TextDecoder("latin1").decode(decodePDFRawStream(st).decode()))
+    .join("\n");
+}
+
+const textNote = (text: string) => {
+  const d = NoteDoc.create({ template: "blank" });
+  d.addItem(0, { kind: "text", text, style: FIXTURE_STYLE, x: 200, y: 100, w: 200, h: 24, rot: 0, opacity: 1 });
+  return d;
+};
+
+describe("Universal PDF objects", () => {
+  it("Universal PDF text is extractable", async () => {
+    const bytes = await buildPdf(textNote("Hello"), new Map(), "universal", { title: "t" }, objDeps());
+    const pdf = await openPdf(bytes);
+    const tc = await (await pdf.getPage(1)).getTextContent();
+    expect(tc.items.map((i) => ("str" in i ? i.str : "")).join("")).toContain("Hello");
+  });
+
+  it("the embedded font subset has the glyph outlines", async () => {
+    const bytes = await buildPdf(textNote("Hello"), new Map(), "universal", { title: "t" }, objDeps());
+    const d = await PDFDocument.load(bytes);
+    const desc = d.context.enumerateIndirectObjects().map(([, o]) => o).find((o) => o instanceof PDFDict && o.get(PDFName.of("Type"))?.toString() === "/FontDescriptor") as PDFDict;
+    const ref = desc.get(PDFName.of("FontFile2")) ?? desc.get(PDFName.of("FontFile3"));
+    const file = d.context.lookup(ref as PDFRef) as PDFRawStream;
+    const fk = (await import("@pdf-lib/fontkit")).default as unknown as { create(b: Uint8Array): { numGlyphs: number; getGlyph(id: number): { path: { commands: unknown[] } } } };
+    const font = fk.create(decodePDFRawStream(file).decode());
+    // A subset has no cmap: glyph 0 is .notdef, the rest are "Helo" in some order; each has an outline.
+    expect(font.numGlyphs).toBeGreaterThan(1);
+    for (let g = 1; g < font.numGlyphs; g++) expect(font.getGlyph(g).path.commands.length).toBeGreaterThan(0);
+  });
+
+  it("embeds only a font subset", async () => {
+    const bytes = await buildPdf(textNote("Hello"), new Map(), "universal", { title: "t" }, objDeps());
+    expect(bytes.length).toBeLessThan(60_000);
+  });
+
+  it("cropped rotated image is clipped", async () => {
+    const d = NoteDoc.create({ template: "blank" });
+    d.addItem(0, { kind: "image", asset: RED_SHA, ext: "png", crop: [0.25, 0, 0.5, 1], x: 100, y: 100, w: 40, h: 30, rot: 90, opacity: 1 });
+    const bytes = await buildPdf(d, new Map([[`assets/${RED_SHA}.png`, RED_PNG]]), "universal", { title: "t" }, objDeps());
+    const c = await content(bytes);
+    expect(c).toMatch(/re\s+W\s+n/);
+    // rot 90: cos 0, sin 1, scaled by 1/PT (0.75).
+    expect(c).toMatch(/(^|\n)0 -0\.75 0\.75 0 [-\d.]+ [-\d.]+ cm/);
+  });
+
+  it("CJK text box becomes an image XObject", async () => {
+    const pics: Item[] = [];
+    const bytes = await buildPdf(textNote("漢字"), new Map(), "universal", { title: "t" }, objDeps(pics));
+    expect(pics.map((p) => p.kind)).toEqual(["text"]);
+    const c = await content(bytes);
+    expect(c).toMatch(/Do/);
+    expect(c).not.toMatch(/(^|\n)BT(\n|$)/);
+  });
+
+  it("objects are drawn in layer order with the ink", async () => {
+    const { doc, files } = objectsFixture();
+    const c = await content(await buildPdf(doc, files, "universal", { title: "t" }, objDeps()));
+    // The paper's fill, image XObject, layer-1 ink fill, text, layer-2 ink fill, the sticky's picture.
+    const ops = [...c.matchAll(/\/[\w-]+ Do|(?<=^|\n)BT(?=\n)|(?<=^|\n)f(?=\n|$)/g)].map((m) => (m[0].endsWith("Do") ? "Do" : m[0]));
+    expect(ops).toEqual(["f", "Do", "f", "BT", "f", "Do"]);
+  });
+});
+
+// ---- objects (Strata PDF) ------------------------------------------------------
+
+describe("Strata PDF objects", () => {
+  const strataOf = async () => {
+    const { doc, files } = objectsFixture();
+    const out = await PDFDocument.load(await buildPdf(doc, files, "strata", { title: "T" }, objDeps()));
+    const items = doc.items(0).toArray().map((m) => ({ id: String(m.get("id")), kind: String(m.get("kind")) }));
+    const byKind = (k: string) => annots(out, 0).find((a) => nm(a) === `strata:item:${items.find((i) => i.kind === k)!.id}`);
+    return { out, byKind };
+  };
+  const contents = (a: PDFDict) => {
+    const c = a.lookup(PDFName.of("Contents"));
+    return c instanceof PDFString || c instanceof PDFHexString ? c.decodeText() : "";
+  };
+  const ap = (a: PDFDict) => a.lookupMaybe(PDFName.of("AP"), PDFDict)?.get(PDFName.of("N"));
+
+  it("text box writes /FreeText with /Contents and /NM strata:item:<id>", async () => {
+    const { byKind } = await strataOf();
+    const a = byKind("text")!;
+    expect(sub(a)).toBe("/FreeText");
+    expect(contents(a)).toBe("Hello");
+    expect(ap(a)).toBeDefined();
+  });
+
+  it("image writes /Stamp with an image appearance", async () => {
+    const { out, byKind } = await strataOf();
+    const a = byKind("image")!;
+    expect(sub(a)).toBe("/Stamp");
+    const stream = out.context.lookup(ap(a) as PDFRef) as PDFRawStream;
+    const res = stream.dict.lookup(PDFName.of("Resources"), PDFDict).lookup(PDFName.of("XObject"), PDFDict);
+    expect(res.keys().length).toBe(1);
+  });
+
+  it("sticky writes /Text with /Open matching the item and /C its colour", async () => {
+    const { byKind } = await strataOf();
+    const a = byKind("sticky")!;
+    expect(sub(a)).toBe("/Text");
+    expect(a.get(PDFName.of("Open"))?.toString()).toBe("true");
+    expect(a.lookup(PDFName.of("C"), PDFArray).asArray().map((n) => +(n as PDFNumber).asNumber().toFixed(3))).toEqual([1, 0.898, 0.541]);
+    expect(contents(a)).toBe("Note");
   });
 });

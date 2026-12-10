@@ -85,6 +85,14 @@ test("tabs keep separate documents", async ({ page }) => {
   await page.getByRole("button", { name: "New note" }).click();
   await page.getByRole("button", { name: "Close Untitled 2" }).click();
   await expect(page.getByRole("tab")).toHaveCount(1);
+
+  // A note with only a text box in it is not empty: closing asks.
+  await page.getByRole("button", { name: "New note" }).click();
+  await page.evaluate(() => (window as unknown as { __strata: { addTextBox(t: string): void } }).__strata.addTextBox("Keep me"));
+  await page.getByRole("button", { name: "Close Untitled 2" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Don't save" }).click();
+  await expect(page.getByRole("tab")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 
@@ -448,4 +456,190 @@ test("open a PDF, draw, export a Universal PDF", async ({ page }) => {
   expect(pdf.length).toBeGreaterThan(500);
   expect(new TextDecoder().decode(pdf.subarray(0, 5))).toBe("%PDF-");
   expect(errors).toEqual([]);
+});
+
+test("objects draw under ink", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  await page.evaluate(() => {
+    type V = { x: number; y: number; scale: number };
+    const e = (window as unknown as { __strata: { view: V; page: { rect: { x: number; y: number } }; doc: { addItem(p: number, it: object): string }; set(p: object): void } }).__strata;
+    const wx = (500 - e.view.x) / e.view.scale - e.page.rect.x;
+    const wy = (320 - e.view.y) / e.view.scale - e.page.rect.y;
+    const style = { font: "sans", size: 80, color: "#FF0000", align: "left", bold: false, italic: false };
+    e.doc.addItem(0, { kind: "text", text: String.fromCharCode(0x2588).repeat(3), style, x: wx, y: wy, w: 300 / e.view.scale, h: 110 / e.view.scale, rot: 0, opacity: 1 });
+    e.set({ color: "#000000", size: 20 });
+  });
+  const rgb = (x: number, y: number) =>
+    page.evaluate(([x, y]) => {
+      const e = (window as unknown as { __strata: { render(): void; renderer: { gl: WebGL2RenderingContext } } }).__strata;
+      e.render();
+      const gl = e.renderer.gl;
+      const px = new Uint8Array(4);
+      gl.readPixels(Math.round(x * devicePixelRatio), gl.drawingBufferHeight - Math.round(y * devicePixelRatio), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return [px[0], px[1], px[2]];
+    }, [x, y]);
+  await expect.poll(async () => (await rgb(500, 330))[1], { timeout: 10000 }).toBeLessThan(80); // red text arrived
+  expect((await rgb(500, 330))[0]).toBeGreaterThan(180);
+  await swipe(page, 300);
+  const crossed = await rgb(500, 300);
+  expect(crossed[0]).toBeLessThan(200); // the (pencil) ink darkens the text: it is on top
+  expect((await rgb(450, 350))[0]).toBeGreaterThan(180); // text stays where there's no ink
+});
+
+test("type a text box", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  await page.getByRole("button", { name: "Text box", exact: true }).click();
+  await page.mouse.click(500, 300);
+  const box = page.getByRole("textbox", { name: "Text box" });
+  await expect(box).toBeFocused();
+  await page.keyboard.type("Hello");
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  type E = { page: { items: { kind: string; text: string }[] }; undo(): void };
+  const items = () => page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.items.map((i) => ({ kind: i.kind, text: i.text })));
+  expect(await items()).toEqual([{ kind: "text", text: "Hello" }]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  expect(await items()).toEqual([]);
+});
+
+test("lasso moves ink and a text box together", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  type E = {
+    addTextBox(t: string): void;
+    set(p: object): void;
+    page: { items: { x: number; y: number }[]; strokes: unknown[] };
+    view: { x: number; y: number; scale: number };
+    sel: { ids: string[]; items: string[] } | null;
+  };
+  const at = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    e.addTextBox("Lasso me");
+    const it = e.page.items[0];
+    return { x: e.view.x + it.x * e.view.scale, y: e.view.y + it.y * e.view.scale, x0: it.x };
+  });
+  const box = await page.locator("canvas").first().boundingBox();
+  const cx = box!.x + at.x, cy = box!.y + at.y;
+  // A short stroke just under the text.
+  await page.mouse.move(cx - 60, cy + 30);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(cx - 60 + i * 12, cy + 30);
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Lasso", exact: true }).click();
+  // Lasso around both.
+  const ring: [number, number][] = [[-300, -40], [300, -40], [300, 70], [-300, 70], [-300, -40]];
+  await page.mouse.move(cx + ring[0][0], cy + ring[0][1]);
+  await page.mouse.down();
+  for (const [dx, dy] of ring.slice(1)) await page.mouse.move(cx + dx, cy + dy, { steps: 8 });
+  await page.mouse.up();
+  const sel = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.sel);
+  expect(sel?.ids.length).toBe(1);
+  expect(sel?.items.length).toBe(1);
+  // Drag it right by 100 px.
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 100, cy, { steps: 6 });
+  await page.mouse.up();
+  const moved = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    return (e.page.items[0].x - 0) * 1;
+  });
+  const scale = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.view.scale);
+  expect(moved).toBeCloseTo(at.x0 + 100 / scale, 0);
+  await expect(page.getByRole("button", { name: "Edit text" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  const back = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.items[0].x);
+  expect(back).toBeCloseTo(at.x0, 3);
+});
+
+test("lasso tap on a text box offers Edit text", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  type E = { addTextBox(t: string): void; page: { items: { x: number; y: number }[] }; view: { x: number; y: number; scale: number } };
+  const at = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    e.addTextBox("Tap me");
+    const it = e.page.items[0];
+    return { x: e.view.x + it.x * e.view.scale, y: e.view.y + it.y * e.view.scale };
+  });
+  const box = await page.locator("canvas").first().boundingBox();
+  await page.getByRole("button", { name: "Lasso", exact: true }).click();
+  await page.mouse.click(box!.x + at.x, box!.y + at.y);
+  await page.getByRole("button", { name: "Edit text" }).click();
+  await expect(page.getByRole("textbox", { name: "Text box" })).toHaveValue("Tap me");
+});
+
+test("crop an image from its left edge", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const b64 = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 400;
+    c.height = 200;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#c33";
+    g.fillRect(0, 0, 400, 200);
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  await page.getByRole("button", { name: "Insert" }).click();
+  await page.locator('input[type="file"]').setInputFiles({ name: "red.png", mimeType: "image/png", buffer: (globalThis as unknown as { Buffer: { from(s: string, e: string): never } }).Buffer.from(b64, "base64") });
+  type E = { page: { items: { kind: string; x: number; y: number; w: number; crop?: number[] }[] }; view: { x: number; y: number; scale: number } };
+  await page.waitForFunction(() => (window as unknown as { __strata: E }).__strata.page.items.length === 1);
+  const at = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    const it = e.page.items[0];
+    return { x: e.view.x + it.x * e.view.scale, y: e.view.y + it.y * e.view.scale, w0: it.w, x0: it.x, s: e.view.scale };
+  });
+  const box = await page.locator("canvas").first().boundingBox();
+  await page.getByRole("button", { name: "Lasso", exact: true }).click();
+  await page.mouse.click(box!.x + at.x, box!.y + at.y);
+  await page.getByRole("button", { name: "Crop" }).click();
+  const edge = page.getByRole("button", { name: "Crop left edge" });
+  const eb = (await edge.boundingBox())!;
+  const dx = (at.w0 / 4) * at.s;
+  await page.mouse.move(eb.x + eb.width / 2, eb.y + eb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(eb.x + eb.width / 2 + dx, eb.y + eb.height / 2, { steps: 5 });
+  await page.mouse.up();
+  const it = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.items[0]);
+  expect(it.crop?.[0]).toBeCloseTo(0.25, 2);
+  expect(it.w).toBeCloseTo(at.w0 * 0.75, 0);
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  const back = await page.evaluate(() => (window as unknown as { __strata: E }).__strata.page.items[0]);
+  expect(back.crop).toBeUndefined();
+  expect(back.w).toBeCloseTo(at.w0, 3);
+});
+
+test("convert lassoed ink to an image", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const box = (await page.locator("canvas").first().boundingBox())!;
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await page.mouse.move(cx - 60, cy);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(cx - 60 + i * 12, cy + (i % 2) * 10);
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Lasso", exact: true }).click();
+  const ring: [number, number][] = [[-120, -60], [120, -60], [120, 60], [-120, 60], [-120, -60]];
+  await page.mouse.move(cx + ring[0][0], cy + ring[0][1]);
+  await page.mouse.down();
+  for (const [dx, dy] of ring.slice(1)) await page.mouse.move(cx + dx, cy + dy, { steps: 8 });
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Convert to image" }).click();
+  type E = { page: { items: { kind: string }[]; strokes: unknown[] } };
+  await page.waitForFunction(() => (window as unknown as { __strata: E }).__strata.page.items.length === 1);
+  const r = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    return { kinds: e.page.items.map((i) => i.kind), strokes: e.page.strokes.length };
+  });
+  expect(r).toEqual({ kinds: ["image"], strokes: 0 });
+  await page.getByRole("button", { name: "Undo" }).click();
+  const u = await page.evaluate(() => {
+    const e = (window as unknown as { __strata: E }).__strata;
+    return { items: e.page.items.length, strokes: e.page.strokes.length };
+  });
+  expect(u).toEqual({ items: 0, strokes: 1 });
 });
