@@ -16,6 +16,7 @@ import {
   type Affine, type Box, type Handle,
 } from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
+import { WebGl2Gpu } from "./gpu/webgl2";
 import { readBg } from "../doc/background";
 import { readMarks as pageMarks } from "../doc/marks";
 import { bgBitmap, bgCache, onBgReady } from "../pdf/bg";
@@ -385,7 +386,8 @@ export class InkEngine {
     /** false for a secondary surface (the brush editor's scratch pad): no window shortcuts. */
     private keys = true,
   ) {
-    this.renderer = new Renderer(canvas);
+    this.renderer = new Renderer(new WebGl2Gpu(canvas));
+    this.renderer.onReset = this.onRestore;
     this.renderer.lod = true; // exports make their own renderer and stay at full detail
     this.renderer.onAsset = () => this.invalidate(); // an image tip or grain arrived
     this.textures = new ItemTextures(this.renderer, { bitmap: decodeAsset });
@@ -400,8 +402,6 @@ export class InkEngine {
     canvas.addEventListener("pointercancel", this.onCancel, opts);
     canvas.addEventListener("wheel", this.onWheel, opts);
     canvas.addEventListener("contextmenu", prevent);
-    canvas.addEventListener("webglcontextlost", prevent);
-    canvas.addEventListener("webglcontextrestored", this.onRestore);
     if (keys) {
       window.addEventListener("keydown", this.onKey);
       window.addEventListener("keyup", this.onKey);
@@ -774,8 +774,7 @@ export class InkEngine {
     clearTimeout(this.blockTimer);
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("keyup", this.onKey);
-    this.renderer.release();
-    this.renderer.gl.getExtension("WEBGL_lose_context")?.loseContext(); // free the context now, not at GC
+    this.renderer.destroy(); // frees the GPU context now, not at GC
   }
 
   get state(): EngineState {
@@ -1090,9 +1089,8 @@ export class InkEngine {
     this.render();
   }
 
+  /** The GPU came back after a loss (the renderer has already rebuilt its resources). */
   private onRestore = () => {
-    this.renderer.init();
-    this.renderer.setView(this.view);
     this.layerDirty = true;
     this.render();
   };

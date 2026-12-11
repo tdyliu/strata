@@ -11,6 +11,8 @@ import type { ItemBackend, ObjectDraw } from "../items/backend";
 import { ruleColor, type Template } from "../doc/templates";
 import { blendFor, flipInk } from "./flip";
 import { TILE, textureData, textureOf } from "../doc/textures";
+import { LAYOUTS } from "./gpu/layout";
+import { MAX, MULTIPLY, OVER, type Box, type Buf, type Gpu, type PipelineId, type Target, type Tex } from "./gpu/types";
 
 export interface DrawItem {
   stamps: Float32Array;
@@ -64,308 +66,14 @@ export interface PageDraw {
 /** Highlight opacity: strong enough to see, light enough to read through. */
 const MARK_ALPHA = 0.35;
 
-/** Around and between pages. */
 /** Opacity gain for highlighters screened over dark pages (see blendFor). */
 const SCREEN_BOOST = 1.8;
+/** Around and between pages. */
 const DESK = [0xe3 / 255, 0xe7 / 255, 0xe4 / 255];
 const NO_CLIP: Rect = { x: -1e7, y: -1e7, w: 2e7, h: 2e7 };
-
-// Shared by the stamp and capsule passes: clip, grain, hue shift. Output is premultiplied RGBA coverage.
-const INK_COMMON = `
-uniform vec4 uClip;      // world x0, y0, x1, y1
-uniform vec3 uColor;
-uniform vec4 uGrain;     // strength, scale, stamped (0/1), has image (0/1)
-uniform sampler2D uGrainTex;
-float hash(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-float vnoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y);
-}
-// Moving grain is fixed to the paper (world); stamped grain is fixed to the tip.
-float grain(vec2 world, vec2 tip) {
-  if (uGrain.x <= 0.0) return 1.0;
-  vec2 q = (uGrain.z > 0.5 ? tip : world) * uGrain.y;
-  float g = uGrain.w > 0.5 ? texture(uGrainTex, q / 32.0).r : vnoise(q * 0.8) * 0.6 + vnoise(q * 2.3) * 0.4;
-  return 1.0 - uGrain.x * (1.0 - smoothstep(0.15, 0.75, g));
-}
-vec3 hueShift(vec3 c, float turns) {
-  if (turns == 0.0) return c;
-  vec3 yiq = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312) * c;
-  float a = turns * 6.2831853, ca = cos(a), sa = sin(a);
-  yiq.yz = mat2(ca, sa, -sa, ca) * yiq.yz;
-  return clamp(mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703) * yiq, 0.0, 1.0);
-}
-bool clipped(vec2 w) { return any(lessThan(w, uClip.xy)) || any(greaterThan(w, uClip.zw)); }
-vec4 ink(float cov, float hue) { return vec4(hueShift(uColor, hue) * cov, cov); }
-`;
-
-const INK_VS_COMMON = `
-uniform mat3 uView;    // world -> device px
-uniform mat3 uInv;     // device px -> world
-uniform vec2 uSize;    // device px
-uniform float uScale;  // world -> device px length
-uniform vec2 uOff;     // page origin, world
-uniform mat3 uXf;      // page-local transform (a selection being moved)
-uniform float uXs;     // its uniform scale, for radii
-vec2 dev(vec2 w) { return (uView * vec3((uXf * vec3(w, 1.0)).xy + uOff, 1.0)).xy; }
-vec4 clip(vec2 p) { return vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0); }
-// Keep hairlines visible: fade instead of vanish.
-vec2 hair(float r, float a) { return r < 0.6 ? vec2(0.6, a * r / 0.6) : vec2(r, a); }
-`;
-
-/** Textured or procedural dabs: one quad per stamp [x, y, r, a] + [angle, hue]. */
-const STAMP_VS = `#version 300 es
-layout(location = 0) in vec4 aStamp;
-layout(location = 1) in vec2 aExtra;
-${INK_VS_COMMON}
-out vec2 vLocal;
-out vec2 vWorld;
-out float vR;
-out float vA;
-out float vHue;
-out float vAng;
-void main() {
-  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
-  vec2 ra = hair(aStamp.z * uScale * uXs, aStamp.w);
-  vec2 c = dev(aStamp.xy);
-  vec2 p = c + corner * (ra.x + 1.0);
-  vLocal = p - c;
-  vWorld = (uInv * vec3(p, 1.0)).xy;
-  vR = ra.x;
-  vA = ra.y;
-  vHue = aExtra.y;
-  vec2 dir = (uView * uXf * vec3(cos(aExtra.x), sin(aExtra.x), 0.0)).xy; // world angle -> screen, whatever the view
-  vAng = atan(dir.y, dir.x);
-  gl_Position = clip(p);
-}`;
-
-const STAMP_FS = `#version 300 es
-precision highp float;
-in vec2 vLocal;
-in vec2 vWorld;
-in float vR;
-in float vA;
-in float vHue;
-in float vAng;
-uniform vec3 uTip;     // hardness, roundness, has image (0/1)
-uniform sampler2D uTipTex;
-uniform float uScale;
-${INK_COMMON}
-out vec4 o;
-void main() {
-  if (clipped(vWorld)) discard;
-  float c = cos(vAng), s = sin(vAng);
-  vec2 l = mat2(c, -s, s, c) * vLocal; // into the tip's frame
-  float cov;
-  if (uTip.z > 0.5) {
-    vec2 uv = l / (2.0 * vR) + 0.5;
-    cov = any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) ? 0.0 : texture(uTipTex, uv).a;
-  } else {
-    float d = length(vec2(l.x, l.y / uTip.y));
-    cov = uTip.x >= 0.95 ? clamp(vR - d + 0.5, 0.0, 1.0) : 1.0 - smoothstep(vR * uTip.x - 0.5, vR + 0.5, d);
-  }
-  o = ink(cov * vA * grain(vWorld, l / uScale), vHue);
-}`;
-
-/** Ribbon brushes: one tapered capsule per pair of consecutive nodes (A = this node, B = the next). */
-const CAPSULE_VS = `#version 300 es
-layout(location = 0) in vec4 aA;
-layout(location = 1) in vec2 aAx;
-layout(location = 2) in vec4 aB;
-layout(location = 3) in vec2 aBx;
-${INK_VS_COMMON}
-out vec2 vP;
-out vec2 vWorld;
-flat out vec4 vEnds;   // ca, cb (device px)
-flat out vec4 vRA;     // ra, rb, aa, ab
-flat out vec2 vHue;
-void main() {
-  vec2 a = hair(aA.z * uScale * uXs, aA.w), b = hair(aB.z * uScale * uXs, aB.w);
-  vec2 ca = dev(aA.xy), cb = dev(aB.xy);
-  vec2 lo = min(ca - a.x, cb - b.x) - 1.0, hi = max(ca + a.x, cb + b.x) + 1.0;
-  vP = mix(lo, hi, vec2(gl_VertexID & 1, gl_VertexID >> 1));
-  vWorld = (uInv * vec3(vP, 1.0)).xy;
-  vEnds = vec4(ca, cb);
-  vRA = vec4(a.x, b.x, a.y, b.y);
-  vHue = vec2(aAx.y, aBx.y);
-  gl_Position = clip(vP);
-}`;
-
-const CAPSULE_FS = `#version 300 es
-precision highp float;
-in vec2 vP;
-in vec2 vWorld;
-flat in vec4 vEnds;
-flat in vec4 vRA;
-flat in vec2 vHue;
-${INK_COMMON}
-out vec4 o;
-void main() {
-  if (clipped(vWorld)) discard;
-  vec2 ab = vEnds.zw - vEnds.xy;
-  float l2 = dot(ab, ab);
-  float t = l2 > 0.0 ? clamp(dot(vP - vEnds.xy, ab) / l2, 0.0, 1.0) : 0.0;
-  float d = length(vP - (vEnds.xy + ab * t));
-  float cov = clamp(mix(vRA.x, vRA.y, t) - d + 0.5, 0.0, 1.0) * mix(vRA.z, vRA.w, t);
-  o = ink(cov * grain(vWorld, vWorld), mix(vHue.x, vHue.y, t));
-}`;
-
-const FULL_VS = `#version 300 es
-void main() {
-  vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
-  gl_Position = vec4(p, 0.0, 1.0);
-}`;
-
-const COMPOSITE_FS = `#version 300 es
-precision highp float;
-uniform sampler2D uCov;
-uniform float uOpacity;
-out vec4 o;
-void main() {
-  o = texelFetch(uCov, ivec2(gl_FragCoord.xy), 0) * uOpacity; // premultiplied; blend func picks normal vs multiply
-}`;
-
-const PAGE_VS = `#version 300 es
-uniform vec4 uRect;   // world x, y, w, h; w <= 0 covers the screen
-uniform mat3 uView;
-uniform mat3 uInv;
-uniform vec2 uSize;
-out vec2 vWorld;
-void main() {
-  vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1);
-  vec2 p = uRect.z > 0.0 ? (uView * vec3(uRect.xy + c * uRect.zw, 1.0)).xy : c * uSize;
-  vWorld = (uInv * vec3(p, 1.0)).xy;
-  gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
-}`;
-
-// A highlight quad: corners top-left, top-right, bottom-left, bottom-right (PDF QuadPoints order).
-const MARK_VS = `#version 300 es
-uniform vec2 uQ[4];
-uniform mat3 uView;
-uniform vec2 uSize;
-void main() {
-  vec2 p = (uView * vec3(uQ[gl_VertexID], 1.0)).xy;
-  gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
-}`;
-
-// Page objects: a textured world-space quad, clipped to its page. Pixels arrive straight; output premultiplied.
-const QUAD_VS = `#version 300 es
-uniform vec2 uQ[4];
-uniform vec2 uUv[4];
-uniform mat3 uView;
-uniform vec2 uSize;
-out vec2 vUv;
-out vec2 vWorld;
-void main() {
-  vWorld = uQ[gl_VertexID];
-  vUv = uUv[gl_VertexID];
-  vec2 p = (uView * vec3(vWorld, 1.0)).xy;
-  gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
-}`;
-
-const QUAD_FS = `#version 300 es
-precision mediump float;
-in vec2 vUv;
-in vec2 vWorld;
-uniform sampler2D uTex;
-uniform vec4 uClip;
-uniform float uOpacity;
-out vec4 o;
-void main() {
-  if (vWorld.x < uClip.x || vWorld.y < uClip.y || vWorld.x > uClip.z || vWorld.y > uClip.w) discard;
-  vec4 c = texture(uTex, vUv);
-  o = vec4(c.rgb * c.a, c.a) * uOpacity;
-}`;
-
-const MARK_FS = `#version 300 es
-precision mediump float;
-uniform vec4 uColor;
-out vec4 o;
-void main() { o = vec4(mix(vec3(1.0), uColor.rgb, uColor.a), 1.0); }`;
-
-// Template ruling, all in page-local world units; see templates.ts for the features.
-const PAGE_FS = `#version 300 es
-precision highp float;
-in vec2 vWorld;
-uniform vec4 uRect;
-uniform vec3 uPaper;
-uniform vec3 uInk;
-uniform float uScale;  // world -> device px
-uniform float uPx;     // device px per CSS px
-uniform vec2 uRule;    // every, top
-uniform float uGrid;
-uniform float uDots;
-uniform float uMargin;
-uniform float uFooter;
-uniform vec3 uStaff;   // gap, every, top
-uniform sampler2D uBg;
-uniform float uHasBg;
-uniform sampler2D uTex;  // paper texture tile, repeated every TEX_TILE world units
-uniform float uHasTex;
-out vec4 o;
-float line(float d, float w) { return clamp(w * uPx * 0.5 + 0.5 - abs(d) * uScale, 0.0, 1.0); }
-float near(float v, float every) { return v - every * floor(v / every + 0.5); }
-// Hide rulings once they get denser than a few px, instead of letting them turn to grey mush.
-float fade(float every) { return smoothstep(3.0, 8.0, every * uScale / uPx); }
-void main() {
-  bool paged = uRect.z > 0.0;
-  vec2 p = paged ? vWorld - uRect.xy : vWorld;
-  float top = paged ? 0.0 : -1e9;
-  float a = 0.0;
-  if (uRule.x > 0.0 && p.y > top + uRule.y - uRule.x * 0.5)
-    a = max(a, line(near(p.y - uRule.y, uRule.x), 1.0) * fade(uRule.x));
-  if (uGrid > 0.0)
-    a = max(a, max(line(near(p.x, uGrid), 1.0), line(near(p.y, uGrid), 1.0)) * fade(uGrid));
-  if (uDots > 0.0) {
-    vec2 q = vec2(near(p.x, uDots), near(p.y, uDots));
-    a = max(a, clamp(1.4 * uPx + 0.5 - length(q) * uScale, 0.0, 1.0) * fade(uDots));
-  }
-  bool body = !paged || uFooter <= 0.0 || p.y < uRect.w - uFooter;
-  if (uMargin > 0.0 && body) a = max(a, line(p.x - uMargin, 1.5));
-  if (paged && uFooter > 0.0) a = max(a, line(p.y - (uRect.w - uFooter), 1.5));
-  if (uStaff.x > 0.0 && p.y > top + uStaff.z - uStaff.x) {
-    float s = mod(p.y - uStaff.z, uStaff.y);
-    if (s < 4.5 * uStaff.x) a = max(a, line(near(s, uStaff.x), 1.0) * fade(uStaff.x));
-  }
-  vec3 base = uHasTex > 0.0 ? texture(uTex, p / ${TILE}.0).rgb : uPaper;
-  if (uHasBg > 0.0 && paged) {
-    vec4 t = texture(uBg, clamp(p / uRect.zw, 0.0, 1.0));
-    base = mix(uPaper, t.rgb, t.a);
-  }
-  o = vec4(mix(base, uInk, a * 0.6), 1.0);
-}`;
-
-const BLIT_FS = `#version 300 es
-precision highp float;
-uniform sampler2D uTex;
-uniform mat3 uM;    // current device px -> layer device px (identity when the layer is fresh)
-uniform vec2 uSize;  // source size, device px
-uniform float uH;    // screen height, device px
-uniform vec4 uOutside; // paper for the layer; transparent for a selection
-out vec4 o;
-void main() {
-  vec2 q = (uM * vec3(gl_FragCoord.x, uH - gl_FragCoord.y, 1.0)).xy;
-  if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, uSize))) { o = uOutside; return; }
-  o = texture(uTex, vec2(q.x / uSize.x, 1.0 - q.y / uSize.y));
-}`;
-
-interface Target {
-  tex: WebGLTexture;
-  fbo: WebGLFramebuffer;
-}
-
-interface Prog {
-  p: WebGLProgram;
-  u: Record<string, WebGLUniformLocation | null>;
-}
+const CLEAR = [0, 0, 0, 0];
 
 export class Renderer implements ItemBackend {
-  readonly gl: WebGL2RenderingContext;
   /** Thin the stamps of strokes a few pixels wide in committed ink (never live ink, selections or exports). */
   lod = false;
   /** Keep a rough overview picture (the "Rough preview while moving" setting); off frees its memory. */
@@ -377,32 +85,29 @@ export class Renderer implements ItemBackend {
     if (!on) this.dropOverview();
   }
   private ovOn = false;
-  readonly desynchronized: boolean;
+  /** Size being drawn to: the canvas, or the overview while it is redrawn. */
   private w = 1;
   private h = 1;
+  /** Canvas size, which screen-sized targets are made at. */
+  private cw = 1;
+  private ch = 1;
   private dpr = 1;
   private view: View = IDENTITY;
   private mat = viewMatrix(IDENTITY, 1);
   private inv = new Float32Array(9);
   /** World -> device px matrix the layer was last rebuilt with. */
   private layerMat = viewMatrix(IDENTITY, 1);
-  private stamp!: Prog;
-  private capsule!: Prog;
-  private composite!: Prog;
-  private blit!: Prog;
-  private page!: Prog;
   /** Shown around the cached layer while it is resampled: desk, or paper on an infinite canvas. */
   private backdrop = DESK;
-  private vao!: WebGLVertexArrayObject;
-  private stream!: WebGLBuffer;
+  private stream!: Buf;
   private layer!: Target;
   private scratch!: Target;
   /** Translucent layers draw here before compositing; created on first use. */
   private group?: Target;
   /** A progressive rebuild draws here until it swaps with `layer`; created on first use. */
   private back?: Target;
-  /** While a dirty rectangle is redrawn: the device-pixel box [x0, y0, x1, y1] every pass is held to. */
-  private clip: [number, number, number, number] | null = null;
+  /** While a dirty rectangle is redrawn: the device-pixel box every pass is held to. */
+  private clip: Box | null = null;
   /** Rough picture of the area around the view, shown where the layer has nothing yet (`overview`). */
   private ov?: { front: Target; back: Target; w: number; h: number; mat: Float32Array };
   private ovJob?: { slicer: Slicer<() => void>; view: View; mat: Float32Array };
@@ -410,16 +115,22 @@ export class Renderer implements ItemBackend {
   /** A selection's picture, and the world to device matrix it was drawn with. */
   private sel?: Target;
   private selMat = viewMatrix(IDENTITY, 1);
-  private cache = new WeakMap<Float32Array, { buf: WebGLBuffer; count: number }>();
+  private cache = new WeakMap<Float32Array, { buf: Buf; count: number }>();
   private colors = new Map<string, number[]>();
   private flipped = new Map<string, number[]>();
   /** Flipped pages' paper colour (the theme's paper) and the desk around pages. */
   private darkPaper = "#1B2022";
   private desk = DESK;
   /** Tip and grain PNGs by sha, kept so textures survive a context restore. */
-  private textures = new Map<string, WebGLTexture | "loading" | "missing">();
+  private textures = new Map<string, Tex | "loading" | "missing">();
+  /** Uniform staging, one per pipeline; backends copy it during `draw`. */
+  private u = Object.fromEntries(Object.entries(LAYOUTS).map(([k, l]) => [k, new Float32Array(l.size)])) as Record<PipelineId, Float32Array>;
   /** Called when an image tip or grain finishes loading, so the caller can rebuild the layer. */
   onAsset?: () => void;
+  /** The GPU lost and rebuilt its resources: everything must be drawn again. */
+  onReset?: () => void;
+  /** The GPU is gone for good: the caller should move to another backend. */
+  onFail?: () => void;
   /** An image that was missing has arrived (a note opened, a pack imported): draw with it now. */
   private offAsset = onAsset((sha) => {
     if (this.textures.get(sha) !== "missing") return;
@@ -432,51 +143,39 @@ export class Renderer implements ItemBackend {
     this.offAsset();
   }
 
-  constructor(readonly canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext("webgl2", {
-      alpha: false,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      desynchronized: true,
-      preserveDrawingBuffer: false,
-      powerPreference: "high-performance",
-    });
-    if (!gl) throw new Error("WebGL2 is not available");
-    this.gl = gl;
-    this.desynchronized = gl.getContextAttributes()?.desynchronized ?? false;
+  /** Releases the GPU too. */
+  destroy() {
+    this.release();
+    this.gpu.destroy();
+  }
+
+  constructor(readonly gpu: Gpu) {
+    gpu.onLost = (recoverable) => {
+      if (!recoverable) return this.onFail?.();
+      this.init();
+      this.setView(this.view);
+      this.onReset?.();
+    };
     this.init();
   }
 
-  /** (Re)create all GPU resources; also called after context restore. */
+  get desynchronized(): boolean {
+    return this.gpu.desynchronized;
+  }
+
+  /** (Re)create all GPU resources; also called after the GPU was lost and restored. */
   init() {
-    const gl = this.gl;
+    const gpu = this.gpu;
     this.cache = new WeakMap();
-    const ink = ["uView", "uInv", "uSize", "uScale", "uOff", "uXf", "uXs", "uClip", "uColor", "uGrain", "uGrainTex"];
-    this.stamp = program(gl, STAMP_VS, STAMP_FS, [...ink, "uTip", "uTipTex"]);
-    this.capsule = program(gl, CAPSULE_VS, CAPSULE_FS, ink);
     this.textures = new Map();
-    this.page = program(gl, PAGE_VS, PAGE_FS, [
-      "uRect", "uView", "uInv", "uSize", "uPaper", "uInk", "uScale", "uPx",
-      "uRule", "uGrid", "uDots", "uMargin", "uFooter", "uStaff", "uBg", "uHasBg", "uTex", "uHasTex",
-    ]);
     this.bgTex = new Map();
-    this.mark = program(gl, MARK_VS, MARK_FS, ["uQ", "uView", "uSize", "uColor"]);
-    this.quad = program(gl, QUAD_VS, QUAD_FS, ["uQ", "uUv", "uView", "uSize", "uTex", "uClip", "uOpacity"]);
     this.objTex = new Map();
-    this.composite = program(gl, FULL_VS, COMPOSITE_FS, ["uCov", "uOpacity"]);
-    this.blit = program(gl, FULL_VS, BLIT_FS, ["uTex", "uM", "uSize", "uH", "uOutside"]);
-    this.vao = gl.createVertexArray()!;
-    this.stream = gl.createBuffer()!;
-    gl.bindVertexArray(this.vao);
-    for (let i = 0; i < 4; i++) {
-      gl.enableVertexAttribArray(i);
-      gl.vertexAttribDivisor(i, 1);
-    }
-    this.layer = target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
-    this.scratch = target(gl, gl.RGBA8, this.w, this.h);
+    this.paperTex = new Map();
+    this.stream = gpu.vertices(new Float32Array(STAMP_STRIDE), undefined, true);
+    this.layer = gpu.target(this.cw, this.ch, true);
+    this.scratch = gpu.target(this.cw, this.ch, false);
     this.group = this.sel = this.back = undefined;
-    this.job = undefined; // a context restore drops any rebuild in flight
+    this.job = undefined; // a restore drops any rebuild in flight
     this.ov = undefined;
     this.ovJob = undefined;
   }
@@ -488,20 +187,17 @@ export class Renderer implements ItemBackend {
   resize(cssW: number, cssH: number, dpr: number) {
     const w = Math.max(1, Math.round(cssW * dpr));
     const h = Math.max(1, Math.round(cssH * dpr));
-    if (w === this.w && h === this.h && dpr === this.dpr) return;
-    const gl = this.gl;
-    this.w = this.canvas.width = w;
-    this.h = this.canvas.height = h;
+    if (w === this.cw && h === this.ch && dpr === this.dpr) return;
+    const gpu = this.gpu;
+    gpu.resize(w, h);
+    this.w = this.cw = w;
+    this.h = this.ch = h;
     this.dpr = dpr;
     this.cancelRebuild();
-    for (const t of [this.layer, this.scratch, this.group, this.sel, this.back]) {
-      if (!t) continue;
-      gl.deleteTexture(t.tex);
-      gl.deleteFramebuffer(t.fbo);
-    }
+    for (const t of [this.layer, this.scratch, this.group, this.sel, this.back]) if (t) gpu.free(t);
     this.group = this.sel = this.back = undefined;
-    this.layer = target(gl, gl.RGBA8, w, h, gl.LINEAR);
-    this.scratch = target(gl, gl.RGBA8, w, h);
+    this.layer = gpu.target(w, h, true);
+    this.scratch = gpu.target(w, h, false);
     this.setView(this.view);
   }
 
@@ -534,8 +230,7 @@ export class Renderer implements ItemBackend {
    */
   beginRebuild(pages: PageDraw[], groups: Iterable<DrawGroup>, top: ObjectDraw[] = []) {
     this.cancelRebuild();
-    const gl = this.gl;
-    this.back ??= target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
+    this.back ??= this.gpu.target(this.cw, this.ch, true);
     this.job = { view: this.view, mat: this.mat.slice(), backdrop: this.backdropOf(pages), slicer: new Slicer(this.ops(pages, groups, top)) };
   }
 
@@ -566,7 +261,7 @@ export class Renderer implements ItemBackend {
     if (this.job) return this.beginRebuild(pages, groups, top);
     const [sx0, sy0, sx1, sy1] = screenBounds(this.view, [world.x, world.y, world.x + world.w, world.y + world.h]);
     const d = this.dpr;
-    const box: [number, number, number, number] = [
+    const box: Box = [
       Math.max(0, Math.floor(sx0 * d) - 2),
       Math.max(0, Math.floor(sy0 * d) - 2),
       Math.min(this.w, Math.ceil(sx1 * d) + 2),
@@ -578,7 +273,6 @@ export class Renderer implements ItemBackend {
       for (const op of this.ops(pages, groups, top)) op();
     } finally {
       this.clip = null;
-      this.gl.disable(this.gl.SCISSOR_TEST);
     }
   }
 
@@ -588,15 +282,12 @@ export class Renderer implements ItemBackend {
    */
   refreshOverview(bounds: Rect, pages: PageDraw[], groups: Iterable<DrawGroup>, top: ObjectDraw[] = []) {
     if (!this.ovOn) return;
-    const gl = this.gl;
-    const [w, h] = overviewSize(bounds, Math.min(OVERVIEW_MAX, this.w, this.h)); // the scratch target must cover it
+    const gpu = this.gpu;
+    const [w, h] = overviewSize(bounds, Math.min(OVERVIEW_MAX, this.cw, this.ch)); // the scratch target must cover it
     if (!this.ov || this.ov.w !== w || this.ov.h !== h) {
       this.dropOverview();
-      this.ov = { front: target(gl, gl.RGBA8, w, h, gl.LINEAR), back: target(gl, gl.RGBA8, w, h, gl.LINEAR), w, h, mat: new Float32Array(9) };
-      const g = this.gl;
-      g.bindFramebuffer(g.FRAMEBUFFER, this.ov.front.fbo);
-      g.clearColor(this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
-      g.clear(g.COLOR_BUFFER_BIT);
+      this.ov = { front: gpu.target(w, h, true), back: gpu.target(w, h, true), w, h, mat: new Float32Array(9) };
+      gpu.clear(this.ov.front, [...this.backdrop, 1], null, [w, h]);
     }
     const scale = w / bounds.w / this.dpr;
     const view: View = { x: -bounds.x * scale, y: -bounds.y * scale, scale, angle: 0 };
@@ -635,22 +326,9 @@ export class Renderer implements ItemBackend {
   }
 
   private dropOverview() {
-    const gl = this.gl;
-    for (const t of this.ov ? [this.ov.front, this.ov.back] : []) {
-      gl.deleteTexture(t.tex);
-      gl.deleteFramebuffer(t.fbo);
-    }
+    for (const t of this.ov ? [this.ov.front, this.ov.back] : []) this.gpu.free(t);
     this.ov = undefined;
     this.ovJob = undefined;
-  }
-
-  /** Full-target passes: the whole target, or just the dirty box while one is redrawn. */
-  private unclipped() {
-    const gl = this.gl;
-    const c = this.clip;
-    if (!c) return gl.disable(gl.SCISSOR_TEST);
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(c[0], this.h - c[3], c[2] - c[0], c[3] - c[1]);
   }
 
   cancelRebuild() {
@@ -662,22 +340,21 @@ export class Renderer implements ItemBackend {
     return !!this.job;
   }
 
+  private get vp(): [number, number] {
+    return [this.w, this.h];
+  }
+
   private backdropOf(pages: PageDraw[]): number[] {
     return pages[0]?.unbounded ? this.rgb(pages[0].flip ? this.darkPaper : pages[0].color) : this.desk;
   }
 
   /** The steps of a full rebuild, each drawing into whatever `layer` is when it runs. */
   private ops(pages: PageDraw[], groups: Iterable<DrawGroup>, top: ObjectDraw[]): (() => void)[] {
-    const gl = this.gl;
+    const gpu = this.gpu;
     const backdrop = this.backdropOf(pages);
     const ops: (() => void)[] = [
       () => {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
-        gl.viewport(0, 0, this.w, this.h);
-        this.unclipped();
-        gl.disable(gl.BLEND);
-        gl.clearColor(backdrop[0], backdrop[1], backdrop[2], 1);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+        gpu.clear(this.layer, [...backdrop, 1], this.clip, this.vp);
         this.dropClosedBgs();
         for (const pg of pages) this.drawPage(pg);
       },
@@ -692,28 +369,15 @@ export class Renderer implements ItemBackend {
       const items = [...g.items];
       if (!items.length && !g.objects?.length) continue;
       ops.push(() => {
-        this.group ??= target(gl, gl.RGBA8, this.w, this.h);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.group.fbo);
-        this.unclipped();
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+        this.group ??= gpu.target(this.cw, this.ch, false);
+        gpu.clear(this.group, CLEAR, this.clip, this.vp);
         if (g.objects?.length) this.drawObjects(this.group, g.objects);
       });
       for (const it of items) ops.push(() => this.draw(this.group!, it, true));
       ops.push(() => {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.layer.fbo);
-        gl.viewport(0, 0, this.w, this.h);
-        this.unclipped();
-        gl.enable(gl.BLEND);
-        gl.blendEquation(gl.FUNC_ADD);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        gl.bindVertexArray(null);
-        gl.useProgram(this.composite.p);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this.group!.tex);
-        gl.uniform1i(this.composite.u.uCov, 0);
-        gl.uniform1f(this.composite.u.uOpacity, g.opacity);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        const u = this.u.composite;
+        LAYOUTS.composite.set(u, "uOpacity", g.opacity);
+        gpu.draw({ dst: this.layer, viewport: this.vp, pipeline: "composite", blend: OVER, scissor: this.clip, uniforms: u, textures: [this.group!], vertices: 3 });
       });
     }
     if (top.length) ops.push(() => this.drawObjects(this.layer, top));
@@ -722,25 +386,12 @@ export class Renderer implements ItemBackend {
 
   // ---- page objects (ItemBackend) ----------------------------------------
 
-  private quad!: Prog;
-  private objTex = new Map<string, WebGLTexture>();
+  private objTex = new Map<string, Tex>();
 
   texture(key: string, src: TexImageSource) {
-    const gl = this.gl;
-    let tex = this.objTex.get(key);
-    if (!tex) {
-      tex = gl.createTexture()!;
-      this.objTex.set(key, tex);
-    }
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const old = this.objTex.get(key);
+    if (old) this.gpu.free(old);
+    this.objTex.set(key, this.gpu.image(src));
   }
 
   has(key: string): boolean {
@@ -749,7 +400,7 @@ export class Renderer implements ItemBackend {
 
   drop(key: string) {
     const tex = this.objTex.get(key);
-    if (tex) this.gl.deleteTexture(tex);
+    if (tex) this.gpu.free(tex);
     this.objTex.delete(key);
   }
 
@@ -759,132 +410,90 @@ export class Renderer implements ItemBackend {
   }
 
   private drawObjects(dst: Target, objs: ObjectDraw[]) {
-    const gl = this.gl;
-    const u = this.quad.u;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
-    gl.viewport(0, 0, this.w, this.h);
-    this.unclipped();
-    gl.enable(gl.BLEND);
-    gl.blendEquation(gl.FUNC_ADD);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.bindVertexArray(null);
-    gl.useProgram(this.quad.p);
-    gl.uniformMatrix3fv(u.uView, false, this.mat);
-    gl.uniform2f(u.uSize, this.w, this.h);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.uniform1i(u.uTex, 0);
+    const L = LAYOUTS.quad;
+    const u = this.u.quad;
+    L.set(u, "uView", this.mat);
+    L.set(u, "uSize", [this.w, this.h]);
     for (const o of objs) {
       const tex = typeof o.src === "string" ? this.objTex.get(o.src) : o.src.width ? this.bgTexture(o.src) : undefined;
       if (!tex) continue;
-      gl.bindTexture(gl.TEXTURE_2D, tex);
       const c = o.corners;
       const [u0, v0, u1, v1] = o.uv;
       // Strip order: top-left, top-right, bottom-left, bottom-right.
-      gl.uniform2fv(u.uQ, [c[0], c[1], c[2], c[3], c[6], c[7], c[4], c[5]]);
-      gl.uniform2fv(u.uUv, [u0, v0, u1, v0, u0, v1, u1, v1]);
-      gl.uniform4f(u.uClip, o.clip.x, o.clip.y, o.clip.x + o.clip.w, o.clip.y + o.clip.h);
-      gl.uniform1f(u.uOpacity, o.opacity);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      L.set(u, "uQ01", [c[0], c[1], c[2], c[3]]);
+      L.set(u, "uQ23", [c[6], c[7], c[4], c[5]]);
+      L.set(u, "uUv01", [u0, v0, u1, v0]);
+      L.set(u, "uUv23", [u0, v1, u1, v1]);
+      L.set(u, "uClip", [o.clip.x, o.clip.y, o.clip.x + o.clip.w, o.clip.y + o.clip.h]);
+      L.set(u, "uOpacity", o.opacity);
+      this.gpu.draw({ dst, viewport: this.vp, pipeline: "quad", blend: OVER, scissor: this.clip, uniforms: u, textures: [tex], vertices: 4 });
     }
-    gl.disable(gl.BLEND);
   }
 
   private drawPage(pg: PageDraw) {
-    const gl = this.gl;
-    const u = this.page.u;
+    const L = LAYOUTS.page;
+    const u = this.u.page;
     const t = pg.template;
-    gl.useProgram(this.page.p);
-    gl.bindVertexArray(null);
     const r = pg.rect;
-    gl.uniform4f(u.uRect, r.x, r.y, pg.unbounded ? 0 : r.w, r.h);
-    gl.uniformMatrix3fv(u.uView, false, this.mat);
-    gl.uniformMatrix3fv(u.uInv, false, this.inv);
-    gl.uniform2f(u.uSize, this.w, this.h);
+    L.set(u, "uRect", [r.x, r.y, pg.unbounded ? 0 : r.w, r.h]);
+    L.set(u, "uView", this.mat);
+    L.set(u, "uInv", this.inv);
+    L.set(u, "uSize", [this.w, this.h]);
     const paper = pg.flip ? this.darkPaper : pg.color;
-    gl.uniform3fv(u.uPaper, this.rgb(paper));
-    gl.uniform3fv(u.uInk, this.rgb(ruleColor(paper)));
-    gl.uniform1f(u.uScale, this.view.scale * this.dpr);
-    gl.uniform1f(u.uPx, this.dpr);
-    gl.uniform2f(u.uRule, t.rule?.every ?? 0, t.rule?.top ?? 0);
-    gl.uniform1f(u.uGrid, t.grid ?? 0);
-    gl.uniform1f(u.uDots, t.dots ?? 0);
-    gl.uniform1f(u.uMargin, t.margin ?? 0);
-    gl.uniform1f(u.uFooter, t.footer ?? 0);
-    gl.uniform3f(u.uStaff, t.staff?.gap ?? 0, t.staff?.every ?? 1, t.staff?.top ?? 0);
+    L.set(u, "uPaper", this.rgb(paper));
+    L.set(u, "uInk", this.rgb(ruleColor(paper)));
+    L.set(u, "uScale", this.view.scale * this.dpr);
+    L.set(u, "uPx", this.dpr);
+    L.set(u, "uRule", [t.rule?.every ?? 0, t.rule?.top ?? 0]);
+    L.set(u, "uGrid", t.grid ?? 0);
+    L.set(u, "uDots", t.dots ?? 0);
+    L.set(u, "uMargin", t.margin ?? 0);
+    L.set(u, "uFooter", t.footer ?? 0);
+    L.set(u, "uStaff", [t.staff?.gap ?? 0, t.staff?.every ?? 1, t.staff?.top ?? 0]);
     const bg = pg.bg && pg.bg.width ? this.bgTexture(pg.bg) : null;
-    gl.uniform1f(u.uHasBg, bg ? 1 : 0);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, bg);
-    gl.uniform1i(u.uBg, 0);
+    L.set(u, "uHasBg", bg ? 1 : 0);
     const tex = pg.texture && !pg.flip ? this.paperTexture(pg.texture) : null;
-    gl.uniform1f(u.uHasTex, tex ? 1 : 0);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform1i(u.uTex, 1);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    L.set(u, "uHasTex", tex ? 1 : 0);
+    this.gpu.draw({ dst: this.layer, viewport: this.vp, pipeline: "page", blend: null, scissor: this.clip, uniforms: u, textures: [bg, tex], vertices: 4 });
     if (pg.marks?.length) this.drawMarks(pg.marks);
   }
 
-  private mark!: Prog;
-
   /** Highlights multiply over the page (the layer is opaque here), so text stays dark. */
   private drawMarks(marks: { quads: number[]; color: string }[]) {
-    const gl = this.gl;
-    const u = this.mark.u;
-    gl.useProgram(this.mark.p);
-    gl.uniformMatrix3fv(u.uView, false, this.mat);
-    gl.uniform2f(u.uSize, this.w, this.h);
-    gl.enable(gl.BLEND);
-    gl.blendEquation(gl.FUNC_ADD);
-    gl.blendFunc(gl.DST_COLOR, gl.ZERO);
+    const L = LAYOUTS.mark;
+    const u = this.u.mark;
+    L.set(u, "uView", this.mat);
+    L.set(u, "uSize", [this.w, this.h]);
     for (const m of marks) {
       const [r, g, b] = this.rgb(m.color);
-      gl.uniform4f(u.uColor, r, g, b, MARK_ALPHA);
+      L.set(u, "uColor", [r, g, b, MARK_ALPHA]);
       for (let k = 0; k + 7 < m.quads.length; k += 8) {
-        gl.uniform2fv(u.uQ, m.quads.slice(k, k + 8));
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        L.set(u, "uQ01", m.quads.slice(k, k + 4));
+        L.set(u, "uQ23", m.quads.slice(k + 4, k + 8));
+        this.gpu.draw({ dst: this.layer, viewport: this.vp, pipeline: "mark", blend: MULTIPLY, scissor: this.clip, uniforms: u, textures: [], vertices: 4 });
       }
     }
-    gl.disable(gl.BLEND);
   }
 
   /** Page background textures, one per bitmap; the bitmap cache owns (and closes) the bitmaps. */
-  private bgTex = new Map<ImageBitmap, WebGLTexture>();
+  private bgTex = new Map<ImageBitmap, Tex>();
 
-  private paperTex = new Map<string, WebGLTexture>();
+  private paperTex = new Map<string, Tex>();
 
   /** A paper texture's tile, uploaded once, repeating, mipmapped so it doesn't shimmer zoomed out. */
-  private paperTexture(id: string): WebGLTexture | null {
+  private paperTexture(id: string): Tex | null {
     let t = this.paperTex.get(id);
     if (t) return t;
     if (!textureOf(id)) return null;
-    const gl = this.gl;
-    t = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, TILE, TILE, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(textureData(id).buffer));
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.generateMipmap(gl.TEXTURE_2D);
+    t = this.gpu.pixels(TILE, TILE, new Uint8Array(textureData(id).buffer), { repeat: true });
     this.paperTex.set(id, t);
     return t;
   }
 
-  private bgTexture(bmp: ImageBitmap): WebGLTexture {
+  private bgTexture(bmp: ImageBitmap): Tex {
     let tex = this.bgTex.get(bmp);
     if (tex) return tex;
-    const gl = this.gl;
-    tex = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    tex = this.gpu.image(bmp);
     this.bgTex.set(bmp, tex);
     return tex;
   }
@@ -893,7 +502,7 @@ export class Renderer implements ItemBackend {
   private dropClosedBgs() {
     for (const [bmp, tex] of this.bgTex)
       if (!bmp.width) {
-        this.gl.deleteTexture(tex);
+        this.gpu.free(tex);
         this.bgTex.delete(bmp);
       }
   }
@@ -904,13 +513,8 @@ export class Renderer implements ItemBackend {
    * redrawing every stroke each frame.
    */
   drawSelection(items: Iterable<DrawItem>, objects: ObjectDraw[] = []) {
-    const gl = this.gl;
-    this.sel ??= target(gl, gl.RGBA8, this.w, this.h, gl.LINEAR);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sel.fbo);
-    gl.viewport(0, 0, this.w, this.h);
-    gl.disable(gl.SCISSOR_TEST);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.sel ??= this.gpu.target(this.cw, this.ch, true);
+    this.gpu.clear(this.sel, CLEAR, null, this.vp);
     this.selMat = this.mat.slice();
     if (objects.length) this.drawObjects(this.sel, objects);
     for (const it of items) this.draw(this.sel, { ...it, def: it.def.blend === "multiply" ? { ...it.def, blend: "normal" } : it.def }, true);
@@ -928,51 +532,27 @@ export class Renderer implements ItemBackend {
    * soft) until the caller rebuilds it.
    */
   present(active: DrawItem[], selXf: Float32Array | null = null) {
-    const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.w, this.h);
-    gl.disable(gl.SCISSOR_TEST);
-    gl.disable(gl.BLEND);
-    gl.bindVertexArray(null); // full-screen passes take no attributes
-    gl.useProgram(this.blit.p);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.uniform1i(this.blit.u.uTex, 0);
-    gl.uniform1f(this.blit.u.uH, this.h);
+    const L = LAYOUTS.blit;
+    const u = this.u.blit;
+    const blit = (tex: Target, m: Float32Array, w: number, h: number, outside: number[], blend: typeof OVER | null) => {
+      L.set(u, "uM", m);
+      L.set(u, "uSize", [w, h]);
+      L.set(u, "uH", this.h);
+      L.set(u, "uOutside", outside);
+      this.gpu.draw({ dst: null, viewport: this.vp, pipeline: "blit", blend, scissor: null, uniforms: u, textures: [tex], vertices: 3 });
+    };
+    const bd = [...this.backdrop, 1];
     // While the layer is stale (resampled after a move, or rebuilding), the overview fills in around it.
     const under = this.ov && (this.job || !sameMat(this.layerMat, this.mat));
-    if (under) {
-      gl.bindTexture(gl.TEXTURE_2D, this.ov!.front.tex);
-      gl.uniformMatrix3fv(this.blit.u.uM, false, mul3(this.ov!.mat, this.inv));
-      gl.uniform2f(this.blit.u.uSize, this.ov!.w, this.ov!.h);
-      gl.uniform4f(this.blit.u.uOutside, this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.enable(gl.BLEND);
-      gl.blendEquation(gl.FUNC_ADD);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    }
-    gl.bindTexture(gl.TEXTURE_2D, this.layer.tex);
-    gl.uniformMatrix3fv(this.blit.u.uM, false, mul3(this.layerMat, this.inv));
-    gl.uniform2f(this.blit.u.uSize, this.w, this.h);
-    if (under) gl.uniform4f(this.blit.u.uOutside, 0, 0, 0, 0);
-    else gl.uniform4f(this.blit.u.uOutside, this.backdrop[0], this.backdrop[1], this.backdrop[2], 1);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.disable(gl.BLEND);
-    if (selXf && this.sel) {
-      // Moving a selection: show its cached picture under the drag transform (world space).
-      gl.enable(gl.BLEND);
-      gl.blendEquation(gl.FUNC_ADD);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.bindTexture(gl.TEXTURE_2D, this.sel.tex);
-      gl.uniformMatrix3fv(this.blit.u.uM, false, mul3(this.selMat, mul3(inv3(selXf), this.inv)));
-      gl.uniform4f(this.blit.u.uOutside, 0, 0, 0, 0);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.disable(gl.BLEND);
-    }
+    if (under) blit(this.ov!.front, mul3(this.ov!.mat, this.inv), this.ov!.w, this.ov!.h, bd, null);
+    blit(this.layer, mul3(this.layerMat, this.inv), this.w, this.h, under ? CLEAR : bd, under ? OVER : null);
+    // Moving a selection: show its cached picture under the drag transform (world space).
+    if (selXf && this.sel) blit(this.sel, mul3(this.selMat, mul3(inv3(selXf), this.inv)), this.w, this.h, CLEAR, OVER);
     for (const it of active) if (it.count) this.draw(null, it, false);
-    gl.flush();
+    this.gpu.flush();
   }
 
-  private brushTexture(sha: string | null): WebGLTexture | null {
+  private brushTexture(sha: string | null): Tex | null {
     if (!sha) return null;
     const t = this.textures.get(sha);
     if (t) return typeof t === "string" ? null : t;
@@ -1003,25 +583,17 @@ export class Renderer implements ItemBackend {
         return createImageBitmap(bmp, { resizeWidth: w, resizeHeight: h, resizeQuality: "high" }).finally(() => bmp.close());
       })
       .then((bmp) => {
-      if (this.textures.get(sha) !== "loading") return; // context was restored meanwhile
-      const gl = this.gl;
-      const tex = gl.createTexture()!;
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-      this.textures.set(sha, tex);
-      this.onAsset?.();
-    }, () => this.textures.set(sha, "missing")); // undecodable: don't retry on every draw
+        if (this.textures.get(sha) !== "loading") return; // the GPU was restored meanwhile
+        this.textures.set(sha, this.gpu.image(bmp, { repeat: true }));
+        this.onAsset?.();
+      }, () => this.textures.set(sha, "missing")); // undecodable: don't retry on every draw
     return null;
   }
 
   private draw(dst: Target | null, it: DrawItem, cacheable: boolean) {
     const def = it.def;
     if (def.eraser) return; // eraser strokes cut others; they never paint
-    const gl = this.gl;
+    const gpu = this.gpu;
     const [ox, oy] = it.off ?? [0, 0];
     const xf = it.xf ?? IDENT3;
     const xs = Math.sqrt(Math.abs(xf[0] * xf[4] - xf[1] * xf[3]));
@@ -1029,106 +601,78 @@ export class Renderer implements ItemBackend {
     const [sx0, sy0, sx1, sy1] = screenBounds(this.view, [b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy]);
     const d = this.dpr;
     const c0 = this.clip ?? [0, 0, this.w, this.h];
-    const x0 = Math.max(c0[0], Math.floor(sx0 * d) - 2);
-    const y0 = Math.max(c0[1], Math.floor(sy0 * d) - 2);
-    const x1 = Math.min(c0[2], Math.ceil(sx1 * d) + 2);
-    const y1 = Math.min(c0[3], Math.ceil(sy1 * d) + 2);
-    if (x1 <= x0 || y1 <= y0) return;
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(x0, this.h - y1, x1 - x0, y1 - y0);
-    gl.viewport(0, 0, this.w, this.h);
+    const box: Box = [
+      Math.max(c0[0], Math.floor(sx0 * d) - 2),
+      Math.max(c0[1], Math.floor(sy0 * d) - 2),
+      Math.min(c0[2], Math.ceil(sx1 * d) + 2),
+      Math.min(c0[3], Math.ceil(sy1 * d) + 2),
+    ];
+    if (box[2] <= box[0] || box[3] <= box[1]) return;
+    const vp = this.vp;
 
     // Pass 1: premultiplied coverage into scratch. MAX keeps overlaps from darkening (pens, pencils);
     // buildup brushes (airbrush, watercolour) layer their dabs instead.
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratch.fbo);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND);
-    if (def.buildup) {
-      gl.blendEquation(gl.FUNC_ADD);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    } else {
-      gl.blendEquation(gl.MAX);
-      gl.blendFunc(gl.ONE, gl.ONE);
-    }
-    const s = it.ribbon ? this.capsule : this.stamp;
-    gl.useProgram(s.p);
-    gl.uniformMatrix3fv(s.u.uView, false, this.mat);
-    gl.uniformMatrix3fv(s.u.uInv, false, this.inv);
-    gl.uniform2f(s.u.uSize, this.w, this.h);
-    gl.uniform1f(s.u.uScale, this.view.scale * d);
-    gl.uniform2f(s.u.uOff, ox, oy);
-    gl.uniformMatrix3fv(s.u.uXf, false, xf);
-    gl.uniform1f(s.u.uXs, xs);
+    gpu.clear(this.scratch, CLEAR, box, vp);
+    const id = it.ribbon ? "capsule" : "stamp";
+    const L = LAYOUTS[id];
+    const u = this.u[id];
+    L.set(u, "uView", this.mat);
+    L.set(u, "uInv", this.inv);
+    L.set(u, "uSize", [this.w, this.h]);
+    L.set(u, "uScale", this.view.scale * d);
+    L.set(u, "uOff", [ox, oy]);
+    L.set(u, "uXf", xf);
+    L.set(u, "uXs", xs);
     const c = it.clip ?? NO_CLIP;
-    gl.uniform4f(s.u.uClip, c.x, c.y, c.x + c.w, c.y + c.h);
-    gl.uniform3fv(s.u.uColor, this.rgbFor(it.color, it.flip && def.blend !== "multiply"));
+    L.set(u, "uClip", [c.x, c.y, c.x + c.w, c.y + c.h]);
+    L.set(u, "uColor", this.rgbFor(it.color, it.flip && def.blend !== "multiply"));
     const grainTex = this.brushTexture(def.grain.image);
-    gl.uniform4f(s.u.uGrain, def.grain.strength, def.grain.scale, def.grain.mode === "stamped" ? 1 : 0, grainTex ? 1 : 0);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, grainTex);
-    gl.uniform1i(s.u.uGrainTex, 1);
+    L.set(u, "uGrain", [def.grain.strength, def.grain.scale, def.grain.mode === "stamped" ? 1 : 0, grainTex ? 1 : 0]);
+    const textures: (Tex | null)[] = [grainTex];
     if (!it.ribbon) {
       const tipTex = this.brushTexture(def.tip.image);
-      gl.uniform3f(s.u.uTip, def.tip.hardness, def.tip.roundness, tipTex ? 1 : 0);
-      gl.activeTexture(gl.TEXTURE2);
-      gl.bindTexture(gl.TEXTURE_2D, tipTex);
-      gl.uniform1i(s.u.uTipTex, 2);
+      L.set(u, "uTip", [def.tip.hardness, def.tip.roundness, tipTex ? 1 : 0]);
+      textures.push(tipTex);
     }
-    gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, cacheable ? this.buffer(it) : this.upload(it));
     // Level of detail: every k-th stamp (capsule node) of a stroke a few pixels wide.
     const k = this.lod && (dst === this.layer || dst === this.group) ? lodStep(2 * (it.reach ?? Infinity) * xs * this.view.scale * d, it.count, def.buildup) : 1;
     const n = Math.ceil(it.count / k);
-    const B = STAMP_STRIDE * 4 * k;
-    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, B, 0);
-    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, B, 16);
-    // Capsules: B is the next node; a one-node stroke pairs the node with itself (a dot).
-    const next = it.ribbon && n > 1 ? B : 0;
-    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, B, next);
-    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, B, next + 16);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, it.ribbon ? Math.max(1, n - 1) : n);
+    const step = STAMP_STRIDE * k;
+    // Capsules: the second node is the next one; a one-node stroke pairs the node with itself (a dot).
+    const next = it.ribbon && n > 1 ? step : 0;
+    L.set(u, "uStep", step);
+    L.set(u, "uNext", next);
+    gpu.draw({
+      dst: this.scratch, viewport: vp, pipeline: id, blend: def.buildup ? OVER : MAX, scissor: box, uniforms: u, textures, vertices: 4,
+      instances: { buf: cacheable ? this.buffer(it) : this.upload(it), count: it.ribbon ? Math.max(1, n - 1) : n, step, next },
+    });
 
     // Pass 2: composite onto the destination.
-    gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.fbo : null);
-    gl.blendEquation(gl.FUNC_ADD);
     // A translucent layer's group starts transparent, where multiply would erase the stroke: draw it normally there.
     const [bs, bd] = blendFor(def.blend, !!it.flip, dst === this.group);
-    gl.blendFunc(gl[bs], gl[bd]);
-    const cp = this.composite;
-    gl.bindVertexArray(null);
-    gl.useProgram(cp.p);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.scratch.tex);
-    gl.uniform1i(cp.u.uCov, 0);
     // Screened highlights read fainter on dark paper than multiplied ones on light: strengthen them.
     const boost = it.flip && bs === "ONE" && bd === "ONE_MINUS_SRC_COLOR" ? SCREEN_BOOST : 1;
-    gl.uniform1f(cp.u.uOpacity, Math.min(1, def.opacity * (it.opacity ?? 1) * boost));
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const cu = this.u.composite;
+    LAYOUTS.composite.set(cu, "uOpacity", Math.min(1, def.opacity * (it.opacity ?? 1) * boost));
+    gpu.draw({ dst, viewport: vp, pipeline: "composite", blend: { op: "add", src: bs, dst: bd }, scissor: box, uniforms: cu, textures: [this.scratch], vertices: 3 });
   }
 
   /** Frees a stroke's cached vertex buffer (its page went out of memory). */
   forget(stamps: Float32Array) {
     const c = this.cache.get(stamps);
     if (!c) return;
-    this.gl.deleteBuffer(c.buf);
+    this.gpu.free(c.buf);
     this.cache.delete(stamps);
   }
 
-  private upload(it: DrawItem): WebGLBuffer {
-    const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.stream);
-    gl.bufferData(gl.ARRAY_BUFFER, it.stamps.subarray(0, it.count * STAMP_STRIDE), gl.STREAM_DRAW);
-    return this.stream;
+  private upload(it: DrawItem): Buf {
+    return (this.stream = this.gpu.vertices(it.stamps.subarray(0, it.count * STAMP_STRIDE), this.stream, true));
   }
 
-  private buffer(it: DrawItem): WebGLBuffer {
+  private buffer(it: DrawItem): Buf {
     const hit = this.cache.get(it.stamps);
     if (hit && hit.count === it.count) return hit.buf;
-    const gl = this.gl;
-    const buf = hit?.buf ?? gl.createBuffer()!;
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, it.stamps.subarray(0, it.count * STAMP_STRIDE), gl.STATIC_DRAW);
+    const buf = this.gpu.vertices(it.stamps.subarray(0, it.count * STAMP_STRIDE), hit?.buf);
     this.cache.set(it.stamps, { buf, count: it.count });
     return buf;
   }
@@ -1169,12 +713,12 @@ function xfBounds(m: Float32Array, b: ArrayLike<number>): number[] {
   return [x0, y0, x1, y1];
 }
 
-/** Inverse of a column-major 3x3 affine. */
 function sameMat(a: Float32Array, b: Float32Array): boolean {
   for (let i = 0; i < 9; i++) if (a[i] !== b[i]) return false;
   return true;
 }
 
+/** Inverse of a column-major 3x3 affine. */
 function inv3(m: Float32Array): Float32Array {
   const det = m[0] * m[4] - m[1] * m[3] || 1e-12;
   const a = m[4] / det, b = -m[1] / det, c = -m[3] / det, d = m[0] / det;
@@ -1187,39 +731,4 @@ function mul3(a: Float32Array, b: Float32Array): Float32Array {
   for (let c = 0; c < 3; c++)
     for (let r = 0; r < 3; r++) o[c * 3 + r] = a[r] * b[c * 3] + a[3 + r] * b[c * 3 + 1] + a[6 + r] * b[c * 3 + 2];
   return o;
-}
-
-function target(gl: WebGL2RenderingContext, format: number, w: number, h: number, filter: number = gl.NEAREST): Target {
-  const tex = gl.createTexture()!;
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const fbo = gl.createFramebuffer()!;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  return { tex, fbo };
-}
-
-function program(gl: WebGL2RenderingContext, vs: string, fs: string, uniforms: string[]): Prog {
-  const p = gl.createProgram()!;
-  for (const [type, src] of [
-    [gl.VERTEX_SHADER, vs],
-    [gl.FRAGMENT_SHADER, fs],
-  ] as const) {
-    const sh = gl.createShader(type)!;
-    gl.shaderSource(sh, src);
-    gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS) && !gl.isContextLost())
-      throw new Error(gl.getShaderInfoLog(sh) ?? "shader compile failed");
-    gl.attachShader(p, sh);
-  }
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost())
-    throw new Error(gl.getProgramInfoLog(p) ?? "program link failed");
-  const u: Prog["u"] = {};
-  for (const n of uniforms) u[n] = gl.getUniformLocation(p, n);
-  return { p, u };
 }

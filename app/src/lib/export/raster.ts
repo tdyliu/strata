@@ -9,6 +9,7 @@ import { fromY, type NoteDoc } from "../doc/note";
 import { pageSizeOf } from "../doc/paper";
 import { template } from "../doc/templates";
 import { Renderer, type DrawItem, type PageDraw } from "../ink/renderer";
+import { WebGl2Gpu } from "../ink/gpu/webgl2";
 import { itemCorners, type Item } from "../doc/items";
 import type { ObjectDraw } from "../items/backend";
 import { shownSize } from "../items/kinds";
@@ -125,7 +126,7 @@ async function drawAll(doc: NoteDoc, page: number, y: ReturnType<NoteDoc["pages"
 
 function draw(W: number, H: number, k: number, pg: PageDraw, groups: Group[], top: ObjectDraw[]): HTMLCanvasElement {
   const gl = document.createElement("canvas");
-  const r = new Renderer(gl);
+  const r = new Renderer(new WebGl2Gpu(gl));
   try {
     r.resize(W, H, 1);
     r.setView({ x: 0, y: 0, scale: k, angle: 0 });
@@ -138,8 +139,7 @@ function draw(W: number, H: number, k: number, pg: PageDraw, groups: Group[], to
     out.getContext("2d", { willReadFrequently: true })!.drawImage(gl, 0, 0);
     return out;
   } finally {
-    r.release();
-    (gl.getContext("webgl2") as WebGL2RenderingContext | null)?.getExtension("WEBGL_lose_context")?.loseContext();
+    r.destroy();
   }
 }
 
