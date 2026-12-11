@@ -4,7 +4,7 @@ Status: design, 2026-12-10. Follows phase 10a (v0.10.0). WebGPU gets its own sma
 
 ## Intent
 
-Finish the spec's phase 10 polish items (settings, light/dark theming, accessibility, onboarding) and fold in two earlier owner requests: the Pages vs Canvas choice for new notes, and moving the startup option into Settings. Keep every new screen **visually minimal**: the whole frontend gets redone at the end of the project, so this phase builds working structure and correct tokens, not a new look.
+Finish the spec's phase 10 polish items (settings, light/dark theming, accessibility, onboarding) and fold in two earlier owner requests: Pages vs Canvas for new notes, and moving the startup option into Settings. Keep every new screen **visually minimal**: the whole frontend gets redone at the end of the project, so this phase builds working structure and correct tokens, not a new look.
 
 ## Goals
 
@@ -14,7 +14,7 @@ Finish the spec's phase 10 polish items (settings, light/dark theming, accessibi
 4. **Settings** gains Appearance, Startup, same-name files, and "Show welcome again".
 5. **Onboarding**: a first-launch welcome screen with import options and an always-visible Skip.
 6. **Import from other apps**: native, editable import of Xournal++ (`.xopp`), Saber (`.sbn2`) and Rnote (`.rnote`); export-as-PDF guides for GoodNotes, Samsung Notes, OneNote and Notability.
-7. **Pages or Canvas** prompt on new notes, and Convert between them.
+7. **Pages or Canvas**: new-note button makes the default kind (Pages); an arrow or press-and-hold offers both; Convert between them.
 8. **Accessibility**: WCAG 2.1 AA audit in both themes on desktop and the Android emulator, with findings fixed.
 
 ## Non-goals
@@ -22,7 +22,7 @@ Finish the spec's phase 10 polish items (settings, light/dark theming, accessibi
 - No visual redesign (type, layout, icons stay as they are; that is the final phase).
 - No native OneNote `.one` import (possible later phase) and no readers for closed formats (GoodNotes, Notability, Samsung Notes); those could come later as importer plugins.
 - No per-note dark-pages setting: the switch is global.
-- No file format change.
+- No file format version bump (setup gains one optional field, `texture`, that old versions ignore).
 
 ## Anti-goals (failure even if it works)
 
@@ -64,19 +64,23 @@ The owner refined option 2 to the Samsung Notes model: only the "None" paper fli
 
 - Replace hard-coded colours in components with role tokens (add roles where a colour has no token yet, e.g. `--danger`, `--on-strata`). Colours that are **content** (ink swatches, paper swatches, folder colours) stay literal.
 - Add a dark value for each token under `html[data-theme="dark"]`; document both columns in `docs/DESIGN.md`. Dark values keep AA contrast (4.5:1 body text, 3:1 UI parts) against `--paper` and `--film`.
+- **Dark shades** (owner request): Settings > Appearance offers a choice of dark palettes, each a full set of token values: **Dim** (soft slate grey, lowest contrast), **Dark** (default, graphite), **Black** (true black `#000` surfaces, saves power on OLED screens). The flipped "None" page uses the chosen shade's `--paper`. All three must pass AA. A shade is just a token set, so a plugin can register more (registry principle).
 - `Theme: Light / Dark / System` (default System). System follows `prefers-color-scheme` live. Set `data-theme` before first paint (from stored pref) to avoid a light flash. Native title bar / Android system bars follow the theme where Tauri allows.
 
 ### 2. Paper colours and dark pages
 
-- `PAPER_COLORS` becomes: **None** (`#FFFFFF`, replaces "White"), Drafting film, Cream, Pale blue, Pale green, Grey, Dark. Exact hexes of the three new ones: builder's call (soft, low chroma, ruling still readable).
-- "None" is stored as `#FFFFFF`, so old white notes become "None" automatically and the format is unchanged.
+- **Colours** (owner: "the most popular ones"): **None** (`#FFFFFF`, replaces "White"), Off-white, Drafting film, Cream, Legal yellow, Pale blue, Pale green, Pink, Grey, Kraft brown, Dark. Exact hexes: builder's call (soft, low chroma, ruling still readable).
+- **Textures**: a second row of swatches: **Crumpled**, **Kraft** (fibrous brown), **Recycled** (speckled), **Parchment**, **Linen**. A texture is a tint plus a pattern; ink draws on top. Patterns are procedural (a fragment-shader noise function seeded per page), so there are no image assets to license or ship and they cost nothing at rest; for the overview picture and thumbnails they render once into the page's cached background.
+- Setup gains an optional `texture` field (id string, absent = flat colour). Old apps ignore unknown setup fields (`pick` in `doc/paper.ts:126`), so old versions show the tint only: compatible, no format version bump. Textures live behind a small paper-texture registry so a plugin can add more.
+- Exports: PDF and image exports render the texture as a raster background at export resolution; SVG embeds it as an image. "Flatten & redact" treats it like any background.
+- "None" is stored as `#FFFFFF`, so old white notes become "None" automatically.
 - **Adjust for dark theme** switch (global pref, default on) under the swatches in Page setup (`PageManager.svelte`), mirrored in Settings > Appearance. Effect only while the theme is dark.
 - When active, for pages whose paper is exactly `#FFFFFF`:
   - Paper draws as the dark `--paper` token value; ruling uses the existing dark-paper rule colour.
   - Stroke colours flip lightness and keep hue (HSL L → 1 − L, or an equivalent perceptual flip: builder's call, as long as black → near-white and saturated mid colours stay recognisable).
   - Multiply-blend strokes (marker, highlighter) keep their **original colour** and draw with screen blend instead (screen is multiply's dual on a dark ground, so yellow highlighter stays yellow and text under it stays readable). *Builder's call made in design: owner's rule was "highlighters don't flip"; the blend change is what keeps that true visually.*
   - Images, stickies' own colours, PDF page backgrounds and PDF marks do not flip.
-  - Pages with any other paper colour draw exactly as stored.
+  - Pages with any other paper colour, or any texture, draw exactly as stored.
 - Implementation point: the renderer gets a per-page "flipped" flag and resolves colours through a second cached map (`rgbFlipped`), so the cost is one lookup per colour, not per vertex. Thumbnails and the overview picture follow the display (they are on-screen). Every export path, the colour picker, recent colours and the lasso Recolour chip use the stored colours.
 - Toggling the switch or theme redraws visible pages and invalidates thumbnails; no document change, no undo step.
 
@@ -97,7 +101,7 @@ New **Appearance** section first: Theme, Adjust for dark theme. **Storage** gain
   - "From another app" row: GoodNotes, Samsung Notes, OneNote, Notability. Each opens a short card: how to export as PDF in that app (3 steps), then a button into the same picker.
   - **Skip**: always visible, top right and keyboard-reachable first; sets `welcomed` and shows the library.
 - Never shown to browser guests joining a collab session (phase 9); they go straight into the shared note.
-- Getting through it (import or skip) never forces a Pages/Canvas decision; that happens on the first new note.
+- Getting through it (import or skip) never asks about Pages or Canvas.
 
 ### 5. Importers
 
@@ -112,9 +116,11 @@ New **Appearance** section first: Theme, Adjust for dark theme. **Storage** gain
 ### 6. Pages or Canvas
 
 As agreed 2026-12-10:
-- New note asks **Pages** or **Canvas** (infinite). Canvas puts collaboration and layers within easy reach and hides page-editor options; Pages keeps page tools up front with collab/layers one step deeper.
+Revised by owner 2026-12-10 (no prompt):
+- **New note button**: a plain tap or click makes the default kind at once (**Pages** unless changed). An arrow beside the button, or press-and-hold on it (touch and pen), opens a small menu: **Pages** / **Canvas**. Applies everywhere a new-note button exists (library, tab bar). Keyboard: the arrow is its own focusable button; the menu also opens with Alt+Down on the main button.
+- **Settings > Storage > New notes are**: Pages (default) / Canvas.
+- Canvas puts collaboration and layers within easy reach and hides page-editor options; Pages keeps page tools up front with collab/layers one step deeper.
 - Page manager gets **Convert to Canvas / Convert to Pages**, one undo step. Pages → Canvas keeps ink at its stacked positions; blocked (with a reason) for notes with PDF or image pages. Canvas → Pages puts all ink on one custom page sized to fit, no stroke cut at edges.
-- "Remember my choice" is the builder's call; if added, it goes in Settings > Storage next to the startup option.
 
 ### 7. Accessibility
 
@@ -137,5 +143,5 @@ As agreed 2026-12-10:
 - Exact hex values for dark tokens and new paper colours (must pass contrast checks).
 - The lightness-flip formula.
 - Parsing libraries (prefer none: gzip via existing deflate code, XML via DOMParser, a small BSON reader).
-- Whether "Remember my choice" exists on the Pages/Canvas prompt.
+- Press-and-hold duration for the new-note menu (match the tool wheel hold).
 - Task order in the plan (tokens first is suggested, since dark theme, onboarding and a11y all depend on it).
