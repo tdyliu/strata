@@ -4,6 +4,8 @@
  * paper prints as it shows. Built-ins register below; a plugin adds a texture the same way.
  */
 
+import { encodePng } from "./png";
+
 /** Tile edge, px (world units at 100%). */
 export const TILE = 512;
 
@@ -195,3 +197,12 @@ registerTexture({
     return grey((across + down) * 4 + (n.at(16, x, y) - 0.5) * 6);
   },
 });
+
+const pngs = new Map<string, Promise<Uint8Array>>();
+
+/** The tile as PNG bytes, for exports (PDF, SVG). */
+export function texturePng(id: string): Promise<Uint8Array> {
+  let p = pngs.get(id);
+  if (!p) pngs.set(id, (p = encodePng(textureData(id), TILE, TILE)));
+  return p;
+}

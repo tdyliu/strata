@@ -94,6 +94,7 @@ async function drawAll(doc: NoteDoc, page: number, y: ReturnType<NoteDoc["pages"
     const pg: PageDraw = {
       rect,
       color: doc.setup.color,
+      texture: doc.setup.texture,
       template: template(y.get("template") as string | undefined),
       unbounded: false,
       bg,

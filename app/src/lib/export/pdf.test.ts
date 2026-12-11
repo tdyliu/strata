@@ -273,3 +273,21 @@ describe("Strata PDF objects", () => {
     expect(contents(a)).toBe("Note");
   });
 });
+
+describe("buildPdf paper texture", () => {
+  const xobjects = async (bytes: Uint8Array) => {
+    const out = await PDFDocument.load(bytes);
+    const res = out.getPage(0).node.Resources();
+    const xo = res?.lookup(PDFName.of("XObject"));
+    // Distinct images: each drawn tile gets its own name, all pointing at one image.
+    return xo instanceof PDFDict ? new Set(xo.values().map(String)).size : 0;
+  };
+  it("a textured page carries one more image than a plain one", async () => {
+    const plain = NoteDoc.create({ template: "blank" });
+    const textured = NoteDoc.create({ template: "blank" });
+    textured.setSetup({ color: "#F1EFEA", texture: "crumpled" });
+    const a = await xobjects(await buildPdf(plain, new Map(), "universal", { title: "T" }, deps));
+    const b = await xobjects(await buildPdf(textured, new Map(), "universal", { title: "T" }, deps));
+    expect(b).toBe(a + 1);
+  });
+});

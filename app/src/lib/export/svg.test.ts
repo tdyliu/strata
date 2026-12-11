@@ -69,3 +69,21 @@ describe("pageSvg objects", () => {
     expect(svg).toContain('<image href="data:image/png;base64,BwcH" width="20" height="10" preserveAspectRatio="none"/>');
   });
 });
+
+describe("pageSvg paper", () => {
+  it("draws a texture as a repeating pattern", async () => {
+    const d = NoteDoc.create({ template: "blank" });
+    d.setSetup({ color: "#EEECE5", texture: "linen" });
+    const svg = await pageSvg(d, new Map(), 0);
+    expect(svg).toContain("<pattern");
+    expect(svg).toContain('href="data:image/png;base64,');
+  });
+
+  it("uses the real colours whatever the theme", async () => {
+    const d = NoteDoc.create({ template: "blank" });
+    d.addStrokes(0, [buildStroke({ id: "k", brush: "", def: LEGACY.pen, color: "#000000", size: 4, pressure: DEFAULT_PRESSURE, points: [20, 50, 0.5, 0, 0, 0, 300, 60, 0.5, 0, 0, 30] })]);
+    const svg = await pageSvg(d, new Map(), 0);
+    expect(svg).toContain('fill="#000000"');
+    expect(svg).toContain('<rect width="100%" height="100%" fill="#FFFFFF"/>');
+  });
+});

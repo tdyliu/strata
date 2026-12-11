@@ -43,6 +43,7 @@ import { ruleColor, template, type Template } from "../doc/templates";
 import { POINT_STRIDE } from "../ink/stroke";
 import { pageFields } from "../pdf/forms";
 import { openPdf, PT } from "../pdf/pdfjs";
+import { TILE, textureOf, texturePng } from "../doc/textures";
 import { strokeOutline } from "./outline";
 
 export type PdfMode = "strata" | "universal" | "redact";
@@ -138,6 +139,8 @@ export interface JobPage {
   src?: { asset: string; index: number; rotate: number };
   image?: { asset: string; rotate: number };
   paper?: string;
+  /** Paper texture: its tile PNG is `images["texture:<id>"]`, repeated every `tile` points. */
+  texture?: { asset: string; tile: number };
   ruling?: { lines: string; dots: string; color: string };
   strokes: JobStroke[];
   objects: JobObject[];
@@ -219,6 +222,11 @@ export async function preparePdf(doc: NoteDoc, files: Map<string, Uint8Array>, m
       }
     } else {
       jp.paper = setup.color;
+      if (setup.texture && textureOf(setup.texture)) {
+        const asset = `texture:${setup.texture}`;
+        job.images[asset] ??= await texturePng(setup.texture);
+        jp.texture = { asset, tile: TILE / PT };
+      }
       if (bg?.kind === "image" && files.has(assetName(bg))) {
         jp.image = { asset: bg.asset, rotate };
         job.images[bg.asset] = files.get(assetName(bg))!;
@@ -359,6 +367,7 @@ const apply = (m: M6, x: number, y: number): [number, number] => [m[0] * x + m[2
 
 export async function assemblePdf(job: PdfJob): Promise<Uint8Array> {
   const out = await PDFDocument.create({ updateMetadata: false });
+  const textures: Record<string, PDFImage> = {};
   out.setProducer("Strata");
   if (job.mode !== "redact") out.setTitle(job.title);
   const srcs = new Map<string, PDFDocument>();
@@ -391,6 +400,12 @@ export async function assemblePdf(job: PdfJob): Promise<Uint8Array> {
     } else {
       page = out.addPage([W, H]);
       page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: pdfColor(jp.paper ?? "#ffffff") });
+      if (jp.texture) {
+        const tile = (textures[jp.texture.asset] ??= await out.embedPng(job.images[jp.texture.asset]));
+        const t = jp.texture.tile;
+        // Rows from the top, as on screen; the page box clips the last row and column.
+        for (let y = H; y > 0; y -= t) for (let x = 0; x < W; x += t) page.drawImage(tile, { x, y: y - t, width: t, height: t });
+      }
       if (jp.image) {
         const bytes = job.images[jp.image.asset];
         const img = bytes[0] === 0xff && bytes[1] === 0xd8 ? await out.embedJpg(bytes) : await out.embedPng(bytes);
@@ -628,7 +643,7 @@ function addHighlight(out: PDFDocument, page: PDFPage, m: M6, mk: JobPage["marks
 }
 
 import { setGraphicsState as setGs } from "pdf-lib";
-import type { PDFDict, PDFForm, PDFFont } from "pdf-lib";
+import type { PDFDict, PDFForm, PDFFont, PDFImage } from "pdf-lib";
 
 /** Registers a copied page's widgets' fields with the new document's form. */
 function adoptFields(out: PDFDocument, page: PDFPage) {
