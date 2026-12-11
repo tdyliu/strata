@@ -3,6 +3,8 @@ import { LEGACY, brushSets, DEFAULT_SET_ID } from "../brush/defaults";
 import type { BrushDef } from "../brush/def";
 import { buildStroke, POINT_STRIDE, type Stroke } from "../ink/stroke";
 import type { PressureSpec } from "../ink/pressure";
+import type { NoteDoc } from "../doc/note";
+import { sha256 } from "../brush/assets";
 
 /** Other apps store pressure as width already: map it straight through. */
 export const LINEAR: PressureSpec = { kind: "exp", k: 0 };
@@ -59,4 +61,46 @@ export function report(r: ImportReport): string {
   const head = `Imported ${r.pages} page${r.pages === 1 ? "" : "s"}`;
   const skip = r.skipped ? `; skipped ${r.skipped} item${r.skipped === 1 ? "" : "s"} Strata can't show yet.` : ".";
   return [head + skip, ...r.notes].join(" ");
+}
+
+/** Inflates gzip bytes; bytes without the gzip mark are returned as they are. */
+export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  const s = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+
+/** Base64 to bytes (whitespace allowed). */
+export function fromBase64(b64: string): Uint8Array {
+  const s = atob(b64.replace(/\s+/g, ""));
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+/** "png" or "jpg" by the bytes' signature; null for anything else. */
+export function imageExt(b: Uint8Array): "png" | "jpg" | null {
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png";
+  if (b[0] === 0xff && b[1] === 0xd8) return "jpg";
+  return null;
+}
+
+/** Adds a picture to a page (centre-based item); returns false when the bytes aren't PNG or JPEG. */
+export async function addPicture(doc: NoteDoc, files: Map<string, Uint8Array>, page: number, bytes: Uint8Array, r: { x: number; y: number; w: number; h: number }, layer?: string): Promise<boolean> {
+  const ext = imageExt(bytes);
+  if (!ext || r.w <= 0 || r.h <= 0) return false;
+  const asset = await sha256(bytes);
+  files.set(`assets/${asset}.${ext}`, bytes);
+  doc.addItem(page, { kind: "image", asset, ext, x: r.x + r.w / 2, y: r.y + r.h / 2, w: r.w, h: r.h, rot: 0, opacity: 1, layer });
+  return true;
+}
+
+/** Adds a one-style text box whose top-left is (x, y); size in world units. */
+export function addText(doc: NoteDoc, page: number, text: string, o: { x: number; y: number; size: number; color: string; font?: string; layer?: string; w?: number }) {
+  const lines = text.split("\n");
+  const w = o.w ?? Math.max(40, Math.max(...lines.map((l) => l.length)) * o.size * 0.55);
+  const h = lines.length * o.size * 1.3;
+  const f = (o.font ?? "").toLowerCase();
+  const font = /mono|courier|consol/.test(f) ? "mono" : /serif|times|georgia/.test(f) && !/sans/.test(f) ? "serif" : "sans";
+  doc.addItem(page, { kind: "text", text, style: { font, size: o.size, color: o.color, align: "left", bold: false, italic: false }, x: o.x + w / 2, y: o.y + h / 2, w, h, rot: 0, opacity: 1, layer: o.layer });
 }
