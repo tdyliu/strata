@@ -5,7 +5,9 @@
   import type { NoteDoc } from "$lib/doc/note";
   import { PAPER_COLORS, PAPER_LABELS, pageSize, type PaperKind, type Setup } from "$lib/doc/paper";
   import TemplateCards from "./TemplateCards.svelte";
-  import { TILE, textureTile, textures } from "$lib/doc/textures";
+  import { TILE, isFlippable, textureTile, textures } from "$lib/doc/textures";
+  import { readBg } from "$lib/doc/background";
+  import { theme } from "$lib/theme/apply.svelte";
   import PageStyle from "./PageStyle.svelte";
   import { drawPage, pageThumb } from "$lib/doc/thumbs";
   import type { LibNote } from "$lib/doc/io";
@@ -78,8 +80,15 @@
     Object.values(thumbs).forEach(URL.revokeObjectURL);
   });
 
+  /** Pages whose thumbnail shows flipped in dark theme ("None" paper, nothing under the ink). */
+  let flips = $state(new Set<string>());
+  const flipping = $derived(darkPages && theme.dark);
+
   async function refreshThumbs() {
     const s = doc.setup;
+    const f = new Set<string>();
+    for (const page of doc.pages.toArray()) if (isFlippable(s.color, s.texture) && !readBg(page)) f.add(String(page.get("id")));
+    flips = f;
     for (const page of doc.pages.toArray()) {
       const id = String(page.get("id"));
       const png = await pageThumb(page, s); // cached per page until it changes
@@ -244,7 +253,7 @@
               onkeydown={(e) => key(e, i)}
               oncontextmenu={(e) => (e.preventDefault(), toggle(i))}
             >
-              {#if thumbs[id]}<img src={thumbs[id]} alt="" draggable="false" />{/if}
+              {#if thumbs[id]}<img src={thumbs[id]} alt="" draggable="false" class:flip={flipping && flips.has(id)} />{/if}
             </button>
             <span class="num">{i + 1}</span>
             <button class="check" aria-label="Select page {i + 1}" aria-pressed={selected.includes(i)} onclick={() => toggle(i)}>
@@ -619,6 +628,10 @@
     content: "";
     position: absolute;
     inset: -7px;
+  }
+  /* Dark pages: lightness flipped, hue kept (close to ink/flip.ts). */
+  img.flip {
+    filter: invert(1) hue-rotate(180deg);
   }
   .swatch.none {
     background: linear-gradient(to top right, transparent calc(50% - 1px), var(--danger) calc(50% - 1px), var(--danger) calc(50% + 1px), transparent calc(50% + 1px)), #ffffff;

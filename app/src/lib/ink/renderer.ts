@@ -9,6 +9,7 @@ import { IDENTITY, screenBounds, viewMatrix, type View } from "./camera";
 import type { Rect } from "../doc/paper";
 import type { ItemBackend, ObjectDraw } from "../items/backend";
 import { ruleColor, type Template } from "../doc/templates";
+import { blendFor, flipInk } from "./flip";
 
 export interface DrawItem {
   stamps: Float32Array;
@@ -28,6 +29,8 @@ export interface DrawItem {
   opacity?: number;
   /** Widest stamp radius, world units; enables level of detail when set. */
   reach?: number;
+  /** On a dark ("flipped") page: shown with flipped lightness, highlighters screen (ink/flip.ts). */
+  flip?: boolean;
 }
 
 /** A run of items composited together: one layer of one page. */
@@ -51,12 +54,16 @@ export interface PageDraw {
   bg?: ImageBitmap | null;
   /** Text highlights: world-space quads (8 numbers each), multiplied over the page. */
   marks?: { quads: number[]; color: string }[];
+  /** Dark theme over "None" paper: draw the paper dark (see setDark). */
+  flip?: boolean;
 }
 
 /** Highlight opacity: strong enough to see, light enough to read through. */
 const MARK_ALPHA = 0.35;
 
 /** Around and between pages. */
+/** Opacity gain for highlighters screened over dark pages (see blendFor). */
+const SCREEN_BOOST = 1.8;
 const DESK = [0xe3 / 255, 0xe7 / 255, 0xe4 / 255];
 const NO_CLIP: Rect = { x: -1e7, y: -1e7, w: 2e7, h: 2e7 };
 
@@ -400,6 +407,10 @@ export class Renderer implements ItemBackend {
   private selMat = viewMatrix(IDENTITY, 1);
   private cache = new WeakMap<Float32Array, { buf: WebGLBuffer; count: number }>();
   private colors = new Map<string, number[]>();
+  private flipped = new Map<string, number[]>();
+  /** Flipped pages' paper colour (the theme's paper) and the desk around pages. */
+  private darkPaper = "#1B2022";
+  private desk = DESK;
   /** Tip and grain PNGs by sha, kept so textures survive a context restore. */
   private textures = new Map<string, WebGLTexture | "loading" | "missing">();
   /** Called when an image tip or grain finishes loading, so the caller can rebuild the layer. */
@@ -647,7 +658,7 @@ export class Renderer implements ItemBackend {
   }
 
   private backdropOf(pages: PageDraw[]): number[] {
-    return pages[0]?.unbounded ? this.rgb(pages[0].color) : DESK;
+    return pages[0]?.unbounded ? this.rgb(pages[0].flip ? this.darkPaper : pages[0].color) : this.desk;
   }
 
   /** The steps of a full rebuild, each drawing into whatever `layer` is when it runs. */
@@ -784,8 +795,9 @@ export class Renderer implements ItemBackend {
     gl.uniformMatrix3fv(u.uView, false, this.mat);
     gl.uniformMatrix3fv(u.uInv, false, this.inv);
     gl.uniform2f(u.uSize, this.w, this.h);
-    gl.uniform3fv(u.uPaper, this.rgb(pg.color));
-    gl.uniform3fv(u.uInk, this.rgb(ruleColor(pg.color)));
+    const paper = pg.flip ? this.darkPaper : pg.color;
+    gl.uniform3fv(u.uPaper, this.rgb(paper));
+    gl.uniform3fv(u.uInk, this.rgb(ruleColor(paper)));
     gl.uniform1f(u.uScale, this.view.scale * this.dpr);
     gl.uniform1f(u.uPx, this.dpr);
     gl.uniform2f(u.uRule, t.rule?.every ?? 0, t.rule?.top ?? 0);
@@ -1019,7 +1031,7 @@ export class Renderer implements ItemBackend {
     gl.uniform1f(s.u.uXs, xs);
     const c = it.clip ?? NO_CLIP;
     gl.uniform4f(s.u.uClip, c.x, c.y, c.x + c.w, c.y + c.h);
-    gl.uniform3fv(s.u.uColor, this.rgb(it.color));
+    gl.uniform3fv(s.u.uColor, this.rgbFor(it.color, it.flip));
     const grainTex = this.brushTexture(def.grain.image);
     gl.uniform4f(s.u.uGrain, def.grain.strength, def.grain.scale, def.grain.mode === "stamped" ? 1 : 0, grainTex ? 1 : 0);
     gl.activeTexture(gl.TEXTURE1);
@@ -1050,15 +1062,17 @@ export class Renderer implements ItemBackend {
     gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.fbo : null);
     gl.blendEquation(gl.FUNC_ADD);
     // A translucent layer's group starts transparent, where multiply would erase the stroke: draw it normally there.
-    if (def.blend === "multiply" && dst !== this.group) gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
-    else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const [bs, bd] = blendFor(def.blend, !!it.flip, dst === this.group);
+    gl.blendFunc(gl[bs], gl[bd]);
     const cp = this.composite;
     gl.bindVertexArray(null);
     gl.useProgram(cp.p);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.scratch.tex);
     gl.uniform1i(cp.u.uCov, 0);
-    gl.uniform1f(cp.u.uOpacity, def.opacity * (it.opacity ?? 1));
+    // Screened highlights read fainter on dark paper than multiplied ones on light: strengthen them.
+    const boost = it.flip && bs === "ONE" && bd === "ONE_MINUS_SRC_COLOR" ? SCREEN_BOOST : 1;
+    gl.uniform1f(cp.u.uOpacity, Math.min(1, def.opacity * (it.opacity ?? 1) * boost));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -1086,6 +1100,19 @@ export class Renderer implements ItemBackend {
     gl.bufferData(gl.ARRAY_BUFFER, it.stamps.subarray(0, it.count * STAMP_STRIDE), gl.STATIC_DRAW);
     this.cache.set(it.stamps, { buf, count: it.count });
     return buf;
+  }
+
+  /** Colours for dark theme: flipped pages' paper, and the desk around pages. Redraw after. */
+  setDark(paper: string, desk: string) {
+    this.darkPaper = paper;
+    this.desk = this.rgb(desk);
+  }
+
+  private rgbFor(hex: string, flip?: boolean): number[] {
+    if (!flip) return this.rgb(hex);
+    let c = this.flipped.get(hex);
+    if (!c) this.flipped.set(hex, (c = this.rgb(flipInk(hex))));
+    return c;
   }
 
   private rgb(hex: string): number[] {

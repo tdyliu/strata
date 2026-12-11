@@ -59,6 +59,7 @@
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, brushTool, type EngineState } from "$lib/ink/engine";
   import { places } from "$lib/doc/places";
+  import { theme } from "$lib/theme/apply.svelte";
 
   const PRESSURE_KEY = "strata.pressure";
 
@@ -317,6 +318,12 @@
     const def = brushes.def;
     if (!engine || !def) return;
     engine.set({ brush: $state.snapshot(def), size: Math.min(def.size.max, Math.max(def.size.min, engine.size)) });
+  });
+  // Dark theme: "None" pages show dark with flipped ink, the desk follows the theme.
+  $effect(() => {
+    const on = theme.dark && library.prefs.darkPages;
+    const t = theme.tokens;
+    engine?.setDarkPages(on, t.paper, t.desk);
   });
   // Remember where the open note is viewed, half a second after it stops moving.
   $effect(() => {

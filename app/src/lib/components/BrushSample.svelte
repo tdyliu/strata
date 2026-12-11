@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { BrushDef } from "$lib/brush/def";
+  import { theme } from "$lib/theme/apply.svelte";
+  import { flipInk } from "$lib/ink/flip";
   import { STAMP_STRIDE, emitAll } from "$lib/brush/emitter";
   import { compile, type PressureSpec } from "$lib/ink/pressure";
 
@@ -17,7 +19,8 @@
   // Parents pass these through getters on state that changes every frame while the view moves;
   // deriveds only notify when the value itself changes, so the sample isn't redrawn per frame.
   const bDef = $derived(def);
-  const bColor = $derived(color);
+  // On dark chrome, ink shows as it would on a dark page (lightness flipped).
+  const bColor = $derived(theme.dark ? flipInk(color) : color);
   const bSize = $derived(size);
   const bPressure = $derived(pressure);
 
