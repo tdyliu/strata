@@ -7,7 +7,7 @@
 import { NoteDoc } from "../doc/note";
 import type { PaperKind } from "../doc/paper";
 import type { Stroke } from "../ink/stroke";
-import { addText, gunzip, report, strokeFrom, type ImportReport } from "./map";
+import { addText, gunzip, headText, report, strokeFrom, type ImportReport } from "./map";
 import { registerImporter } from "./registry";
 
 type J = Record<string, unknown>;
@@ -49,7 +49,8 @@ export async function importRnote(bytes: Uint8Array): Promise<{ doc: NoteDoc; fi
     throw new Error("This isn't an Rnote file, or it is damaged (rnote).");
   }
   const ver = String(wrap.version ?? "").split(".").map(Number);
-  if (!(ver[0] === 0 && ver[1] >= 5)) throw new Error(`This file is from a newer Rnote (${wrap.version}) than Strata can read.`);
+  if (!Number.isFinite(ver[0]) || !Number.isFinite(ver[1]) || (ver[0] === 0 && ver[1] < 5)) throw new Error("This isn't an Rnote file Strata can read (rnote).");
+  if (ver[0] !== 0) throw new Error(`This file is from a newer Rnote (${wrap.version}) than Strata can read.`);
   const snap = obj(obj(wrap.data).engine_snapshot);
   const docJ = obj(snap.document);
   const cfg = obj(docJ.config);
@@ -61,7 +62,8 @@ export async function importRnote(bytes: Uint8Array): Promise<{ doc: NoteDoc; fi
   const h = num(fmt.height, 1587);
   const template = PATTERNS[String(bg.pattern)] ?? "blank";
   const fixed = paper === "custom";
-  const pageCount = fixed ? Math.max(1, Math.round(num(docJ.height, h) / h)) : 1;
+  if (!(w >= 1 && w <= 30000 && h >= 1 && h <= 30000)) throw new Error("The Rnote file is damaged (rnote): bad page size.");
+  const pageCount = fixed ? Math.min(2000, Math.max(1, Math.round(num(docJ.height, h) / h))) : 1;
   const doc = NoteDoc.create({ paper, w, h, color: bg.color ? rgb(bg.color) : "#FFFFFF", template });
   for (let i = 1; i < pageCount; i++) doc.addPage(i, template);
   const rep: ImportReport = { pages: pageCount, skipped: 0, notes: [] };
@@ -106,4 +108,4 @@ export async function importRnote(bytes: Uint8Array): Promise<{ doc: NoteDoc; fi
   return { doc, files: new Map(), notice: report(rep) };
 }
 
-registerImporter({ id: "rnote", label: "Rnote", exts: ["rnote"], run: (b) => importRnote(b) });
+registerImporter({ id: "rnote", label: "Rnote", exts: ["rnote"], run: (b) => importRnote(b), sniff: async (b) => b[0] === 0x1f && /^\s*\{\s*"version"/.test(await headText(b)) });

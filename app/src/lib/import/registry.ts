@@ -12,6 +12,8 @@ export interface Importer {
   exts: string[];
   /** The note; throws with a short reason when the file can't be read. */
   run(bytes: Uint8Array, name: string, ctx: { template: string }): Promise<Imported>;
+  /** Whether bytes are this format, for paths without an extension (Android content URIs). */
+  sniff?(bytes: Uint8Array): Promise<boolean>;
 }
 
 const registry: Importer[] = [];
@@ -34,4 +36,17 @@ export function importerFor(path: string): Importer | null {
 /** Everything the Import picker accepts. */
 export function IMPORT_EXTS(): string[] {
   return ["strata", "pdf", ...registry.flatMap((i) => i.exts)];
+}
+
+/** The importer whose format the bytes are in, or null. */
+export async function importerForBytes(bytes: Uint8Array): Promise<Importer | null> {
+  for (const i of registry) if (i.sniff && (await i.sniff(bytes).catch(() => false))) return i;
+  return null;
+}
+
+/** "C:\\notes\\Lecture.rnote" -> "Lecture": the title an imported note takes. */
+export function importTitle(path: string, exts: string[]): string {
+  const name = decodeURIComponent(path.split(/[\\/]/).pop() ?? path);
+  const ext = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase();
+  return (ext && exts.includes(ext) ? name.slice(0, -ext.length - 1) : name).trim() || "Untitled";
 }

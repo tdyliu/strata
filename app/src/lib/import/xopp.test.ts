@@ -74,3 +74,13 @@ describe("Xournal++ import", () => {
     await expect(imp.run(good.slice(0, 20), "a", { template: "blank" })).rejects.toThrow(/xopp|Xournal/i);
   });
 });
+
+describe("Xournal++ hostile input", () => {
+  it("rejects pages without a size", async () => {
+    await expect(run(`<xournal><page><layer/></page></xournal>`)).rejects.toThrow(/damaged/);
+  });
+  it("skips a picture with bad base64 instead of failing", async () => {
+    const { notice } = await run(XOPP(PAGE(`<image left="0" top="0" right="10" bottom="10">!!!not base64!!!</image>`)));
+    expect(notice).toContain("skipped 1 item");
+  });
+});

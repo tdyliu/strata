@@ -50,3 +50,19 @@ describe("Saber import", () => {
     await expect(importerFor("a.sbn2")!.run(new TextEncoder().encode("hello"), "a", { template: "blank" })).rejects.toThrow(/sbn2|Saber/);
   });
 });
+
+describe("readBson on hostile input", () => {
+  it("rejects a negative string length instead of looping", () => {
+    const b = new Uint8Array([0x10, 0, 0, 0, 0x02, 0x00, 0xfa, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0]);
+    expect(() => readBson(b)).toThrow();
+  });
+  it("rejects a negative binary length", () => {
+    const b = new Uint8Array([0x10, 0, 0, 0, 0x05, 0x00, 0xfa, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0]);
+    expect(() => readBson(b)).toThrow();
+  });
+  it("ignores a __proto__ key", () => {
+    const o = readBson(bson({ ["__proto__"]: { z: 1 } } as never));
+    expect(Object.getPrototypeOf(o) === Object.prototype || Object.getPrototypeOf(o) === null).toBe(true);
+    expect((o as Record<string, unknown>).z).toBeUndefined();
+  });
+});

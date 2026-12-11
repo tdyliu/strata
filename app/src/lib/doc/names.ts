@@ -13,3 +13,6 @@ export function canReplace(title: string, openPaths: string[]): boolean {
   const name = safeName(title).toLowerCase();
   return !openPaths.some((p) => stem(p) === name);
 }
+
+/** "Untitled", "Untitled 2": the names new notes get, which "replace" never acts on. */
+export const isDefaultTitle = (title: string) => /^Untitled( \d+)?$/.test(title.trim());

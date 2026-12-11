@@ -42,3 +42,8 @@ export function blendFor(blend: "normal" | "multiply", flip: boolean, groupStart
   if (blend !== "multiply" || groupStart) return ["ONE", "ONE_MINUS_SRC_ALPHA"];
   return flip ? ["ONE", "ONE_MINUS_SRC_COLOR"] : ["DST_COLOR", "ONE_MINUS_SRC_ALPHA"];
 }
+
+/** The colour a stroke draws in: flipped on dark pages, except highlighters (screening lightens them). */
+export function inkColor(color: string, flip: boolean, blend: "normal" | "multiply"): string {
+  return flip && blend !== "multiply" ? flipInk(color) : color;
+}

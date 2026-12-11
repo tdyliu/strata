@@ -1062,7 +1062,7 @@ export class Renderer implements ItemBackend {
     gl.uniform1f(s.u.uXs, xs);
     const c = it.clip ?? NO_CLIP;
     gl.uniform4f(s.u.uClip, c.x, c.y, c.x + c.w, c.y + c.h);
-    gl.uniform3fv(s.u.uColor, this.rgbFor(it.color, it.flip));
+    gl.uniform3fv(s.u.uColor, this.rgbFor(it.color, it.flip && def.blend !== "multiply"));
     const grainTex = this.brushTexture(def.grain.image);
     gl.uniform4f(s.u.uGrain, def.grain.strength, def.grain.scale, def.grain.mode === "stamped" ? 1 : 0, grainTex ? 1 : 0);
     gl.activeTexture(gl.TEXTURE1);

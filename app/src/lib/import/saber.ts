@@ -74,4 +74,10 @@ export async function importSaber(bytes: Uint8Array): Promise<{ doc: NoteDoc; fi
   return { doc, files: new Map(), notice: report(rep) };
 }
 
-registerImporter({ id: "sbn2", label: "Saber", exts: ["sbn2"], run: (b) => importSaber(b) });
+registerImporter({ id: "sbn2", label: "Saber", exts: ["sbn2"], run: (b) => importSaber(b), sniff: async (b) => {
+    try {
+      return Array.isArray(readBson(b).z);
+    } catch {
+      return false;
+    }
+  } });

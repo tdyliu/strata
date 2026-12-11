@@ -4,7 +4,7 @@
  */
 import { NoteDoc } from "../doc/note";
 import type { Stroke } from "../ink/stroke";
-import { addPicture, addText, fromBase64, gunzip, hexColor, report, strokeFrom, widthsToPressure, type ImportReport, type Tool } from "./map";
+import { addPicture, addText, headText, fromBase64, gunzip, hexColor, report, strokeFrom, widthsToPressure, type ImportReport, type Tool } from "./map";
 import { registerImporter } from "./registry";
 import { parseXml, type XmlNode } from "./xml";
 
@@ -48,10 +48,12 @@ export async function importXopp(bytes: Uint8Array): Promise<{ doc: NoteDoc; fil
   const bgOf = (p: XmlNode) => p.children.find((c) => c.name === "background");
   const first = pages[0];
   const bg0 = bgOf(first);
+  const [pw, ph] = [Number(first.attrs.width), Number(first.attrs.height)];
+  if (!(pw > 0 && ph > 0 && pw < 30000 && ph < 30000)) throw new Error("The Xournal++ file is damaged (xopp): a page has no size.");
   const doc = NoteDoc.create({
     paper: "custom",
-    w: Number(first.attrs.width) * PX,
-    h: Number(first.attrs.height) * PX,
+    w: pw * PX,
+    h: ph * PX,
     color: bg0?.attrs.type === "solid" && bg0.attrs.color ? hexColor(bg0.attrs.color).color : "#FFFFFF",
     template: TEMPLATES[bg0?.attrs.style ?? ""] ?? "blank",
   });
@@ -83,7 +85,13 @@ export async function importXopp(bytes: Uint8Array): Promise<{ doc: NoteDoc; fil
           addText(doc, i, el.text, { x: Number(el.attrs.x) * PX, y: Number(el.attrs.y) * PX, size: Number(el.attrs.size || 12) * PX, color: hexColor(el.attrs.color ?? "#000000ff").color, font: el.attrs.font, layer });
         } else if (el.name === "image") {
           const [l, t, r, b] = ["left", "top", "right", "bottom"].map((k) => Number(el.attrs[k]) * PX);
-          const ok = await addPicture(doc, files, i, fromBase64(el.text), { x: l, y: t, w: r - l, h: b - t }, layer);
+          let bytes: Uint8Array | null = null;
+          try {
+            bytes = fromBase64(el.text);
+          } catch {
+            /* counted as skipped below */
+          }
+          const ok = !!bytes && (await addPicture(doc, files, i, bytes, { x: l, y: t, w: r - l, h: b - t }, layer));
           if (!ok) rep.skipped++;
         } else rep.skipped++;
       }
@@ -96,4 +104,4 @@ export async function importXopp(bytes: Uint8Array): Promise<{ doc: NoteDoc; fil
   return { doc, files, notice: report(rep) };
 }
 
-registerImporter({ id: "xopp", label: "Xournal++", exts: ["xopp", "xoj"], run: (b) => importXopp(b) });
+registerImporter({ id: "xopp", label: "Xournal++", exts: ["xopp", "xoj"], run: (b) => importXopp(b), sniff: async (b) => /<xournal[\s>]/.test(await headText(b)) });

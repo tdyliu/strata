@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blendFor, flipInk, hsl } from "./flip";
+import { blendFor, flipInk, hsl, inkColor } from "./flip";
 
 describe("flipInk", () => {
   it("swaps black and white", () => {
@@ -30,5 +30,13 @@ describe("blendFor", () => {
   it("draws normally at a translucent layer's empty start", () => {
     expect(blendFor("multiply", true, true)).toEqual(["ONE", "ONE_MINUS_SRC_ALPHA"]);
     expect(blendFor("multiply", false, true)).toEqual(["ONE", "ONE_MINUS_SRC_ALPHA"]);
+  });
+});
+
+describe("inkColor", () => {
+  it("flips pen ink but keeps highlighter colour (screening handles dark paper)", () => {
+    expect(inkColor("#000000", true, "normal")).not.toBe("#000000");
+    expect(inkColor("#F2D43A", true, "multiply")).toBe("#F2D43A");
+    expect(inkColor("#000000", false, "normal")).toBe("#000000");
   });
 });

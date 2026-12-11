@@ -24,7 +24,7 @@ export function brushFor(tool: Tool): BrushDef {
 
 /** Per-point widths as one size (the widest) and pressures relative to it. */
 export function widthsToPressure(widths: number[]): { size: number; pressures: number[] } {
-  const size = Math.max(...widths);
+  const size = widths.reduce((a, b) => Math.max(a, b), -Infinity);
   return { size, pressures: widths.map((w) => (size > 0 ? w / size : 1)) };
 }
 
@@ -103,4 +103,15 @@ export function addText(doc: NoteDoc, page: number, text: string, o: { x: number
   const f = (o.font ?? "").toLowerCase();
   const font = /mono|courier|consol/.test(f) ? "mono" : /serif|times|georgia/.test(f) && !/sans/.test(f) ? "serif" : "sans";
   doc.addItem(page, { kind: "text", text, style: { font, size: o.size, color: o.color, align: "left", bold: false, italic: false }, x: o.x + w / 2, y: o.y + h / 2, w, h, rot: 0, opacity: 1, layer: o.layer });
+}
+
+/** The first characters of (possibly gzipped) bytes, for format sniffing. */
+export async function headText(bytes: Uint8Array, n = 512): Promise<string> {
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const r = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+    const { value } = await r.read();
+    void r.cancel().catch(() => {});
+    return new TextDecoder().decode((value ?? new Uint8Array()).slice(0, n));
+  }
+  return new TextDecoder().decode(bytes.slice(0, n));
 }

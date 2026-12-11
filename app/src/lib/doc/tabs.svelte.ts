@@ -1,6 +1,6 @@
-import { IMPORT_EXTS, importerFor, type Importer } from "../import/registry";
+import { IMPORT_EXTS, importTitle, importerFor, importerForBytes, type Importer } from "../import/registry";
 import "../import/builtins";
-import { canReplace } from "./names";
+import { canReplace, isDefaultTitle } from "./names";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { referencedAssets } from "../items/intake";
 import type { View } from "../ink/camera";
@@ -104,7 +104,7 @@ export class Tabs {
 
   /** Replace only when no other open tab holds a note by that name: never bin a file someone has open. */
   private mayReplace(tab: Tab): boolean {
-    if (this.sameName !== "replace") return false;
+    if (this.sameName !== "replace" || isDefaultTitle(tab.title)) return false;
     return canReplace(tab.title, this.list.flatMap((t) => (t !== tab && t.path ? [t.path] : [])));
   }
 
@@ -301,15 +301,21 @@ export class Tabs {
           await this.openPdf(path, bytes);
           continue;
         }
+        const sniffed = bytes && path.startsWith("content:") ? await importerForBytes(bytes) : null;
+        if (bytes && sniffed) {
+          await this.importFile(path, sniffed, bytes);
+          continue;
+        }
         const f = await io.readNote(path);
         const title = path.startsWith("content:") && f.manifest.title ? f.manifest.title : io.titleFromPath(path);
         this.add(NoteDoc.load(f.doc), { path, title, files: f.files, ...io.identityOf(f.manifest) });
         this.remember(path);
       } catch (e) {
         this.forget(path);
-        // The note can't be shown, so report on the active tab rather than a modal.
-        const t = this.active ?? this.newNote();
-        t.error = `Couldn't open ${io.titleFromPath(path)}: ${e}`;
+        // The note can't be shown: report it (library or active tab), never in a new empty tab.
+        const msg = `Couldn't open ${io.titleFromPath(path)}: ${e}`;
+        if (this.onerror) this.onerror(msg);
+        else if (this.active) this.active.error = msg;
       }
     }
   }
@@ -318,10 +324,10 @@ export class Tabs {
   onerror: ((msg: string) => void) | null = null;
 
   /** Another app's note opens as a new, unsaved note; a file that can't be read opens nothing. */
-  private async importFile(path: string, importer: Importer) {
-    const title = io.titleFromPath(path);
+  private async importFile(path: string, importer: Importer, read?: Uint8Array) {
+    const title = importTitle(path, importer.exts);
     try {
-      const { doc, files, notice } = await importer.run(await io.readBytes(path), title, { template: this.templateFor(null) });
+      const { doc, files, notice } = await importer.run(read ?? (await io.readBytes(path)), title, { template: this.templateFor(null) });
       this.add(doc, { title, files, notice: notice ?? "" });
     } catch (e) {
       const msg = `Couldn't import ${title}: ${e instanceof Error ? e.message : e}`;

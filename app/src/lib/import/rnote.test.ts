@@ -66,3 +66,14 @@ describe("Rnote import", () => {
     await expect(importerFor("a.rnote")!.run(good.slice(0, 15), "a", { template: "blank" })).rejects.toThrow(/rnote|Rnote/);
   });
 });
+
+describe("Rnote hostile input", () => {
+  it("rejects a zero page height instead of making endless pages", async () => {
+    const j = JSON.parse(file("fixed_size", []));
+    j.data.engine_snapshot.document.config.format.height = 0;
+    await expect(run(JSON.stringify(j))).rejects.toThrow(/damaged/);
+  });
+  it("calls gzipped JSON without a version not an Rnote file", async () => {
+    await expect(run(JSON.stringify({ hello: 1 }))).rejects.toThrow(/isn't an Rnote/);
+  });
+});

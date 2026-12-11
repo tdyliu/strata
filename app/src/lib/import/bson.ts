@@ -19,7 +19,7 @@ export function readBson(bytes: Uint8Array): Record<string, BsonValue> {
     const len = v.getInt32(at, true);
     if (len < 5 || at + len > bytes.length || bytes[at + len - 1] !== 0) throw new Error("bad BSON length");
     const stop = at + len - 1;
-    const out: Record<string, BsonValue> = {};
+    const out: Record<string, BsonValue> = Object.create(null);
     let p = at + 4;
     while (p < stop) {
       const type = bytes[p++];
@@ -31,16 +31,18 @@ export function readBson(bytes: Uint8Array): Record<string, BsonValue> {
         case 0x02: {
           need(p, 4);
           const n = v.getInt32(p, true);
+          if (n < 1) throw new Error("bad BSON string length");
           need(p + 4, n);
           val = dec.decode(bytes.subarray(p + 4, p + 4 + n - 1));
           p += 4 + n;
           break;
         }
         case 0x03:
-        case 0x04: { const [d, e] = doc(p, type === 0x04); val = d; p = e; break; }
+        case 0x04: { const [d, e] = doc(p, type === 0x04); if (e > stop) throw new Error("BSON child runs past its parent"); val = d; p = e; break; }
         case 0x05: {
           need(p, 5);
           const n = v.getInt32(p, true);
+          if (n < 0) throw new Error("bad BSON binary length");
           need(p + 5, n);
           val = bytes.slice(p + 5, p + 5 + n);
           p += 5 + n;
@@ -53,7 +55,7 @@ export function readBson(bytes: Uint8Array): Record<string, BsonValue> {
         case 0x12: need(p, 8); val = Number(v.getBigInt64(p, true)); p += 8; break;
         default: throw new Error(`unknown BSON type ${type}`);
       }
-      out[name] = val;
+      if (name !== "__proto__") out[name] = val;
     }
     return [array ? Object.keys(out).map((k) => out[k]) : out, at + len];
   };
