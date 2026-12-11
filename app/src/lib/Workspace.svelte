@@ -11,6 +11,7 @@
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
   import { ColorStore, INKS } from "$lib/color.svelte";
   import { RAIL_MAX, RAIL_MIN, RAIL_SCALE, endPreview, holdZoom, liveSizes, previewSize } from "$lib/doc/library.svelte";
+  import Welcome from "$lib/components/Welcome.svelte";
   import Settings from "$lib/components/Settings.svelte";
   import ColorPicker from "$lib/components/ColorPicker.svelte";
   import ToolWheel from "$lib/components/ToolWheel.svelte";
@@ -661,6 +662,17 @@
   />
 {/if}
 
+{#if native && !solo && !library.prefs.welcomed}
+  <Welcome
+    onskip={() => library.setPref("welcomed", true)}
+    onimport={async () => {
+      const picked = await tabs.openWithDialog();
+      if (picked) library.setPref("welcomed", true);
+      return picked;
+    }}
+  />
+{/if}
+
 {#if error}
   <p class="error" role="alert">Drawing needs WebGL2, which this device didn't provide ({error}).</p>
 {/if}
@@ -1004,7 +1016,7 @@
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </header>
-      <Settings store={library} hold={false} onshortcuts={() => ((showSettings = false), (showShortcuts = true))} />
+      <Settings store={library} hold={false} onshortcuts={() => ((showSettings = false), (showShortcuts = true))} onwelcome={() => ((showSettings = false), (showLibrary = true), library.setPref("welcomed", false))} />
     </div>
   {/if}
   {#if showLayers && s}

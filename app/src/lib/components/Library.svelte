@@ -238,7 +238,10 @@
               >
             </fieldset>
           {/if}
-          <Settings {store} onshortcuts={onshortcuts && (() => ((showMore = false), onshortcuts!()))} />
+          {#if native}
+            <button class="menu-item" onclick={() => ((showMore = false), void tabs.openWithDialog())}>Import…</button>
+          {/if}
+          <Settings {store} onshortcuts={onshortcuts && (() => ((showMore = false), onshortcuts!()))} onwelcome={() => ((showMore = false), store.setPref("welcomed", false))} />
         </div>
       {/if}
     </div>
@@ -871,7 +874,8 @@
     min-width: 260px;
     gap: 8px;
   }
-  .menu button[role="menuitem"] {
+  .menu button[role="menuitem"],
+  .menu .menu-item {
     min-height: 44px;
     padding: 0 12px;
     border: 0;
@@ -879,7 +883,8 @@
     background: transparent;
     text-align: left;
   }
-  .menu button[role="menuitem"]:hover {
+  .menu button[role="menuitem"]:hover,
+  .menu .menu-item:hover {
     background: var(--film);
   }
   .menu .danger {

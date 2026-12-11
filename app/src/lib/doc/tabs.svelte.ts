@@ -1,4 +1,4 @@
-import { importerFor, type Importer } from "../import/registry";
+import { IMPORT_EXTS, importerFor, type Importer } from "../import/registry";
 import "../import/builtins";
 import { canReplace } from "./names";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -40,7 +40,8 @@ const AUTOSAVE_KEY = "strata.autosave";
 /** Paths of the tabs open at the end of the last session, for the "resume" start option. */
 const SESSION_KEY = "strata.session";
 const FILTERS = [{ name: "Strata note", extensions: ["strata"] }];
-const OPEN_FILTERS = [{ name: "Notes and PDFs", extensions: ["strata", "pdf"] }, ...FILTERS, { name: "PDF", extensions: ["pdf"] }];
+/** Built when the picker opens, so importers registered later (plugins) are offered too. */
+const openFilters = () => [{ name: "Notes, PDFs and other apps' notes", extensions: IMPORT_EXTS() }, ...FILTERS, { name: "PDF", extensions: ["pdf"] }];
 
 /** A PDF by name, or (for content URIs, which have none) by its first bytes. */
 export function isPdf(path: string, head?: Uint8Array): boolean {
@@ -383,9 +384,11 @@ export class Tabs {
     }
   }
 
-  async openWithDialog() {
-    const picked = await openDialog({ multiple: true, filters: OPEN_FILTERS });
+  /** Opens or imports picked files; false when the picker was cancelled. */
+  async openWithDialog(): Promise<boolean> {
+    const picked = await openDialog({ multiple: true, filters: openFilters() });
     if (picked) await this.openPaths(picked);
+    return !!picked;
   }
 
   /** Notes recovered from a session that ended with unsaved, untitled work. */
