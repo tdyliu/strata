@@ -64,11 +64,12 @@ function selfTest(dev: GPUDevice): boolean {
       r.release();
     }
   };
-  const glCanvas = document.createElement("canvas");
-  const gl = new WebGl2Gpu(glCanvas, { desynchronized: false });
-  const wgCanvas = document.createElement("canvas");
+  let gl: WebGl2Gpu | null = null;
   let wg: WebGpuGpu | null = null;
   try {
+    const glCanvas = document.createElement("canvas");
+    const wgCanvas = document.createElement("canvas");
+    gl = new WebGl2Gpu(glCanvas, { desynchronized: false });
     const a = draw(gl, glCanvas);
     wg = new WebGpuGpu(wgCanvas, dev);
     const b = draw(wg, wgCanvas);
@@ -77,7 +78,7 @@ function selfTest(dev: GPUDevice): boolean {
     console.warn("WebGPU self-test failed:", e);
     return false;
   } finally {
-    gl.destroy();
+    gl?.destroy();
     wg?.destroy(); // unconfigures the canvas only: the device is shared
   }
 }
