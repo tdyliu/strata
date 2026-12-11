@@ -18,8 +18,8 @@ describe("readBson", () => {
 });
 
 describe("Saber import", () => {
-  const note = (strokes: unknown[], extra: Record<string, unknown> = {}) =>
-    bson({ v: 19, ni: 0, b: 0xfffffbf0, p: "lined", l: 40, lt: 3, z: [{ w: 1000, h: 1400, s: strokes, ...extra }], c: 0 });
+  const note = (strokes: object[], extra: object = {}) =>
+    bson({ v: 19, ni: 0, b: 0xfffffbf0, p: "lined", l: 40, lt: 3, z: [{ w: 1000, h: 1400, s: strokes, ...extra } as never], c: 0 });
 
   it("imports a page with a stroke, its colour and pressure", async () => {
     const b = note([{ shape: null, p: [pt(10, 10, 0.2), pt(50, 60, 1)], i: 0, ty: "fountainPen", pe: true, c: 0xff1e3a8a, s: 6 }]);

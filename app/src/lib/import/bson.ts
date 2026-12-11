@@ -92,7 +92,10 @@ export function writeBsonForTest(o: Record<string, In>): Uint8Array {
           const s = enc.encode(val);
           (u8(0x02), name(), i32(s.length + 1), u8(...s, 0));
         } else if (Array.isArray(val)) (u8(0x04), name(), write(val));
-        else if (typeof val === "object" && "$binary" in val) (u8(0x05), name(), i32(val.$binary.length), u8(0), u8(...val.$binary));
+        else if (typeof val === "object" && "$binary" in val) {
+          const b = (val as { $binary: Uint8Array }).$binary;
+          (u8(0x05), name(), i32(b.length), u8(0), u8(...b));
+        }
         else if (typeof val === "object" && "$int64" in val) (u8(0x12), name(), u8(...new Uint8Array(new BigInt64Array([val.$int64 as bigint]).buffer)));
         else (u8(0x03), name(), write(val as Record<string, In>));
       }
