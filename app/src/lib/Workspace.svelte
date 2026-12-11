@@ -322,6 +322,11 @@
   $effect(() => {
     tabs.sameName = library.prefs.sameName;
   });
+  // Import errors show where the user is: on the library, or on the open note.
+  tabs.onerror = (msg) => {
+    if (showLibrary || !tabs.active) library.error = msg;
+    else tabs.active.error = msg;
+  };
   // Dark theme: "None" pages show dark with flipped ink, the desk follows the theme.
   $effect(() => {
     const on = theme.dark && library.prefs.darkPages;

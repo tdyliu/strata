@@ -1,3 +1,5 @@
+import { importerFor, type Importer } from "../import/registry";
+import "../import/builtins";
 import { canReplace } from "./names";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { referencedAssets } from "../items/intake";
@@ -284,6 +286,11 @@ export class Tabs {
         this.activate(open.id);
         continue;
       }
+      const importer = importerFor(path);
+      if (importer) {
+        await this.importFile(path, importer);
+        continue;
+      }
       try {
         const bytes = isPdf(path) || path.startsWith("content:") ? await io.readBytes(path) : null;
         if (bytes && isPdf(path, bytes)) {
@@ -300,6 +307,22 @@ export class Tabs {
         const t = this.active ?? this.newNote();
         t.error = `Couldn't open ${io.titleFromPath(path)}: ${e}`;
       }
+    }
+  }
+
+  /** Where import errors go (the library shows them); without it, on the active tab. */
+  onerror: ((msg: string) => void) | null = null;
+
+  /** Another app's note opens as a new, unsaved note; a file that can't be read opens nothing. */
+  private async importFile(path: string, importer: Importer) {
+    const title = io.titleFromPath(path);
+    try {
+      const { doc, files, notice } = await importer.run(await io.readBytes(path), title, { template: this.templateFor(null) });
+      this.add(doc, { title, files, notice: notice ?? "" });
+    } catch (e) {
+      const msg = `Couldn't import ${title}: ${e instanceof Error ? e.message : e}`;
+      if (this.onerror) this.onerror(msg);
+      else if (this.active) this.active.error = msg;
     }
   }
 
