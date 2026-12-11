@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.10.1 — Phase 10b: dark theme, paper, importing (2026-12-10)
+- Dark theme: Settings > Appearance > Theme (System, Light, Dark) and Dark shade (Dim, Dark, Black). No light flash at start; the desktop title bar follows.
+- Plain white pages turn dark in the dark theme, and their ink flips to stay readable ("Adjust page colour for dark theme", also in Page setup). Colours keep their hue, and highlighters stay bright. Exports and prints always use the real colours.
+- Paper colours like Samsung Notes: None, off-white, cream, legal yellow, pale blue, green, pink, grey, kraft brown, dark, and textured papers (crumpled, kraft, recycled, parchment, linen) that also export to PDF and SVG.
+- Import notes from Xournal++ (.xopp, .xoj), Saber (.sbn2) and Rnote (.rnote) as editable ink, with a short note on anything that couldn't come across. For GoodNotes, Samsung Notes, OneNote and Notability, the welcome screen explains how to export a PDF and bring it in. Library options > Import…
+- First start shows a welcome screen with Import files and Skip; "Show welcome again" at the bottom of Settings brings it back.
+- New note is a split button: tap for your default (Pages, set in Settings > Storage), the arrow or a long press for Pages or Canvas. Ctrl+Shift+N makes the other kind. Page setup can convert a note to Canvas or back to Pages.
+- Settings > Storage: what happens when a new note's name is taken (add a number, or replace the old note, which goes to the bin; a note open in another tab is never replaced). "When Strata opens" moved here from the library.
+
 ## v0.10.0 — Phase 10a: performance (2026-12-10)
 - Pages with 10,000 strokes and large infinite canvases pan and zoom at the display's full rate (120 Hz on the test laptop, up from about 70).
 - Erasing and undoing redraw only the spot that changed; on long notes they went from about a third of a second to a few milliseconds.

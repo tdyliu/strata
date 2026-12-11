@@ -45,7 +45,7 @@
 
 <svelte:window onpointerdown={(e) => open && !root?.contains(e.target as Node) && (open = false)} />
 
-<div class="split" class:compact bind:this={root}>
+<div class="split" class:compact bind:this={root} onfocusout={(e) => open && !root?.contains(e.relatedTarget as Node) && (open = false)}>
   <button
     class="main"
     aria-label={compact ? "New note" : undefined}
@@ -117,7 +117,7 @@
     padding: 0 8px;
   }
   .compact .arrow {
-    min-width: 28px;
+    min-width: 44px;
     padding: 0 4px;
     border-left: none;
   }

@@ -648,7 +648,7 @@
     border-radius: 50%;
     border: 3px solid var(--paper);
     background: var(--ink);
-    box-shadow: 0 0 0 1px var(--rule);
+    box-shadow: 0 0 0 1px var(--slate);
     position: relative;
   }
   .swatch::after {

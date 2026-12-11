@@ -7,11 +7,20 @@
 
   let skip: HTMLButtonElement | undefined = $state();
   $effect(() => skip?.focus());
+  /** Escape skips; Tab stays inside the dialog. */
+  function keys(e: KeyboardEvent) {
+    if (e.key === "Escape") return void (e.stopPropagation(), onskip());
+    if (e.key !== "Tab") return;
+    const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("button, summary")];
+    const [first, last] = [all[0], all[all.length - 1]];
+    if (e.shiftKey && document.activeElement === first) (e.preventDefault(), last.focus());
+    else if (!e.shiftKey && document.activeElement === last) (e.preventDefault(), first.focus());
+  }
   const native = $derived(importers().map((i) => i.label).join(", "));
 </script>
 
 <div class="scrim">
-  <div class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title" tabindex="-1" onkeydown={(e) => e.key === "Escape" && (e.stopPropagation(), onskip())}>
+  <div class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title" tabindex="-1" onkeydown={keys}>
     <button class="skip quiet" bind:this={skip} onclick={onskip}>Skip</button>
     <h2 id="welcome-title">Welcome to Strata</h2>
     <p>Bring notes from another app, or start fresh.</p>
