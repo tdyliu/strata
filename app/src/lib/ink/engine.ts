@@ -16,6 +16,7 @@ import {
   type Affine, type Box, type Handle,
 } from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
+import { gpuFor } from "./gpu/pick";
 import { readBg } from "../doc/background";
 import { readMarks as pageMarks } from "../doc/marks";
 import { bgBitmap, bgCache, onBgReady } from "../pdf/bg";
@@ -268,7 +269,7 @@ export class InkEngine {
   /** Pages near the view still waiting to be derived, loaded a few per frame. */
   private loading?: Slicer<Y.Map<unknown>>;
   readonly latency = new LatencyMeter();
-  readonly renderer: Renderer;
+  renderer: Renderer;
   view: View = IDENTITY;
   tool: Tool = "pen";
   /** Brush to draw with; null uses the legacy brush named by `tool`. Ignored while `tool` is "eraser". */
@@ -377,31 +378,23 @@ export class InkEngine {
   private sel: Selection | null = null;
   /** The selection's cached picture needs redrawing. */
   private selDirty = false;
+  /** Theme colours for dark pages, kept for a renderer made later (setCanvas). */
+  private dark: [string, string] | null = null;
   private selDrag: { pointerId: number; handle: Handle; start: Vec; xf0: Affine } | null = null;
 
   constructor(
-    readonly canvas: HTMLCanvasElement,
+    public canvas: HTMLCanvasElement,
     private onChange: (s: EngineState) => void = () => {},
     /** false for a secondary surface (the brush editor's scratch pad): no window shortcuts. */
     private keys = true,
   ) {
-    this.renderer = new Renderer(canvas);
-    this.renderer.lod = true; // exports make their own renderer and stay at full detail
-    this.renderer.onAsset = () => this.invalidate(); // an image tip or grain arrived
+    this.renderer = this.makeRenderer(canvas);
     this.textures = new ItemTextures(this.renderer, { bitmap: decodeAsset });
     this.textures.onReady = () => this.invalidate(); // an object finished painting
     this.offBg = onBgReady(() => this.invalidate()); // a page background arrived
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
-    const opts = { passive: false } as const;
-    canvas.addEventListener("pointerdown", this.onDown, opts);
-    canvas.addEventListener("pointermove", this.onMove, opts);
-    canvas.addEventListener("pointerup", this.onUp, opts);
-    canvas.addEventListener("pointercancel", this.onCancel, opts);
-    canvas.addEventListener("wheel", this.onWheel, opts);
-    canvas.addEventListener("contextmenu", prevent);
-    canvas.addEventListener("webglcontextlost", prevent);
-    canvas.addEventListener("webglcontextrestored", this.onRestore);
+    this.listen(canvas, true);
     if (keys) {
       window.addEventListener("keydown", this.onKey);
       window.addEventListener("keyup", this.onKey);
@@ -765,6 +758,50 @@ export class InkEngine {
 
   private offBg: () => void;
 
+  private makeRenderer(canvas: HTMLCanvasElement): Renderer {
+    const r = new Renderer(gpuFor(canvas));
+    r.onReset = this.onRestore;
+    r.onFail = () => this.onGpuFail?.();
+    r.lod = true; // exports make their own renderer and stay at full detail
+    r.onAsset = () => this.invalidate(); // an image tip or grain arrived
+    if (this.dark) r.setDark(...this.dark);
+    return r;
+  }
+
+  private listen(c: HTMLCanvasElement, on: boolean) {
+    const opts = { passive: false } as const;
+    const f = (on ? c.addEventListener : c.removeEventListener).bind(c) as (t: string, h: (e: never) => void, o?: AddEventListenerOptions) => void;
+    f("pointerdown", this.onDown, opts);
+    f("pointermove", this.onMove, opts);
+    f("pointerup", this.onUp, opts);
+    f("pointercancel", this.onCancel, opts);
+    f("wheel", this.onWheel, opts);
+    f("contextmenu", prevent);
+  }
+
+  /** The renderer can't go on (a lost WebGPU device that didn't come back): give the engine a new canvas. */
+  onGpuFail?: () => void;
+
+  /**
+   * Moves drawing to a fresh canvas with the backend `gpuFor` picks now (the Renderer setting
+   * changed, or WebGPU failed). A canvas keeps its first context type, so it can't switch in place.
+   */
+  setCanvas(next: HTMLCanvasElement) {
+    const overview = this.renderer.overview;
+    this.listen(this.canvas, false);
+    this.ro.unobserve(this.canvas);
+    this.renderer.destroy();
+    this.canvas = next;
+    this.renderer = this.makeRenderer(next);
+    this.renderer.overview = overview;
+    this.textures.retarget(this.renderer);
+    this.ro.observe(next);
+    this.listen(next, true);
+    this.selDirty = true;
+    this.resize();
+    this.changed();
+  }
+
   destroy() {
     this.offBg();
     this.ro.disconnect();
@@ -774,8 +811,7 @@ export class InkEngine {
     clearTimeout(this.blockTimer);
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("keyup", this.onKey);
-    this.renderer.release();
-    this.renderer.gl.getExtension("WEBGL_lose_context")?.loseContext(); // free the context now, not at GC
+    this.renderer.destroy(); // frees the GPU context now, not at GC
   }
 
   get state(): EngineState {
@@ -920,6 +956,7 @@ export class InkEngine {
   setDarkPages(on: boolean, paper: string, desk: string) {
     this.darkPages = on;
     this.flipCache = new WeakMap();
+    this.dark = [paper, desk];
     this.renderer.setDark(paper, desk);
     this.invalidate();
   }
@@ -1090,9 +1127,8 @@ export class InkEngine {
     this.render();
   }
 
+  /** The GPU came back after a loss (the renderer has already rebuilt its resources). */
   private onRestore = () => {
-    this.renderer.init();
-    this.renderer.setView(this.view);
     this.layerDirty = true;
     this.render();
   };

@@ -1,6 +1,7 @@
 <script lang="ts">
   import "@fontsource-variable/atkinson-hyperlegible-next";
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
+  import { compareBackends, dropWebGpu, gpuStatus, prepareGpu } from "$lib/ink/gpu/pick";
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
   import LayersPanel from "$lib/components/LayersPanel.svelte";
@@ -85,7 +86,7 @@
     }, 300);
   }
 
-  let canvas: HTMLCanvasElement;
+  let canvas = $state<HTMLCanvasElement>()!; // replaced when the drawing backend changes
   let engine: InkEngine | undefined = $state();
   let s: EngineState | undefined = $state();
   let showSignature = $state(false);
@@ -344,6 +345,28 @@
     }, 500);
     return () => clearTimeout(id);
   });
+  // The Renderer setting: decide again, then draw on a fresh canvas (a canvas can't change context type).
+  let canvasEpoch = $state(0);
+  let attachCanvas: (c: HTMLCanvasElement) => () => void = () => () => {};
+  let detachCanvas = () => {};
+  async function swapCanvas() {
+    if (!engine) return;
+    detachCanvas();
+    canvasEpoch++;
+    await tick();
+    engine.setCanvas(canvas);
+    detachCanvas = attachCanvas(canvas);
+  }
+  let rendererPref = untrack(() => library.prefs.renderer);
+  $effect(() => {
+    const pref = library.prefs.renderer;
+    if (pref === rendererPref) return;
+    rendererPref = pref;
+    void prepareGpu(pref).then((st) => {
+      window.dispatchEvent(new CustomEvent("strata-gpu", { detail: st }));
+      if (engine && engine.renderer.gpu.kind !== st.using) void swapCanvas();
+    });
+  });
   // Drawing options from the library's options menu.
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
@@ -535,6 +558,11 @@
         guests.delete(t.id);
       };
       engine.onLive = (p) => presence?.pointer(p);
+      engine.onGpuFail = () => {
+        dropWebGpu("the graphics device was lost");
+        window.dispatchEvent(new CustomEvent("strata-gpu"));
+        void swapCanvas();
+      };
       engine.allow = (t) => can(t === "eraser" ? "eraser" : brushTool(t) ? "pen" : (t as ToolId));
       if (solo) {
         attachGuest(solo, "Shared note");
@@ -549,7 +577,7 @@
       if (saved) engine.set({ pressure: saved });
       s = engine.state;
       // Exposed once the brush library is in, so scripts never race its first brush.
-      brushes.load().then(() => Object.assign(window, { __strata: engine, __strataTabs: tabs, __strataLibrary: library, __strataBrushes: brushes })); // smoke tests and scripts/
+      brushes.load().then(() => Object.assign(window, { __strata: engine, __strataTabs: tabs, __strataLibrary: library, __strataBrushes: brushes, __strataGpu: { status: gpuStatus, compare: compareBackends } })); // smoke tests and scripts/
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -575,8 +603,15 @@
       }
       penButtons = e.buttons;
     };
-    canvas.addEventListener("contextmenu", onContext);
-    canvas.addEventListener("pointermove", onHover);
+    attachCanvas = (c) => {
+      c.addEventListener("contextmenu", onContext);
+      c.addEventListener("pointermove", onHover);
+      return () => {
+        c.removeEventListener("contextmenu", onContext);
+        c.removeEventListener("pointermove", onHover);
+      };
+    };
+    detachCanvas = attachCanvas(canvas);
     const onKey = (e: KeyboardEvent) => void dispatch(e);
     window.addEventListener("keydown", onKey);
     window.addEventListener("strata-intent", takeIntents);
@@ -603,8 +638,7 @@
       window.removeEventListener("beforeunload", onUnload);
       window.removeEventListener("keydown", onKey);
       unregister();
-      canvas.removeEventListener("contextmenu", onContext);
-      canvas.removeEventListener("pointermove", onHover);
+      detachCanvas();
       window.removeEventListener("strata-intent", takeIntents);
       unlisten?.then((f) => f());
       unclose?.then((f) => f());
@@ -619,13 +653,15 @@
 </script>
 
 <svelte:document onpaste={onPaste} />
-<canvas
-  bind:this={canvas}
-  class="ink"
-  data-testid="canvas"
-  ondragover={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}
-  ondrop={onDrop}
-></canvas>
+{#key canvasEpoch}
+  <canvas
+    bind:this={canvas}
+    class="ink"
+    data-testid="canvas"
+    ondragover={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}
+    ondrop={onDrop}
+  ></canvas>
+{/key}
 {#if presence && engine && s}
   <div class="cursors">
     <CollabCursors {presence} {engine} view={s.view} />

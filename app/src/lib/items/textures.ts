@@ -44,6 +44,12 @@ export class ItemTextures {
     private env: Omit<PaintEnv, "scale"> = { bitmap: async () => null },
   ) {}
 
+  /** Uploads to a new backend from now on; it starts empty, so everything paints again on demand. */
+  retarget(backend: ItemBackend) {
+    this.backend = backend;
+    this.keys.clear();
+  }
+
   /** Records a key uploaded elsewhere so `sweep` manages it. */
   adopt(key: string) {
     this.keys.add(key);

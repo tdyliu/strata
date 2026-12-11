@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.10.2 — Phase 10c: WebGPU renderer (2026-12-10)
+- New setting in Settings > Display: Renderer (Automatic, WebGPU, WebGL2), with a line saying which one is drawing and why. A change applies at once; your note, view and tool stay.
+- Automatic uses WebGPU only where it draws the same as WebGL2 (a quick check the first time on each graphics card and version) and doesn't make pen ink appear later. On Windows, WebGL2 shows ink about a frame sooner, so Automatic keeps WebGL2 there; choose WebGPU yourself to try it.
+- If the graphics device is lost, Strata reconnects; if it can't, it switches to WebGL2 without losing anything.
+- Faster full redraws on both renderers: strokes that don't overlap are drawn in batches (10,000-stroke page: 28 to 20 ms on WebGL2).
+- Exports, prints and thumbnails always draw with WebGL2.
+
 ## v0.10.1 — Phase 10b: dark theme, paper, importing (2026-12-10)
 - Dark theme: Settings > Appearance > Theme (System, Light, Dark) and Dark shade (Dim, Dark, Black). No light flash at start; the desktop title bar follows.
 - Plain white pages turn dark in the dark theme, and their ink flips to stay readable ("Adjust page colour for dark theme", also in Page setup). Colours keep their hue, and highlighters stay bright. Exports and prints always use the real colours.

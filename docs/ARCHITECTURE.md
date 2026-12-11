@@ -214,3 +214,36 @@ Known hitches: autosave of a 7 MB note blocks one frame for about 0.3 s (encode 
 ### Checked (phase 10a, 2026-12-10)
 
 `check-phase5` (6/6), `check-phase6a` (15/15), `check-phase6b` (9/9), `check-phase7` (9/9) and `check-phase9` (8/8) pass on a dev build with these changes.
+
+## Renderer backends (phase 10c)
+
+`ink/renderer.ts` keeps every drawing decision (layer cache, progressive rebuilds, dirty rectangles, overview, selection picture, level of detail) and draws through `Gpu` (`ink/gpu/types.ts`): targets, textures, instance buffers, `clear`, `draw`, `flush`. Two backends:
+
+- `ink/gpu/webgl2.ts` (`WebGl2Gpu`): the previous GL code. Shaders in `ink/gpu/glsl.ts`.
+- `ink/gpu/webgpu.ts` (`WebGpuGpu`): WGSL in `ink/gpu/wgsl.ts`. Draws record into one command encoder; `flush` (end of `present`) submits. Uniforms go to a ring of 256-byte slots with dynamic offsets, because `queue.writeBuffer` lands before the whole submission. Stamps are read from a storage buffer (the LOD stride varies per draw, and a vertex layout's stride is fixed per pipeline). Freed resources are destroyed after the next submit. Mipmaps are made by a downsample pass. Pipelines are cached by pipeline, blend and format; redundant pipeline, viewport and bind-group calls within a pass are skipped.
+- `ink/gpu/layout.ts`: one uniform layout per pipeline, the single source of field order. GLSL std140 blocks and WGSL structs place f32, vec2/3/4 and mat3 the same way, so one packed `Float32Array` feeds either backend.
+- Each stroke draws coverage into scratch, then composites. `drawRun` batches consecutive strokes whose device boxes don't overlap: one fast clear of scratch, all coverage passes, then all composites (2 render passes per run of up to 32 instead of 2 per stroke).
+- `ink/gpu/pick.ts`: `prepareGpu(pref)` runs in the root layout's `load`, before the first canvas. Automatic: WebGL2 if it has a desynchronized canvas (latency gate); else WebGPU on a real adapter whose test scene (`ink/gpu/scene.ts`) matches WebGL2 on 98% of pixels within 3/255, the verdict kept in localStorage `strata.gpu` per adapter and app version. One `GPUDevice` serves every canvas. `gpuFor(canvas)` makes the backend.
+- A canvas keeps its first context type, so a setting change or an unrecoverable device loss gives the engine a fresh canvas (`InkEngine.setCanvas`; Workspace re-keys the `<canvas>`). A lost device is first replaced once in place (`onLost(true)` rebuilds resources like a GL context restore).
+- Exports (`export/raster.ts`) always use WebGL2.
+- Scripts: `window.__strataGpu` (`status`, `compare(w, h)`); `Gpu.finish()` waits for the GPU (perf timing).
+
+### Measured (phase 10c, 2026-12-10)
+
+`perf-10k.mjs` and `measure-latency.mjs`, release build, Galaxy Book (Intel Xe2), 120 Hz, same session per backend.
+
+| Case | Measure | WebGL2 | WebGPU |
+|---|---|---|---|
+| A4 page, 10,000 strokes | draw / pan / zoom p95 | 25.0 / 8.4 / 8.4 ms | 8.4 / 8.5 / 8.5 ms |
+| | full rebuild | 19.9 ms | 54.6 ms |
+| | erase / undo to frame | 28.0 / 29.2 ms | 57.2 / 47.5 ms |
+| Infinite canvas zoomed out 20x | full rebuild | 17.2 ms | 41.7 ms |
+| 120 pages x 300 strokes | pan / zoom p95 | 16.6 / 16.7 ms | 16.6 / 16.6 ms |
+| | open | 785 ms | 781 ms |
+| Pen input, 10,000 strokes | event to submit p50 / p95 | 0.8 / 1.7 ms | 7.6 / 8.2 ms |
+
+Before batching, a WebGPU rebuild of the A4 page took 165 ms (two render passes per stroke). WebGPU pays per API call; WebGL2's desynchronized canvas draws live ink straight from the input event, while WebGPU waits for the next animation frame.
+
+### Checked (phase 10c, 2026-12-10)
+
+`app/scripts/check-phase10c.mjs` (native, WebView2): Automatic decides and says why; the test scene matches across backends; a pen stroke draws under WebGPU; live switching keeps one canvas and the note; a lost device recovers; a device that can't come back falls back to WebGL2 with the stroke kept. In the browser preview the WebGL2 refactor was pixel-identical to the old renderer (1/255 under rotation) for rebuild, dirty rectangle, selection drag, overview, progressive rebuild and LOD, and WebGPU matched WebGL2 on 99.1 to 99.8% of pixels within 3/255 (only procedural grain differs). Not checked: Android (no WebGPU expected; the fallback is unit-tested).
