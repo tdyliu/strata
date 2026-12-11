@@ -143,6 +143,10 @@
         <button class="shortcuts" onclick={changeNotesDir}>Change…</button>
         {#if notesMsg}<p class="aside">{notesMsg}</p>{/if}
       </fieldset>
+      <fieldset>
+        <legend>Opening notes</legend>
+        <label><input type="checkbox" checked={store.prefs.reopenPlace} onchange={(e) => store.setPref("reopenPlace", e.currentTarget.checked)} />Open notes where you left off</label>
+      </fieldset>
     {/if}
     {#if native}
       <h3 class="section">Collaboration</h3>

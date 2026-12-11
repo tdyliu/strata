@@ -202,8 +202,19 @@ pub fn read_entry<R: Read + Seek>(r: R, name: &str) -> Result<Option<Vec<u8>>> {
 }
 
 pub fn read<R: Read + Seek>(r: R) -> Result<Document> {
+    read_with(r, false).map(|(d, _)| d)
+}
+
+/// Like [`read`], but returns the doc entry still deflate-compressed (raw deflate, no zlib
+/// header) when the file stores it that way, so a reader at the far end of a slow channel can
+/// inflate it there. The flag says whether `doc` is compressed. Its CRC is not checked here.
+pub fn read_packed<R: Read + Seek>(r: R) -> Result<(Document, bool)> {
+    read_with(r, true)
+}
+
+fn read_with<R: Read + Seek>(r: R, packed: bool) -> Result<(Document, bool)> {
     let mut z = ZipArchive::new(r)?;
-    let mut entry = |name: &str| -> Result<Vec<u8>> {
+    let entry = |z: &mut ZipArchive<R>, name: &str| -> Result<Vec<u8>> {
         let mut f = z
             .by_name(name)
             .map_err(|_| Error::NotStrata("missing entry"))?;
@@ -211,11 +222,20 @@ pub fn read<R: Read + Seek>(r: R) -> Result<Document> {
         f.read_to_end(&mut buf)?;
         Ok(buf)
     };
-    if entry(MIMETYPE)? != MIME.as_bytes() {
+    if entry(&mut z, MIMETYPE)? != MIME.as_bytes() {
         return Err(Error::NotStrata("wrong mimetype"));
     }
-    let manifest = migrate(serde_json::from_slice(&entry(MANIFEST)?)?)?;
-    let doc = entry(DOC)?;
+    let manifest = migrate(serde_json::from_slice(&entry(&mut z, MANIFEST)?)?)?;
+    let deflated = packed
+        && z.by_name(DOC).map(|f| f.compression()).ok() == Some(zip::CompressionMethod::Deflated);
+    let doc = if deflated {
+        let mut f = z.by_name_raw(DOC.as_bytes())?;
+        let mut buf = Vec::with_capacity(f.compressed_size() as usize);
+        f.read_to_end(&mut buf)?;
+        buf
+    } else {
+        entry(&mut z, DOC)?
+    };
     let mut files = BTreeMap::new();
     for i in 0..z.len() {
         let mut f = z.by_index(i)?;
@@ -230,17 +250,36 @@ pub fn read<R: Read + Seek>(r: R) -> Result<Document> {
         f.read_to_end(&mut buf)?;
         files.insert(name, buf);
     }
-    Ok(Document {
-        manifest,
-        doc,
-        files,
-    })
+    Ok((
+        Document {
+            manifest,
+            doc,
+            files,
+        },
+        deflated,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn read_packed_leaves_the_doc_deflated() {
+        let mut d = sample();
+        d.doc = b"stroke ".repeat(500);
+        let mut buf = Cursor::new(Vec::new());
+        write(&mut buf, &d).unwrap();
+        let (got, deflated) = read_packed(Cursor::new(buf.into_inner())).unwrap();
+        assert!(deflated);
+        assert!(got.doc.len() < d.doc.len());
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(&got.doc[..]), &mut out).unwrap();
+        assert_eq!(out, d.doc);
+        assert_eq!(got.files, d.files);
+        assert_eq!(got.manifest.title, d.manifest.title);
+    }
 
     fn sample() -> Document {
         let mut manifest = Manifest::new("0.2.0");

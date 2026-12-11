@@ -50,19 +50,29 @@ export function frame(d: FileData, path?: string): Uint8Array {
   return out;
 }
 
-export function unframe(b: Uint8Array): FileData {
+function split(b: Uint8Array): { deflated: boolean; f: FileData } {
   const hlen = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
   const h = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + hlen)));
   let at = 4 + hlen;
   const take = (n: number) => b.subarray(at, (at += n));
   const doc = take(h.doc);
   const files = new Map<string, Uint8Array>((h.files as [string, number][]).map(([name, n]) => [name, take(n)]));
-  return { manifest: h.manifest, doc, files };
+  return { deflated: h.deflated === true, f: { manifest: h.manifest, doc, files } };
+}
+
+export const unframe = (b: Uint8Array): FileData => split(b).f;
+
+/** A frame from `open_document`. The doc may come still deflated (raw deflate), which is
+ * cheaper to pass over IPC than inflating it natively; it is inflated here. */
+export async function openFrame(b: Uint8Array): Promise<FileData> {
+  const { deflated, f } = split(b);
+  if (!deflated) return f;
+  const s = new Blob([f.doc as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return { ...f, doc: new Uint8Array(await new Response(s).arrayBuffer()) };
 }
 
 export async function readNote(path: string): Promise<FileData> {
-  const buf = await invoke<ArrayBuffer>("open_document", { path });
-  return unframe(new Uint8Array(buf));
+  return openFrame(new Uint8Array(await invoke<ArrayBuffer>("open_document", { path })));
 }
 
 export async function writeNote(path: string, d: FileData): Promise<void> {

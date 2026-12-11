@@ -22,6 +22,8 @@ interface Prefs {
   fps: number;
   /** Keep a rough picture under the ink while moving (a few MB of graphics memory). */
   overview: boolean;
+  /** Open a note where it was last viewed (this device only). */
+  reopenPlace: boolean;
   /** Fingers: draw until a pen is seen (auto), always draw, or only navigate. */
   finger: "auto" | "draw" | "navigate";
   /** Draw-and-hold delay before a stroke snaps to a shape, ms; 0 = off. */
@@ -82,7 +84,7 @@ export function holdZoom(saved: number): number {
 export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, reopenPlace: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS };
   try {
     const saved = migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}"));
     return { ...d, ...saved, updates: withUpdateDefaults(saved.updates as Partial<UpdatePrefs> | undefined) };

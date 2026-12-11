@@ -5,6 +5,8 @@
 - Erasing and undoing redraw only the spot that changed; on long notes they went from about a third of a second to a few milliseconds.
 - Long notes open about 3x faster and use far less memory: ink is prepared only for pages near where you are looking.
 - Strokes that are tiny on screen (far zoomed out) are drawn with less detail, which you can't see at that size. Exports always use full detail.
+- Notes open where you left off (Settings > Storage > Opening notes; on by default, remembered on this device only).
+- Opening a large note moves less data inside the app; a 21 MB note opens about 90 ms sooner.
 - New setting in Settings > Display: "Rough preview while moving" shows a blurry version of nearby ink instead of blank paper while the sharp picture catches up. It uses up to 8 MB of graphics memory; turn it off on very weak devices.
 
 ## v0.9.0 — Phase 9: live collaboration (2026-12-10)

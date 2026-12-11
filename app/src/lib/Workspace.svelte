@@ -58,6 +58,7 @@
   import { library as brushes } from "$lib/brush/library.svelte";
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, brushTool, type EngineState } from "$lib/ink/engine";
+  import { places } from "$lib/doc/places";
 
   const PRESSURE_KEY = "strata.pressure";
 
@@ -317,6 +318,15 @@
     if (!engine || !def) return;
     engine.set({ brush: $state.snapshot(def), size: Math.min(def.size.max, Math.max(def.size.min, engine.size)) });
   });
+  // Remember where the open note is viewed, half a second after it stops moving.
+  $effect(() => {
+    if (!s?.view || !library.prefs.reopenPlace) return;
+    const id = setTimeout(() => {
+      const path = tabs.active?.path;
+      if (engine && path) places().set(path, engine.view);
+    }, 500);
+    return () => clearTimeout(id);
+  });
   // Drawing options from the library's options menu.
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
@@ -488,7 +498,7 @@
       tabs.busy = () => !!engine?.state.drawing;
       tabs.onActivate = (next, prev) => {
         if (prev) prev.view = engine!.view;
-        engine!.load(next.doc, next.view);
+        engine!.load(next.doc, next.view ?? (library.prefs.reopenPlace && next.path ? places().get(next.path) : null));
         showPages = false;
       };
       // The last tab closed: back to the library, with a throwaway page behind it.
