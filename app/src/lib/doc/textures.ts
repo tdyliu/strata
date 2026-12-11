@@ -140,9 +140,13 @@ registerTexture({
   tint: "#F1EFEA",
   // Creases: ridges where low-frequency noise crosses its middle, lit from one side.
   shade(x, y, n) {
-    const ridge = 1 - Math.abs(2 * fbm(n, x, y, [4, 8, 16]) - 1);
+    // Two crease networks at different scales; a crease is bright on one side, shadowed on the other.
+    const c1 = 1 - Math.abs(2 * fbm(n, x, y, [4, 8, 16]) - 1);
+    const c2 = 1 - Math.abs(2 * fbm(n, x, y, [8, 16, 32], 5) - 1);
+    const crease = c1 ** 6 * 0.7 + c2 ** 8 * 0.5;
+    const side = fbm(n, x + 3, y + 3, [4, 8, 16]) - fbm(n, x, y, [4, 8, 16]);
     const light = fbm(n, x, y, [4, 8], 9) - 0.5;
-    return grey((ridge - 0.6) * 30 + light * 18 + (n.at(64, x, y) - 0.5) * 5);
+    return grey(side * 600 * crease - crease * 10 + light * 14 + (n.at(64, x, y) - 0.5) * 4);
   },
 });
 registerTexture({

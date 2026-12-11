@@ -995,6 +995,7 @@ export class InkEngine {
           rect: pg.rect,
           color: this.setup.color,
           flip: this.flipOf(pg),
+          texture: this.setup.texture,
           template: pg.template,
           unbounded: u,
           bg: bg ? bgBitmap({ ...bg, rotate }, pg.rect.w * px) : null,

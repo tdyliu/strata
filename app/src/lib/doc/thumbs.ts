@@ -1,3 +1,4 @@
+import { textureOf, textureTile } from "./textures";
 import { LEGACY } from "../brush/defaults";
 import { brushOf } from "./note";
 import type * as Y from "yjs";
@@ -77,6 +78,14 @@ export function drawPage(ctx: Ctx, page: Y.Map<unknown>, setup: Setup, scale: nu
   ctx.fillRect(0, 0, W, H);
   ctx.scale(scale, scale);
   ctx.translate(-b.x, -b.y);
+  if (setup.texture && textureOf(setup.texture)) {
+    // The tile repeats every TILE world units from the page origin, as on screen.
+    const pat = ctx.createPattern(textureTile(setup.texture) as CanvasImageSource, "repeat");
+    if (pat) {
+      ctx.fillStyle = pat;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+    }
+  }
   if (bg) {
     const [pw, ph] = pageSizeOf(setup, page);
     ctx.drawImage(bg, 0, 0, pw, ph);

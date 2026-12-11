@@ -10,6 +10,7 @@ import type { Rect } from "../doc/paper";
 import type { ItemBackend, ObjectDraw } from "../items/backend";
 import { ruleColor, type Template } from "../doc/templates";
 import { blendFor, flipInk } from "./flip";
+import { TILE, textureData, textureOf } from "../doc/textures";
 
 export interface DrawItem {
   stamps: Float32Array;
@@ -56,6 +57,8 @@ export interface PageDraw {
   marks?: { quads: number[]; color: string }[];
   /** Dark theme over "None" paper: draw the paper dark (see setDark). */
   flip?: boolean;
+  /** Paper texture id (doc/textures.ts); its tile repeats across the page. */
+  texture?: string;
 }
 
 /** Highlight opacity: strong enough to see, light enough to read through. */
@@ -302,6 +305,8 @@ uniform float uFooter;
 uniform vec3 uStaff;   // gap, every, top
 uniform sampler2D uBg;
 uniform float uHasBg;
+uniform sampler2D uTex;  // paper texture tile, repeated every TEX_TILE world units
+uniform float uHasTex;
 out vec4 o;
 float line(float d, float w) { return clamp(w * uPx * 0.5 + 0.5 - abs(d) * uScale, 0.0, 1.0); }
 float near(float v, float every) { return v - every * floor(v / every + 0.5); }
@@ -327,7 +332,7 @@ void main() {
     float s = mod(p.y - uStaff.z, uStaff.y);
     if (s < 4.5 * uStaff.x) a = max(a, line(near(s, uStaff.x), 1.0) * fade(uStaff.x));
   }
-  vec3 base = uPaper;
+  vec3 base = uHasTex > 0.0 ? texture(uTex, p / ${TILE}.0).rgb : uPaper;
   if (uHasBg > 0.0 && paged) {
     vec4 t = texture(uBg, clamp(p / uRect.zw, 0.0, 1.0));
     base = mix(uPaper, t.rgb, t.a);
@@ -453,7 +458,7 @@ export class Renderer implements ItemBackend {
     this.textures = new Map();
     this.page = program(gl, PAGE_VS, PAGE_FS, [
       "uRect", "uView", "uInv", "uSize", "uPaper", "uInk", "uScale", "uPx",
-      "uRule", "uGrid", "uDots", "uMargin", "uFooter", "uStaff", "uBg", "uHasBg",
+      "uRule", "uGrid", "uDots", "uMargin", "uFooter", "uStaff", "uBg", "uHasBg", "uTex", "uHasTex",
     ]);
     this.bgTex = new Map();
     this.mark = program(gl, MARK_VS, MARK_FS, ["uQ", "uView", "uSize", "uColor"]);
@@ -811,6 +816,12 @@ export class Renderer implements ItemBackend {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, bg);
     gl.uniform1i(u.uBg, 0);
+    const tex = pg.texture && !pg.flip ? this.paperTexture(pg.texture) : null;
+    gl.uniform1f(u.uHasTex, tex ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(u.uTex, 1);
+    gl.activeTexture(gl.TEXTURE0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     if (pg.marks?.length) this.drawMarks(pg.marks);
   }
@@ -840,6 +851,26 @@ export class Renderer implements ItemBackend {
 
   /** Page background textures, one per bitmap; the bitmap cache owns (and closes) the bitmaps. */
   private bgTex = new Map<ImageBitmap, WebGLTexture>();
+
+  private paperTex = new Map<string, WebGLTexture>();
+
+  /** A paper texture's tile, uploaded once, repeating, mipmapped so it doesn't shimmer zoomed out. */
+  private paperTexture(id: string): WebGLTexture | null {
+    let t = this.paperTex.get(id);
+    if (t) return t;
+    if (!textureOf(id)) return null;
+    const gl = this.gl;
+    t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, TILE, TILE, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(textureData(id).buffer));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    this.paperTex.set(id, t);
+    return t;
+  }
 
   private bgTexture(bmp: ImageBitmap): WebGLTexture {
     let tex = this.bgTex.get(bmp);
