@@ -59,6 +59,20 @@ describe("prepareGpu", () => {
     expect((await (await pick({ gpu: gpu() })).prepareGpu("auto")).using).toBe("webgl2");
   });
 
+  it("auto keeps WebGL2 where it has a low-latency canvas", async () => {
+    const gl = { getContextAttributes: () => ({ desynchronized: true }), getExtension: () => null };
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => gl }) });
+    try {
+      store.set("strata.gpu", JSON.stringify({ key: `acme x1|${version}`, ok: true }));
+      const p = await pick({ gpu: gpu() });
+      expect((await p.prepareGpu("auto")).reason).toMatch(/a frame sooner/);
+      expect((await p.prepareGpu("webgpu")).using).toBe("webgpu"); // an explicit choice still gets it
+    } finally {
+      vi.unstubAllGlobals();
+      vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) });
+    }
+  });
+
   it("dropWebGpu falls back for the rest of the session", async () => {
     const p = await pick({ gpu: gpu() });
     await p.prepareGpu("webgpu");

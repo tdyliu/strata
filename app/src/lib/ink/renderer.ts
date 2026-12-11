@@ -12,7 +12,7 @@ import { ruleColor, type Template } from "../doc/templates";
 import { blendFor, flipInk } from "./flip";
 import { TILE, textureData, textureOf } from "../doc/textures";
 import { LAYOUTS } from "./gpu/layout";
-import { MAX, MULTIPLY, OVER, type Box, type Buf, type Gpu, type PipelineId, type Target, type Tex } from "./gpu/types";
+import { MAX, MULTIPLY, OVER, type Blend, type Box, type Buf, type Gpu, type PipelineId, type Target, type Tex } from "./gpu/types";
 
 export interface DrawItem {
   stamps: Float32Array;
@@ -363,7 +363,7 @@ export class Renderer implements ItemBackend {
       if (g.opacity <= 0) continue;
       if (g.opacity >= 1) {
         if (g.objects?.length) ops.push(() => this.drawObjects(this.layer, g.objects!));
-        for (const it of g.items) ops.push(() => this.draw(this.layer, it, true));
+        for (const run of chunks(g.items)) ops.push(() => this.drawRun(this.layer, run));
         continue;
       }
       const items = [...g.items];
@@ -373,7 +373,7 @@ export class Renderer implements ItemBackend {
         gpu.clear(this.group, CLEAR, this.clip, this.vp);
         if (g.objects?.length) this.drawObjects(this.group, g.objects);
       });
-      for (const it of items) ops.push(() => this.draw(this.group!, it, true));
+      for (const run of chunks(items)) ops.push(() => this.drawRun(this.group!, run));
       ops.push(() => {
         const u = this.u.composite;
         LAYOUTS.composite.set(u, "uOpacity", g.opacity);
@@ -517,7 +517,7 @@ export class Renderer implements ItemBackend {
     this.gpu.clear(this.sel, CLEAR, null, this.vp);
     this.selMat = this.mat.slice();
     if (objects.length) this.drawObjects(this.sel, objects);
-    for (const it of items) this.draw(this.sel, { ...it, def: it.def.blend === "multiply" ? { ...it.def, blend: "normal" } : it.def }, true);
+    this.drawRun(this.sel, [...items].map((it) => (it.def.blend === "multiply" ? { ...it, def: { ...it.def, blend: "normal" } } : it)));
   }
 
   /** Add one finished stroke to the committed layer. */
@@ -591,9 +591,51 @@ export class Renderer implements ItemBackend {
   }
 
   private draw(dst: Target | null, it: DrawItem, cacheable: boolean) {
+    const p = this.prep(dst, it, cacheable, 0);
+    if (!p) return;
+    this.gpu.clear(this.scratch, CLEAR, p.box, this.vp);
+    this.cover(p);
+    this.comp(dst, p);
+  }
+
+  /**
+   * Draws strokes in order, batching runs whose boxes don't overlap: all their coverage passes,
+   * then all their composites. Each stroke still has scratch to itself inside its own box, so the
+   * picture is the same as one at a time, with two target switches per run instead of per stroke
+   * (a WebGPU render pass each).
+   */
+  private drawRun(dst: Target | null, items: Iterable<DrawItem>) {
+    const run: Prep[] = [];
+    const flush = () => {
+      if (!run.length) return;
+      // Composites read scratch only inside their own boxes, so one whole (fast) clear serves the run.
+      this.gpu.clear(this.scratch, CLEAR, null, [this.scratch.w, this.scratch.h]);
+      for (const p of run) this.cover(p);
+      for (const p of run) this.comp(dst, p);
+      run.length = 0;
+    };
+    for (const it of items) {
+      if (run.length && run.length >= RUN) flush();
+      const slot = run.length;
+      const p = this.prep(dst, it, true, slot);
+      if (!p) continue;
+      if (run.some((q) => overlaps(q.box, p.box))) {
+        // It overlaps the run: draw the run, then start the next one with p (moved to slot 0).
+        flush();
+        [this.preps[0], this.preps[slot]] = [p, this.preps[0]];
+      }
+      run.push(p);
+    }
+    flush();
+  }
+
+  /** Preps for one run; each keeps its own uniforms until the run is drawn. */
+  private preps: Prep[] = [];
+
+  /** Everything a stroke's two passes need, or null when it is off the target. */
+  private prep(dst: Target | null, it: DrawItem, cacheable: boolean, slot: number): Prep | null {
     const def = it.def;
-    if (def.eraser) return; // eraser strokes cut others; they never paint
-    const gpu = this.gpu;
+    if (def.eraser) return null; // eraser strokes cut others; they never paint
     const [ox, oy] = it.off ?? [0, 0];
     const xf = it.xf ?? IDENT3;
     const xs = Math.sqrt(Math.abs(xf[0] * xf[4] - xf[1] * xf[3]));
@@ -607,15 +649,11 @@ export class Renderer implements ItemBackend {
       Math.min(c0[2], Math.ceil(sx1 * d) + 2),
       Math.min(c0[3], Math.ceil(sy1 * d) + 2),
     ];
-    if (box[2] <= box[0] || box[3] <= box[1]) return;
-    const vp = this.vp;
-
-    // Pass 1: premultiplied coverage into scratch. MAX keeps overlaps from darkening (pens, pencils);
-    // buildup brushes (airbrush, watercolour) layer their dabs instead.
-    gpu.clear(this.scratch, CLEAR, box, vp);
+    if (box[2] <= box[0] || box[3] <= box[1]) return null;
     const id = it.ribbon ? "capsule" : "stamp";
     const L = LAYOUTS[id];
-    const u = this.u[id];
+    const p = (this.preps[slot] ??= { box, id, u: new Float32Array(L.size), textures: [], inst: null!, buildup: false, blend: OVER, opacity: 1 });
+    const u = p.u;
     L.set(u, "uView", this.mat);
     L.set(u, "uInv", this.inv);
     L.set(u, "uSize", [this.w, this.h]);
@@ -642,19 +680,31 @@ export class Renderer implements ItemBackend {
     const next = it.ribbon && n > 1 ? step : 0;
     L.set(u, "uStep", step);
     L.set(u, "uNext", next);
-    gpu.draw({
-      dst: this.scratch, viewport: vp, pipeline: id, blend: def.buildup ? OVER : MAX, scissor: box, uniforms: u, textures, vertices: 4,
-      instances: { buf: cacheable ? this.buffer(it) : this.upload(it), count: it.ribbon ? Math.max(1, n - 1) : n, step, next },
-    });
-
-    // Pass 2: composite onto the destination.
     // A translucent layer's group starts transparent, where multiply would erase the stroke: draw it normally there.
     const [bs, bd] = blendFor(def.blend, !!it.flip, dst === this.group);
     // Screened highlights read fainter on dark paper than multiplied ones on light: strengthen them.
     const boost = it.flip && bs === "ONE" && bd === "ONE_MINUS_SRC_COLOR" ? SCREEN_BOOST : 1;
+    p.box = box;
+    p.id = id;
+    p.textures = textures;
+    p.inst = { buf: cacheable ? this.buffer(it) : this.upload(it), count: it.ribbon ? Math.max(1, n - 1) : n, step, next };
+    p.buildup = def.buildup;
+    p.blend = { op: "add", src: bs, dst: bd };
+    p.opacity = Math.min(1, def.opacity * (it.opacity ?? 1) * boost);
+    return p;
+  }
+
+  /** Pass 1: premultiplied coverage into scratch. MAX keeps overlaps from darkening (pens, pencils); buildup brushes (airbrush, watercolour) layer their dabs instead. */
+  private cover(p: Prep) {
+    const vp = this.vp;
+    this.gpu.draw({ dst: this.scratch, viewport: vp, pipeline: p.id, blend: p.buildup ? OVER : MAX, scissor: p.box, uniforms: p.u, textures: p.textures, vertices: 4, instances: p.inst });
+  }
+
+  /** Pass 2: composite the coverage onto the destination. */
+  private comp(dst: Target | null, p: Prep) {
     const cu = this.u.composite;
-    LAYOUTS.composite.set(cu, "uOpacity", Math.min(1, def.opacity * (it.opacity ?? 1) * boost));
-    gpu.draw({ dst, viewport: vp, pipeline: "composite", blend: { op: "add", src: bs, dst: bd }, scissor: box, uniforms: cu, textures: [this.scratch], vertices: 3 });
+    LAYOUTS.composite.set(cu, "uOpacity", p.opacity);
+    this.gpu.draw({ dst, viewport: this.vp, pipeline: "composite", blend: p.blend, scissor: p.box, uniforms: cu, textures: [this.scratch], vertices: 3 });
   }
 
   /** Frees a stroke's cached vertex buffer (its page went out of memory). */
@@ -699,6 +749,39 @@ export class Renderer implements ItemBackend {
     }
     return c;
   }
+}
+
+/** Strokes per batched run (and per rebuild slice op). */
+const RUN = 32;
+
+interface Prep {
+  box: Box;
+  id: "stamp" | "capsule";
+  u: Float32Array;
+  textures: (Tex | null)[];
+  inst: { buf: Buf; count: number; step: number; next: number };
+  buildup: boolean;
+  blend: Blend;
+  opacity: number;
+}
+
+function overlaps(a: Box, b: Box): boolean {
+  return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+}
+
+/** Splits items into lists of at most RUN, for rebuild ops. */
+function chunks(items: Iterable<DrawItem>): DrawItem[][] {
+  const out: DrawItem[][] = [];
+  let cur: DrawItem[] = [];
+  for (const it of items) {
+    cur.push(it);
+    if (cur.length === RUN) {
+      out.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) out.push(cur);
+  return out;
 }
 
 /** Bounds of a page-local box under an affine transform. */

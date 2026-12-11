@@ -66,6 +66,8 @@ export class WebGpuGpu implements Gpu {
   private enc: GPUCommandEncoder | null = null;
   private pass: GPURenderPassEncoder | null = null;
   private passDst: Target | null | undefined;
+  /** State already set in the open pass, so repeated draws skip the calls. */
+  private set: { pipeline?: GPURenderPipeline; vp?: string; tex?: GPUBindGroup; st?: GPUBindGroup } = {};
   private frame: GPUTexture | null = null;
   private graveyard: (GPUTexture | GPUBuffer)[] = [];
   private fillU = new Float32Array(LAYOUTS.fill.size);
@@ -239,6 +241,7 @@ export class WebGpuGpu implements Gpu {
   private endPass() {
     this.pass?.end();
     this.pass = null;
+    this.set = {};
     this.passDst = undefined;
   }
 
@@ -276,7 +279,9 @@ export class WebGpuGpu implements Gpu {
     const [w, h] = this.dstSize(d.dst);
     const vw = Math.min(w, d.viewport[0]);
     const vh = Math.min(h, d.viewport[1]);
-    pass.setViewport(0, 0, vw, vh, 0, 1);
+    const vpKey = `${vw},${vh}`;
+    if (this.set.vp !== vpKey) pass.setViewport(0, 0, vw, vh, 0, 1);
+    this.set.vp = vpKey;
     const s = d.scissor ?? [0, 0, vw, vh];
     const x0 = Math.max(0, Math.min(vw, s[0]));
     const y0 = Math.max(0, Math.min(vh, s[1]));
@@ -284,16 +289,26 @@ export class WebGpuGpu implements Gpu {
     const y1 = Math.max(y0, Math.min(vh, s[3]));
     if (x1 <= x0 || y1 <= y0) return;
     pass.setScissorRect(x0, y0, x1 - x0, y1 - y0);
-    pass.setPipeline(this.pipeline(d.pipeline, d.blend, d.dst ? FORMAT : this.format));
+    const pipe = this.pipeline(d.pipeline, d.blend, d.dst ? FORMAT : this.format);
+    if (this.set.pipeline !== pipe) {
+      pass.setPipeline(pipe);
+      this.set.pipeline = pipe;
+      this.set.tex = this.set.st = undefined; // a new layout may not keep them
+    }
     const slot = this.used++;
     this.staging.set(d.uniforms, (slot * SLOT) / 4);
     pass.setBindGroup(0, this.uGroups[d.pipeline], [slot * SLOT]);
     const tl = this.layouts.tex[d.pipeline];
-    if (tl) pass.setBindGroup(1, this.texGroup(d.pipeline, tl, d.textures));
+    if (tl) {
+      const g = this.texGroup(d.pipeline, tl, d.textures);
+      if (this.set.tex !== g) pass.setBindGroup(1, g);
+      this.set.tex = g;
+    }
     if (d.instances) {
       const b = d.instances.buf as WgBuf;
       b.group ??= this.device.createBindGroup({ layout: this.layouts.st, entries: [{ binding: 0, resource: { buffer: b.buf } }] });
-      pass.setBindGroup(2, b.group);
+      if (this.set.st !== b.group) pass.setBindGroup(2, b.group);
+      this.set.st = b.group;
       pass.draw(4, d.instances.count);
     } else pass.draw(d.vertices);
   }
@@ -351,6 +366,11 @@ export class WebGpuGpu implements Gpu {
     this.used = 0;
     for (const r of this.graveyard) r.destroy();
     this.graveyard = [];
+  }
+
+  finish(): Promise<void> {
+    this.flush();
+    return this.device.queue.onSubmittedWorkDone();
   }
 
   free(h: Target | Tex | Buf) {

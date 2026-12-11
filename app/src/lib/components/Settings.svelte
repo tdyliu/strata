@@ -144,7 +144,7 @@
       {/each}
       <p class="aside" data-testid="gpu-status">
         Drawing with {gpu.using === "webgpu" ? "WebGPU" : "WebGL2"}{gpu.adapter ? ` on ${gpu.adapter}` : ""}.{gpu.reason && gpu.using === "webgl2" && store.prefs.renderer !== "webgl2" ? ` WebGPU isn't used: ${gpu.reason}.` : ""}
-        Automatic keeps WebGL2 unless WebGPU draws the same.
+        Automatic uses WebGPU only where it draws the same as WebGL2 and shows pen ink as soon.
       </p>
     </fieldset>
     <h3 class="section">Input</h3>

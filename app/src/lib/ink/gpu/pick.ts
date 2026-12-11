@@ -54,7 +54,11 @@ async function again(): Promise<GPUDevice | null> {
 
 /** Draws the test scene with both backends and compares. */
 function selfTest(dev: GPUDevice): boolean {
-  const w = 168, h = 124;
+  return matchBackends(dev, 168, 124) >= SHARE;
+}
+
+/** Share of pixels (0..1) on which the two backends agree within `TOL`, drawing the test scene at w x h; 0 on error. */
+function matchBackends(dev: GPUDevice, w: number, h: number): number {
   const draw = (gpu: Gpu, canvas: HTMLCanvasElement) => {
     const r = new Renderer(gpu);
     try {
@@ -73,10 +77,10 @@ function selfTest(dev: GPUDevice): boolean {
     const a = draw(gl, glCanvas);
     wg = new WebGpuGpu(wgCanvas, dev);
     const b = draw(wg, wgCanvas);
-    return matchShare(a, b, TOL) >= SHARE;
+    return matchShare(a, b, TOL);
   } catch (e) {
     console.warn("WebGPU self-test failed:", e);
-    return false;
+    return 0;
   } finally {
     gl?.destroy();
     wg?.destroy(); // unconfigures the canvas only: the device is shared
@@ -87,6 +91,12 @@ function selfTest(dev: GPUDevice): boolean {
 export async function prepareGpu(pref: RendererPref): Promise<GpuStatus> {
   if (pref === "webgl2") {
     status = { using: "webgl2", reason: "WebGL2 chosen in Settings", adapter: status.adapter };
+    return status;
+  }
+  // Latency gate (phase 10c ruling): WebGPU canvases have no low-latency mode, so live ink shows
+  // a frame later (measured 7.6 vs 0.8 ms event to submit at 120 Hz). Where WebGL2 has one, Automatic keeps it.
+  if (pref === "auto" && lowLatencyGl()) {
+    status = { using: "webgl2", reason: "WebGL2 shows pen ink a frame sooner on this device", adapter: status.adapter };
     return status;
   }
   if (!device) {
@@ -118,6 +128,18 @@ export async function prepareGpu(pref: RendererPref): Promise<GpuStatus> {
   return status;
 }
 
+/** Whether WebGL2 gets a desynchronized (low-latency) canvas here. */
+function lowLatencyGl(): boolean {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl2", { desynchronized: true });
+    const on = gl?.getContextAttributes()?.desynchronized ?? false;
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return on;
+  } catch {
+    return false;
+  }
+}
+
 /** WebGPU failed for good this session (a lost device that didn't come back). */
 export function dropWebGpu(why: string) {
   device = null;
@@ -134,4 +156,9 @@ export function gpuFor(canvas: HTMLCanvasElement): Gpu {
     }
   }
   return new WebGl2Gpu(canvas);
+}
+
+/** For check scripts: how closely WebGPU matches WebGL2 at a given size (null without a device). */
+export function compareBackends(w = 840, h = 620): number | null {
+  return device ? matchBackends(device, w, h) : null;
 }

@@ -84,7 +84,7 @@ const toFrame = (action) =>
   evaluate(`new Promise((done) => {
     const e = window.__strata, t0 = performance.now();
     ${action};
-    requestAnimationFrame(() => requestAnimationFrame(() => { e.renderer.gl.finish(); done(+(performance.now() - t0).toFixed(2)); }));
+    requestAnimationFrame(() => requestAnimationFrame(() => e.renderer.gpu.finish().then(() => done(+(performance.now() - t0).toFixed(2)))));
   })`);
 
 const measure = async (name) => {
@@ -97,7 +97,7 @@ const measure = async (name) => {
   await sleep(800);
   r.zoom = await frames(3000, `(v, t) => { const s = v.scale * (0.2 + 0.9 * (1 + Math.sin(t / 400))); const cx = innerWidth / 2, cy = innerHeight / 2; return { ...v, scale: s, x: cx - (cx - v.x) * s / v.scale, y: cy - (cy - v.y) * s / v.scale }; }`);
   await sleep(1500);
-  r.rebuildMs = await evaluate(`(() => { const e = window.__strata; e.layerDirty = true; const t0 = performance.now(); e.render(); e.renderer.gl.finish(); return +(performance.now() - t0).toFixed(2); })()`);
+  r.rebuildMs = await evaluate(`(async () => { const e = window.__strata; e.layerDirty = true; const t0 = performance.now(); e.render(); await e.renderer.gpu.finish(); return +(performance.now() - t0).toFixed(2); })()`);
   await sleep(500);
   const victim = await evaluate(`(() => { const e = window.__strata; const i = e.pages.findIndex((p) => p.strokes.length && p === e.page); const pg = e.pages[i >= 0 ? i : 0]; return [i >= 0 ? i : 0, pg.strokes[pg.strokes.length >> 1].id]; })()`);
   r.eraseMs = await toFrame(`e.doc.deleteStrokes(${victim[0]}, [${JSON.stringify(victim[1])}])`);
@@ -160,7 +160,7 @@ try {
     window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "open-paths", payload: [${JSON.stringify(path)}] });
     const poll = () => {
       const t = window.__strataTabs.active;
-      if (t?.path === ${JSON.stringify(path)} && window.__strata?.doc === t.doc) requestAnimationFrame(() => { window.__strata.renderer.gl.finish(); done(+(performance.now() - t0).toFixed(1)); });
+      if (t?.path === ${JSON.stringify(path)} && window.__strata?.doc === t.doc) requestAnimationFrame(() => window.__strata.renderer.gpu.finish().then(() => done(+(performance.now() - t0).toFixed(1))));
       else setTimeout(poll, 5);
     };
     poll();

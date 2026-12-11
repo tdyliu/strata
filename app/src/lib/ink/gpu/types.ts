@@ -76,6 +76,8 @@ export interface Gpu {
   draw(d: Draw): void;
   /** Sends queued work to the GPU; call once a frame is drawn. */
   flush(): void;
+  /** Resolves once the GPU has finished all submitted work (timing scripts). */
+  finish(): Promise<void>;
   free(h: Target | Tex | Buf): void;
   /** The device or context went away: rebuild every resource (`recoverable`), or give up on this backend. */
   onLost?: (recoverable: boolean) => void;

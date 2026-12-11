@@ -1,7 +1,7 @@
 <script lang="ts">
   import "@fontsource-variable/atkinson-hyperlegible-next";
   import { onMount, tick, untrack } from "svelte";
-  import { dropWebGpu, prepareGpu } from "$lib/ink/gpu/pick";
+  import { compareBackends, dropWebGpu, gpuStatus, prepareGpu } from "$lib/ink/gpu/pick";
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
   import LayersPanel from "$lib/components/LayersPanel.svelte";
@@ -577,7 +577,7 @@
       if (saved) engine.set({ pressure: saved });
       s = engine.state;
       // Exposed once the brush library is in, so scripts never race its first brush.
-      brushes.load().then(() => Object.assign(window, { __strata: engine, __strataTabs: tabs, __strataLibrary: library, __strataBrushes: brushes })); // smoke tests and scripts/
+      brushes.load().then(() => Object.assign(window, { __strata: engine, __strataTabs: tabs, __strataLibrary: library, __strataBrushes: brushes, __strataGpu: { status: gpuStatus, compare: compareBackends } })); // smoke tests and scripts/
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }

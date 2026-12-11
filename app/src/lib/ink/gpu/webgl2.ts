@@ -188,6 +188,10 @@ export class WebGl2Gpu implements Gpu {
     this.gl.flush();
   }
 
+  async finish() {
+    this.gl.finish();
+  }
+
   free(h: Target | Tex | Buf) {
     const gl = this.gl;
     if (h.kind === "buf") return gl.deleteBuffer((h as GlBuf).buf);
