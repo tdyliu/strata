@@ -530,7 +530,7 @@
     padding: 0 12px;
     border: 1px solid var(--rule);
     border-radius: 22px;
-    background: #fff;
+    background: var(--surface);
     color: var(--slate);
   }
   .search:focus-within {
@@ -593,7 +593,7 @@
   }
   .primary {
     background: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
     font-weight: 600;
   }
 
@@ -647,7 +647,7 @@
     margin-top: 48px;
   }
   .error {
-    color: #a93a2a;
+    color: var(--danger);
   }
 
   .tags {
@@ -716,7 +716,7 @@
     padding: 8px 44px 8px 18px;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 6px 0 0 var(--tag);
   }
 
@@ -767,25 +767,25 @@
     position: relative;
     display: block;
     aspect-ratio: 1 / 1.414;
-    background: #fff;
+    background: var(--surface);
     border: 1px solid var(--rule);
     border-radius: 3px;
     overflow: hidden;
   }
   /* Each layer is a white sheet with a hairline edge, stepped 3 px right and 4 px down. */
   .sheet[data-layers="1"] {
-    box-shadow: 3px 4px 0 -1px #fff, 3px 4px 0 0 var(--rule);
+    box-shadow: 3px 4px 0 -1px var(--surface), 3px 4px 0 0 var(--rule);
   }
   .sheet[data-layers="2"] {
-    box-shadow: 3px 4px 0 -1px #fff, 3px 4px 0 0 var(--rule), 6px 8px 0 -1px #fff, 6px 8px 0 0 var(--rule);
+    box-shadow: 3px 4px 0 -1px var(--surface), 3px 4px 0 0 var(--rule), 6px 8px 0 -1px var(--surface), 6px 8px 0 0 var(--rule);
   }
   .sheet[data-layers="3"] {
     box-shadow:
-      3px 4px 0 -1px #fff,
+      3px 4px 0 -1px var(--surface),
       3px 4px 0 0 var(--rule),
-      6px 8px 0 -1px #fff,
+      6px 8px 0 -1px var(--surface),
       6px 8px 0 0 var(--rule),
-      9px 12px 0 -1px #fff,
+      9px 12px 0 -1px var(--surface),
       9px 12px 0 0 var(--rule);
   }
   .sheet img {
@@ -895,7 +895,7 @@
     background: var(--film);
   }
   .menu .danger {
-    color: #a93a2a;
+    color: var(--danger);
   }
   fieldset {
     margin: 0;
@@ -935,7 +935,7 @@
     box-shadow: 0 0 0 1px var(--rule);
   }
   .swatch.none {
-    background: linear-gradient(135deg, transparent 45%, var(--slate) 45% 55%, transparent 55%), #fff;
+    background: linear-gradient(135deg, transparent 45%, var(--slate) 45% 55%, transparent 55%), var(--surface);
   }
   .swatch[aria-pressed="true"] {
     box-shadow: 0 0 0 2px var(--strata);
@@ -947,7 +947,7 @@
     z-index: 20;
     display: grid;
     place-items: center;
-    background: rgb(34 40 42 / 0.28);
+    background: rgb(var(--shade-rgb) / 0.28);
   }
   .picker {
     width: min(380px, calc(var(--vw, 100vw) - 32px));

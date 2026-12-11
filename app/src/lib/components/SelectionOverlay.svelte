@@ -114,7 +114,7 @@
     stroke-linejoin: round;
   }
   .box {
-    fill: rgb(31 110 120 / 0.04);
+    fill: rgb(var(--strata-rgb) / 0.04);
   }
   .stem {
     stroke-dasharray: none;
@@ -134,7 +134,7 @@
     border-radius: 22px;
     background: var(--film);
     backdrop-filter: blur(12px);
-    box-shadow: 0 6px 24px rgb(34 40 42 / 0.12);
+    box-shadow: 0 6px 24px rgb(var(--shade-rgb) / 0.12);
   }
   .drawing {
     opacity: 0.25;
@@ -151,7 +151,7 @@
     font: inherit;
   }
   button:hover:not(:disabled) {
-    background: rgb(34 40 42 / 0.06);
+    background: rgb(var(--shade-rgb) / 0.06);
   }
   button:disabled {
     color: var(--slate);
@@ -169,14 +169,14 @@
     stroke-linejoin: round;
   }
   .danger {
-    color: #a93a2a;
+    color: var(--danger);
   }
   .swatch {
     width: 20px;
     height: 20px;
     border-radius: 50%;
     background: var(--ink);
-    box-shadow: inset 0 0 0 1px rgb(34 40 42 / 0.2);
+    box-shadow: inset 0 0 0 1px rgb(var(--shade-rgb) / 0.2);
   }
   .menu-wrap {
     position: relative;
@@ -191,7 +191,7 @@
     border-radius: 12px;
     background: var(--film);
     backdrop-filter: blur(12px);
-    box-shadow: 0 6px 24px rgb(34 40 42 / 0.12);
+    box-shadow: 0 6px 24px rgb(var(--shade-rgb) / 0.12);
   }
   .menu button {
     width: 100%;

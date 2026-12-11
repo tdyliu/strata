@@ -248,7 +248,7 @@
     border-radius: 12px;
   }
   li.active {
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 0 0 0 2px var(--strata);
   }
   li.hidden .body {
@@ -291,7 +291,7 @@
   .name {
     font: inherit;
     border: 1px solid var(--rule);
-    background: #fff;
+    background: var(--surface);
   }
   .opacity {
     display: grid;

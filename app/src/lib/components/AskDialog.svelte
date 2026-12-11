@@ -74,7 +74,7 @@
     box-shadow: var(--shadow);
   }
   dialog::backdrop {
-    background: rgb(34 40 42 / 0.28);
+    background: rgb(var(--shade-rgb) / 0.28);
   }
   h2 {
     margin: 0 0 8px;
@@ -99,7 +99,7 @@
     padding: 0 12px;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: #fff;
+    background: var(--surface);
     color: var(--graphite);
   }
   input:focus-visible,
@@ -127,11 +127,11 @@
   }
   .primary {
     background: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
     font-weight: 600;
   }
   .primary.danger {
-    background: #a93a2a;
+    background: var(--danger);
   }
   .primary:disabled {
     opacity: 0.45;

@@ -109,7 +109,7 @@
     grid-template-rows: auto auto minmax(0, 1fr) auto;
   }
   dialog::backdrop {
-    background: rgb(34 40 42 / 0.25);
+    background: rgb(var(--shade-rgb) / 0.25);
   }
   h2 {
     margin: 0 0 4px;
@@ -161,7 +161,7 @@
     min-height: 36px;
     padding: 0 10px;
     border-radius: 8px;
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--rule), inset 0 -2px 0 var(--rule);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -199,6 +199,6 @@
   }
   .actions .primary {
     background: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
   }
 </style>

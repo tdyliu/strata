@@ -250,7 +250,7 @@
   .name:hover,
   .name:focus {
     border-color: var(--rule);
-    background: #fff;
+    background: var(--surface);
   }
   button,
   .file {
@@ -330,7 +330,7 @@
     font: inherit;
     border-radius: 8px;
     border: 1px solid var(--rule);
-    background: #fff;
+    background: var(--surface);
     color: inherit;
   }
   .row input[type="range"] {
@@ -356,7 +356,7 @@
   }
   .error {
     margin: 0;
-    color: #a33a2a;
+    color: var(--danger);
   }
   footer {
     display: flex;

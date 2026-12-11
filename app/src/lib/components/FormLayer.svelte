@@ -124,7 +124,7 @@
     padding: 0 0.2em;
     border: 0;
     border-radius: 1px;
-    background: rgb(31 110 120 / 0.08);
+    background: rgb(var(--strata-rgb) / 0.08);
     color: #000;
     font-family: Helvetica, Arial, sans-serif;
     pointer-events: auto;
@@ -134,7 +134,7 @@
   }
   .forms > :focus {
     outline: 1px solid var(--strata);
-    background: rgb(31 110 120 / 0.04);
+    background: rgb(var(--strata-rgb) / 0.04);
   }
   textarea {
     resize: none;
@@ -142,6 +142,6 @@
   }
   input[type="checkbox"],
   input[type="radio"] {
-    accent-color: #22282a;
+    accent-color: var(--graphite);
   }
 </style>

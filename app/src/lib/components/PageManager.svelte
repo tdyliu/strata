@@ -332,7 +332,7 @@
     display: grid;
     align-items: end;
     justify-items: center;
-    background: rgb(34 40 42 / 0.2);
+    background: rgb(var(--shade-rgb) / 0.2);
   }
   .sheet {
     width: min(920px, var(--vw, 100vw));
@@ -427,7 +427,7 @@
     padding: 0;
     border: 1px solid var(--rule);
     border-radius: 3px;
-    background: #fff;
+    background: var(--surface);
     overflow: hidden;
     line-height: 0;
     min-height: 60px;
@@ -494,7 +494,7 @@
   .check[aria-pressed="true"] {
     background: var(--strata);
     border-color: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
   }
 
   footer {
@@ -521,7 +521,7 @@
     background: var(--film);
   }
   .danger {
-    color: #a93a2a;
+    color: var(--danger);
   }
 
   .setup {
@@ -552,7 +552,7 @@
     padding: 0 14px;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: #fff;
+    background: var(--surface);
   }
   .seg button[aria-pressed="true"] {
     border-color: var(--strata);

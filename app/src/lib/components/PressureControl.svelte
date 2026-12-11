@@ -159,7 +159,7 @@
     cursor: pointer;
   }
   .tool[aria-expanded="true"] {
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 0 0 0 2px var(--strata);
   }
   button:focus-visible,
@@ -221,7 +221,7 @@
     cursor: pointer;
   }
   .modes button[aria-pressed="true"] {
-    background: #fff;
+    background: var(--surface);
     color: var(--graphite);
     font-weight: 600;
   }
@@ -276,7 +276,7 @@
     min-height: 44px;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: #fff;
+    background: var(--surface);
     font: inherit;
     color: inherit;
     cursor: pointer;

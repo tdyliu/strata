@@ -149,7 +149,7 @@
     box-shadow: var(--shadow);
   }
   dialog::backdrop {
-    background: rgb(34 40 42 / 0.25);
+    background: rgb(var(--shade-rgb) / 0.25);
   }
   h2 {
     margin: 0 0 4px;
@@ -175,7 +175,7 @@
     padding: 4px;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: #fff;
+    background: var(--surface);
     cursor: pointer;
   }
   .sig canvas {
@@ -208,7 +208,7 @@
     height: 180px;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: #fff linear-gradient(transparent calc(100% - 44px), var(--rule) calc(100% - 44px), var(--rule) calc(100% - 43px), transparent calc(100% - 43px));
+    background: var(--surface) linear-gradient(transparent calc(100% - 44px), var(--rule) calc(100% - 44px), var(--rule) calc(100% - 43px), transparent calc(100% - 43px));
     touch-action: none;
     cursor: crosshair;
   }
@@ -236,7 +236,7 @@
   .primary {
     border: 0;
     background: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
     font-weight: 600;
   }
   button:disabled {

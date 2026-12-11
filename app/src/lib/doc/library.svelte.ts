@@ -7,6 +7,8 @@ import { lib, native, type LibFolder, type LibNote, type Library, type Trashed }
 export type Place = "folder" | "recent" | "bin";
 export type StartView = "resume" | "home" | "new";
 
+import { applyTheme, type ThemeChoice } from "$lib/theme/apply.svelte";
+
 const PREFS = "strata.library";
 const RECENT_COUNT = 30;
 
@@ -45,6 +47,12 @@ interface Prefs {
   hoverButtonSeen: boolean;
   /** In-app updates: mode, channel, how often to check. */
   updates: UpdatePrefs;
+  /** App theme; System follows the OS. */
+  theme: ThemeChoice;
+  /** Which dark palette (a registered shade id). */
+  darkShade: string;
+  /** In dark theme, show "None" paper dark with its ink flipped (display only). */
+  darkPages: boolean;
 }
 
 /** The toolbar's default size: about Samsung Notes' (40 px buttons). */
@@ -84,7 +92,7 @@ export function holdZoom(saved: number): number {
 export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, reopenPlace: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, reopenPlace: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS, theme: "system", darkShade: "dark", darkPages: true };
   try {
     const saved = migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}"));
     return { ...d, ...saved, updates: withUpdateDefaults(saved.updates as Partial<UpdatePrefs> | undefined) };
@@ -113,6 +121,10 @@ export class LibraryStore {
   query = $state("");
   tag = $state("");
   prefs: Prefs = $state(loadPrefs());
+
+  constructor() {
+    applyTheme(this.prefs);
+  }
   error = $state("");
   busy = $state(false);
   /** Note path -> object URL of its first-page thumbnail. */
@@ -164,6 +176,7 @@ export class LibraryStore {
   setPref<K extends keyof Prefs>(k: K, v: Prefs[K]) {
     this.prefs[k] = v;
     localStorage.setItem(PREFS, JSON.stringify(this.prefs));
+    if (k === "theme" || k === "darkShade") applyTheme(this.prefs);
   }
 
   open(place: Place, folder = "") {

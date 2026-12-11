@@ -152,7 +152,7 @@
     box-shadow: var(--shadow);
   }
   dialog::backdrop {
-    background: rgb(34 40 42 / 0.25);
+    background: rgb(var(--shade-rgb) / 0.25);
   }
   h2 {
     margin: 0 0 4px;
@@ -212,10 +212,10 @@
     font-weight: 600;
   }
   .danger {
-    color: #c8412e;
+    color: var(--danger);
   }
   .error {
-    color: #c8412e;
+    color: var(--danger);
   }
   .made {
     display: flex;

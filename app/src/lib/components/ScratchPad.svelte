@@ -72,7 +72,7 @@
     height: 132px;
     border-radius: 12px;
     overflow: hidden;
-    background: #fff;
+    background: var(--surface);
     border: 1px solid var(--rule);
   }
   canvas {

@@ -170,7 +170,7 @@
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    border: 1px solid rgba(0, 0, 0, 0.15);
+    border: 1px solid var(--rule);
   }
   .chip.next {
     width: 12px;

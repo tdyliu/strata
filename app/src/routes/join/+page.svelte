@@ -49,8 +49,8 @@
 <style>
   :global(body) {
     margin: 0;
-    background: var(--paper, #f6f7f4);
-    color: var(--graphite, #22282a);
+    background: var(--paper, var(--paper));
+    color: var(--graphite, var(--graphite));
     font-family: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
     font-size: 15px;
   }
@@ -70,16 +70,16 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #5b6568;
+    color: var(--slate);
     font-size: 13px;
     font-weight: 600;
   }
   input {
     min-height: 44px;
     padding: 0 12px;
-    border: 1px solid #d3d9d7;
+    border: 1px solid var(--rule);
     border-radius: 10px;
-    background: #fff;
+    background: var(--surface);
     color: inherit;
     font: inherit;
     font-size: 15px;
@@ -89,23 +89,23 @@
     align-items: center;
     justify-content: center;
     min-height: 44px;
-    border: 1px solid #d3d9d7;
+    border: 1px solid var(--rule);
     border-radius: 10px;
-    background: rgb(233 237 235 / 0.86);
+    background: var(--film);
     color: inherit;
     font: inherit;
     text-decoration: none;
     cursor: pointer;
   }
   .primary {
-    border-color: #1f6e78;
-    background: #1f6e78;
-    color: #f6f7f4;
+    border-color: var(--strata);
+    background: var(--strata);
+    color: var(--paper);
     font-weight: 600;
   }
   input:focus-visible,
   .button:focus-visible {
-    outline: 2px solid #1f6e78;
+    outline: 2px solid var(--strata);
     outline-offset: 2px;
   }
 </style>

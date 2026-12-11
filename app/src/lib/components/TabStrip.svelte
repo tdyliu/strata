@@ -137,7 +137,7 @@
     border-radius: 18px;
   }
   .tab[aria-selected="true"] {
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--rule);
   }
   .name {
@@ -231,7 +231,7 @@
     white-space: nowrap;
   }
   .menu button:hover {
-    background: #fff;
+    background: var(--surface);
   }
   svg path {
     fill: none;

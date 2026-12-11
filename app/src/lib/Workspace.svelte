@@ -1045,7 +1045,13 @@
     --film: rgb(233 237 235 / 0.86);
     --rule: #d3d9d7;
     --strata: #1f6e78;
-    --shadow: 0 6px 24px rgb(34 40 42 / 0.12);
+    --on-strata: #ffffff;
+    --danger: #a93a2a;
+    --surface: #ffffff;
+    --desk: #e3e7e4;
+    --shade-rgb: 34 40 42;
+    --strata-rgb: 31 110 120;
+    --shadow: 0 6px 24px rgb(var(--shade-rgb) / 0.12);
     font-family: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
     font-size: 15px;
     color: var(--graphite);
@@ -1197,7 +1203,7 @@
     backdrop-filter: blur(14px);
   }
   .tool[aria-pressed="true"] {
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 0 0 0 2px var(--strata);
   }
   .layers {
@@ -1209,7 +1215,7 @@
     stroke-width: 1.7;
   }
   .layers[aria-expanded="true"] {
-    background: #fff;
+    background: var(--surface);
   }
   .layers.flash {
     color: var(--strata);
@@ -1217,13 +1223,13 @@
   }
   @keyframes blocked {
     50% {
-      background: #fff;
+      background: var(--surface);
     }
   }
   @media (prefers-reduced-motion: reduce) {
     .layers.flash {
       animation: none;
-      background: #fff;
+      background: var(--surface);
     }
   }
   .badge {
@@ -1236,7 +1242,7 @@
     box-sizing: border-box;
     border-radius: 8px;
     background: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
     font-size: 11px;
     line-height: 16px;
     font-variant-numeric: tabular-nums;
@@ -1501,7 +1507,7 @@
     font-size: 15px;
   }
   .guest .notice {
-    color: #c8412e;
+    color: var(--danger);
   }
   .guest button {
     min-height: 36px;
