@@ -322,6 +322,7 @@
   });
   $effect(() => {
     tabs.sameName = library.prefs.sameName;
+    tabs.newKind = library.prefs.newKind;
   });
   // Import errors show where the user is: on the library, or on the open note.
   tabs.onerror = (msg) => {
@@ -481,6 +482,12 @@
       { id: "next-page", label: "Next page", keys: ["PageDown"], when: canvas, run: () => engine!.goToPage(engine!.state.page + 1) },
       { id: "prev-page", label: "Previous page", keys: ["PageUp"], when: canvas, run: () => engine!.goToPage(engine!.state.page - 1) },
       { id: "new-note", label: "New note", keys: ["Ctrl+N"], run: () => (tabs.newNote(), (showLibrary = false)) },
+      {
+        id: "new-note-other",
+        label: library.prefs.newKind === "canvas" ? "New Pages note" : "New Canvas note",
+        keys: ["Ctrl+Shift+N"],
+        run: () => (tabs.newNote(null, library.prefs.newKind === "canvas" ? "pages" : "canvas"), (showLibrary = false)),
+      },
       ...(native ? [{ id: "open", label: "Open", keys: ["Ctrl+O"], run: () => tabs.openWithDialog() }] : []),
       { id: "save", label: "Save", keys: ["Ctrl+S"], when: () => !!t(), run: () => tabs.save(t()!, false) },
       { id: "save-as", label: "Save as", keys: ["Ctrl+Shift+S"], when: () => !!t(), run: () => tabs.save(t()!, true) },
@@ -656,7 +663,7 @@
     store={library}
     {tabs}
     onopen={openNotes}
-    onnew={(folder) => ((showLibrary = false), tabs.newNote(folder))}
+    onnew={(folder, kind) => ((showLibrary = false), tabs.newNote(folder, kind))}
     onback={tabs.list.length ? () => (showLibrary = false) : undefined}
     onshortcuts={() => (showShortcuts = true)}
   />

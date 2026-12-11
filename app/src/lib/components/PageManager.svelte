@@ -202,6 +202,17 @@
   }
 
   // ---- setup ----
+  let convertNote = $state("");
+  function convert() {
+    convertNote = "";
+    if (setup.paper === "infinite") doc.toPages();
+    else {
+      const r = doc.toCanvas();
+      if (!r.ok) return void (convertNote = r.reason);
+    }
+    requestAnimationFrame(() => engine.setView(engine.fitView(0)));
+  }
+
   function setPaper(paper: PaperKind) {
     doc.setSetup({ paper });
     requestAnimationFrame(() => engine.setView(engine.fitView(Math.min(current, doc.pages.length - 1))));
@@ -296,6 +307,10 @@
               <label>Height <input type="number" min="20" max="2000" value={Math.round(setup.h / MM)} onchange={(e) => doc.setSetup({ h: Math.max(20, +e.currentTarget.value) * MM })} /> mm</label>
             </div>
           {/if}
+          <div class="convert">
+            <button class="quiet" onclick={convert}>{setup.paper === "infinite" ? "Convert to Pages" : "Convert to Canvas"}</button>
+            {#if convertNote}<p class="note" role="status">{convertNote}</p>{/if}
+          </div>
         </fieldset>
         {#if paged}
           <fieldset>
@@ -607,6 +622,18 @@
     font: inherit;
     border: 1px solid var(--rule);
     border-radius: 12px;
+  }
+  .convert {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .convert .note {
+    margin: 0;
+    color: var(--slate);
+    font-size: 13px;
   }
   .colors {
     display: flex;

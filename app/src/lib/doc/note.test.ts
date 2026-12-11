@@ -507,3 +507,54 @@ describe("remote updates", () => {
     expect([...d.stateVector()]).toEqual([...Y.encodeStateVector(d.ydoc)]);
   });
 });
+
+describe("Pages and Canvas", () => {
+  const line = (id: string, x0: number, y0: number, x1: number, y1: number): Stroke =>
+    buildStroke({ id, brush: "pen", def: LEGACY.pen, color: "#000000", size: 2, pressure: DEFAULT_PRESSURE, points: [x0, y0, 0.5, 0, 0, 0, x1, y1, 0.5, 0, 0, 1] });
+  const ys = (d: NoteDoc, page: number) => d.strokes(page).toArray().flatMap((m) => fromY(m).points.filter((_, i) => i % 6 === 1));
+
+  it("toCanvas stacks every page's ink onto one canvas", () => {
+    const d = NoteDoc.create({ paper: "a4" });
+    d.addPage(1);
+    d.addStrokes(0, [line("a", 10, 10, 50, 50)]);
+    d.addStrokes(1, [line("b", 10, 10, 50, 50)]);
+    expect(d.toCanvas()).toEqual({ ok: true });
+    expect(d.pages.length).toBe(1);
+    expect(d.setup.paper).toBe("infinite");
+    expect(d.strokes(0).length).toBe(2);
+    expect(Math.min(...fromY(d.strokes(0).get(1)).points.filter((_, i) => i % 6 === 1))).toBeGreaterThanOrEqual(1123);
+    d.undo.undo();
+    expect(d.pages.length).toBe(2);
+    expect(d.setup.paper).toBe("a4");
+  });
+
+  it("toCanvas refuses notes with PDF pages and changes nothing", () => {
+    const d = NoteDoc.create({ paper: "a4" });
+    d.setPageBg([0], { kind: "pdf", asset: "a".repeat(64), index: 0 }, [612, 792]);
+    const before = d.encode().length;
+    const r = d.toCanvas();
+    expect(r.ok).toBe(false);
+    expect(d.setup.paper).toBe("a4");
+    expect(d.encode().length).toBe(before);
+  });
+
+  it("toPages fits one page around the ink, with margins", () => {
+    const d = NoteDoc.create({ paper: "infinite" });
+    d.addStrokes(0, [line("a", -100, 50, 900, 2000)]);
+    d.toPages();
+    const s = d.setup;
+    expect(s.paper).toBe("custom");
+    expect(s.w).toBeGreaterThanOrEqual(1096);
+    expect(s.h).toBeGreaterThanOrEqual(2046);
+    const pts = fromY(d.strokes(0).get(0)).points;
+    for (let i = 0; i < pts.length; i += 6) {
+      expect(pts[i]).toBeGreaterThanOrEqual(0);
+      expect(pts[i]).toBeLessThanOrEqual(s.w);
+      expect(pts[i + 1]).toBeGreaterThanOrEqual(0);
+      expect(pts[i + 1]).toBeLessThanOrEqual(s.h);
+    }
+    expect(Math.min(...ys(d, 0))).toBeCloseTo(48, 3);
+    d.undo.undo();
+    expect(d.setup.paper).toBe("infinite");
+  });
+});

@@ -99,6 +99,8 @@ export type CloseChoice = "save" | "discard" | "cancel";
 export class Tabs {
   /** Settings > Storage: a new note whose name is taken replaces the old one (to the Bin), or takes a free name. */
   sameName: "rename" | "replace" = "rename";
+  /** What a plain "New note" makes (the library setting). */
+  newKind: "pages" | "canvas" = $state("pages");
 
   /** Replace only when no other open tab holds a note by that name: never bin a file someone has open. */
   private mayReplace(tab: Tab): boolean {
@@ -275,8 +277,9 @@ export class Tabs {
     this.onActivate(next, prev);
   }
 
-  newNote(folder: string | null = null): Tab {
-    return this.add(NoteDoc.create({ template: this.templateFor(folder) }), { folder });
+  newNote(folder: string | null = null, kind: "pages" | "canvas" = this.newKind): Tab {
+    const template = this.templateFor(folder);
+    return this.add(NoteDoc.create(kind === "canvas" ? { template, paper: "infinite" } : { template }), { folder });
   }
 
   /** Opens files as tabs; a file that is already open just comes to the front. */

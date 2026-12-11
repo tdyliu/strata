@@ -2,6 +2,7 @@
   import { native, type LibFolder, type LibNote } from "$lib/doc/io";
   import { uiZoom } from "./zoom";
   import Settings from "./Settings.svelte";
+  import NewNoteButton from "./NewNoteButton.svelte";
   import SyncBadge from "./SyncBadge.svelte";
   import { folderStatus, syncStore } from "$lib/doc/sync.svelte";
   import { FOLDER_COLORS, type LibraryStore } from "$lib/doc/library.svelte";
@@ -23,7 +24,7 @@
     tabs: Tabs;
     onopen: (paths: string[]) => void;
     /** A new note in the given folder. */
-    onnew: (folder: string) => void;
+    onnew: (folder: string, kind?: "pages" | "canvas") => void;
     /** Back to the open notes; absent when none are open. */
     onback?: () => void;
     onshortcuts?: () => void;
@@ -302,7 +303,7 @@
           <button class="quiet" aria-pressed={selecting} onclick={() => (selecting ? endSelect() : (selecting = true))}>
             {selecting ? "Done" : "Select"}
           </button>
-          <button class="primary" onclick={() => onnew(store.place === "folder" ? store.here : store.data?.root ?? "")}>New note</button>
+          <NewNoteButton kind={store.prefs.newKind} onnew={(kind) => onnew(store.place === "folder" ? store.here : store.data?.root ?? "", kind)} />
         </div>
       </div>
 
@@ -571,8 +572,7 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .quiet,
-  .primary {
+  .quiet {
     min-height: 44px;
     padding: 0 14px;
     border: 0;
@@ -581,11 +581,6 @@
   }
   .quiet[aria-pressed="true"] {
     background: var(--film);
-  }
-  .primary {
-    background: var(--strata);
-    color: var(--on-strata);
-    font-weight: 600;
   }
 
   .body {

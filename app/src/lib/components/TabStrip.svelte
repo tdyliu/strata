@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NewNoteButton from "./NewNoteButton.svelte";
   import { native, titleFromPath } from "$lib/doc/io";
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import SaveStatus from "./SaveStatus.svelte";
@@ -63,9 +64,7 @@
   </div>
   {#if tabs.active}<SaveStatus {tabs} tab={tabs.active} />{/if}
   <UpdatePill {tabs} />
-  <button class="icon" aria-label="New note" title="New note (Ctrl+N)" onclick={() => tabs.newNote()}>
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-  </button>
+  <NewNoteButton compact kind={tabs.newKind} onnew={(kind) => tabs.newNote(null, kind)} />
   {#if native}
     <div class="open">
       <button
@@ -114,7 +113,7 @@
     gap: 2px;
     pointer-events: none;
   }
-  .bar > * {
+  .bar > :global(*) {
     pointer-events: auto;
   }
   .tabs {
