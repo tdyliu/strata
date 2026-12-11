@@ -94,9 +94,9 @@ describe("dispatch", () => {
 
 describe("pen button pref", () => {
   it("migrates penEraser", () => {
-    expect(migratePrefs({ penEraser: "partial" })).toEqual({ penButton: "erase-cut" });
-    expect(migratePrefs({ penEraser: "stroke" })).toEqual({ penButton: "erase-whole" });
-    expect(migratePrefs({ penButton: "lasso", penEraser: "stroke" })).toEqual({ penButton: "lasso" });
-    expect(migratePrefs({ sort: "name" })).toEqual({ sort: "name" });
+    expect(migratePrefs({ penEraser: "partial" })).toEqual({ penButton: "erase-cut", welcomed: true });
+    expect(migratePrefs({ penEraser: "stroke" })).toEqual({ penButton: "erase-whole", welcomed: true });
+    expect(migratePrefs({ penButton: "lasso", penEraser: "stroke" })).toEqual({ penButton: "lasso", welcomed: true });
+    expect(migratePrefs({ sort: "name" })).toEqual({ sort: "name", welcomed: true });
   });
 });

@@ -170,7 +170,7 @@
     accent-color: var(--strata);
   }
   .error {
-    color: #a93a2a;
+    color: var(--danger);
   }
   h3 {
     margin: 16px 0 8px;

@@ -30,6 +30,7 @@ import { strokesToImage } from "../items/toimage";
 import { defaultDeps } from "../export/pdf";
 import { objectDraws } from "../items/draws";
 import { ItemTextures, zoomBucket } from "../items/textures";
+import { isFlippable } from "../doc/textures";
 import type { ObjectDraw } from "../items/backend";
 import { imageQuality } from "../brush/quality";
 import "../items/builtins";
@@ -879,6 +880,7 @@ export class InkEngine {
   // ---- rendering -------------------------------------------------------
 
   private invalidate() {
+    this.flipCache = new WeakMap();
     this.layerDirty = true;
     this.schedule();
     this.changed();
@@ -899,7 +901,27 @@ export class InkEngine {
   };
 
   private item(s: Stroke, pg: PageView): DrawItem {
-    return { ...s, off: origin(pg.rect), clip: pg.rect };
+    return { ...s, off: origin(pg.rect), clip: pg.rect, flip: this.flipOf(pg) };
+  }
+
+  /** Dark theme with "Adjust for dark theme" on (set by the app; see setDarkPages). */
+  private darkPages = false;
+  private flipCache = new WeakMap<PageView, boolean>();
+
+  /** A page shows flipped when dark pages are on, the paper is "None", and it has no PDF or picture under it. */
+  private flipOf(pg: PageView): boolean {
+    if (!this.darkPages) return false;
+    let f = this.flipCache.get(pg);
+    if (f === undefined) this.flipCache.set(pg, (f = isFlippable(this.setup.color, this.setup.texture) && !readBg(pg.y)));
+    return f;
+  }
+
+  /** Dark pages on or off, with the theme's paper and desk colours; redraws everything. */
+  setDarkPages(on: boolean, paper: string, desk: string) {
+    this.darkPages = on;
+    this.flipCache = new WeakMap();
+    this.renderer.setDark(paper, desk);
+    this.invalidate();
   }
 
   private visible(pg: PageView): boolean {
@@ -972,6 +994,8 @@ export class InkEngine {
         return {
           rect: pg.rect,
           color: this.setup.color,
+          flip: this.flipOf(pg),
+          texture: this.setup.texture,
           template: pg.template,
           unbounded: u,
           bg: bg ? bgBitmap({ ...bg, rotate }, pg.rect.w * px) : null,
@@ -1221,7 +1245,7 @@ export class InkEngine {
       bbox: emitter.bbox,
       reach: Infinity, // set at pen-up; live ink is never thinned
     };
-    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: stroke.color, def, ribbon: emitter.ribbon, off, clip: page.rect, opacity: stroke.opacity };
+    const shown: DrawItem = { stamps: emitter.stamps, count: 0, bbox: emitter.bbox, color: stroke.color, def, ribbon: emitter.ribbon, off, clip: page.rect, opacity: stroke.opacity, flip: this.flipOf(page) };
     this.active = {
       pointerId: e.pointerId,
       pointerType: e.pointerType,

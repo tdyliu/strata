@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETUP, GAP, layoutPages, pageSizeOf } from "./paper";
+import { DEFAULT_SETUP, GAP, PAPER_COLORS, layoutPages, pageSizeOf, readSetup } from "./paper";
 
 const page = (o: Record<string, unknown>) => ({ get: (k: string) => o[k] });
 
@@ -25,5 +25,20 @@ describe("pageSizeOf", () => {
 
   it("falls back to the setup size", () => {
     expect(pageSizeOf(DEFAULT_SETUP, page({}))).toEqual([794, 1123]);
+  });
+});
+
+describe("paper colours and textures in setup", () => {
+  const m = (o: Record<string, unknown>) => ({ get: (k: string) => o[k] });
+  it("reads a texture id", () => {
+    expect(readSetup(m({ ...DEFAULT_SETUP, texture: "crumpled" })).texture).toBe("crumpled");
+  });
+  it("ignores a bad or empty texture", () => {
+    expect(readSetup(m({ ...DEFAULT_SETUP, texture: 5 })).texture).toBeUndefined();
+    expect(readSetup(m({ ...DEFAULT_SETUP, texture: "" })).texture).toBeUndefined();
+  });
+  it("starts the colours with None", () => {
+    expect(PAPER_COLORS[0]).toEqual(["#FFFFFF", "None"]);
+    expect(PAPER_COLORS.map(([, n]) => n)).toEqual(["None", "Off-white", "Drafting film", "Cream", "Legal yellow", "Pale blue", "Pale green", "Pink", "Grey", "Kraft brown", "Dark"]);
   });
 });

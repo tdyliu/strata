@@ -251,7 +251,7 @@
     height: 18px;
     translate: -50% -50%;
     border-radius: 50%;
-    border: 2px solid #fff;
+    border: 2px solid var(--surface);
     box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
     pointer-events: none;
   }
@@ -299,11 +299,11 @@
     padding: 0 6px;
     border: 1px solid var(--rule);
     border-radius: 8px;
-    background: #fff;
+    background: var(--surface);
     font-variant-numeric: tabular-nums;
   }
   .values input[aria-invalid="true"] {
-    border-color: #a93a2a;
+    border-color: var(--danger);
   }
 
   section {

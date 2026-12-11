@@ -86,7 +86,7 @@
     color: var(--strata);
   }
   .icon[data-state="error"] {
-    color: #c8412e;
+    color: var(--danger);
   }
   svg path {
     fill: none;
@@ -146,7 +146,7 @@
     accent-color: var(--strata);
   }
   .menu button:hover {
-    background: #fff;
+    background: var(--surface);
   }
   .menu p.note {
     max-width: 260px;

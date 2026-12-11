@@ -207,6 +207,8 @@ The renderer keeps one screen-sized layer and does less work per change:
 | | stamp memory | 211 MB | 8.8 MB |
 | | open | 2,806 ms | 751 ms |
 
+v0.10.1 (dark theme, flipped pages), same build run in both themes on the same day: A4 page pan / zoom p95 16.6 / 8.4 ms dark vs 16.7 / 16.7 ms light; infinite canvas 16.7 / 8.5 dark vs 16.7 / 16.7 light; zoomed out 8.5 / 8.4 dark vs 16.7 / 8.4 light; 120 pages 16.7 / 16.7 dark vs 16.6 / 16.6 light; open 734 ms. Flipping costs nothing measurable; that day's light run was slower than v0.10.0's, so the 16.7 ms pans are the machine's state, not the change. Re-measure on a cool, plugged-in machine before reading these against v0.10.0.
+
 Known hitches: autosave of a 7 MB note blocks one frame for about 0.3 s (encode plus write), and zooming far out on a long note can stall one frame (about 0.2 s) while newly visible pages derive.
 
 ### Checked (phase 10a, 2026-12-10)

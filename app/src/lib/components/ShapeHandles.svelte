@@ -93,7 +93,7 @@
     border-radius: 50%;
     border: 2px solid var(--strata);
     background: white;
-    box-shadow: 0 1px 4px rgb(34 40 42 / 0.25);
+    box-shadow: 0 1px 4px rgb(var(--shade-rgb) / 0.25);
   }
   .handle.rotate::after {
     background: var(--strata);

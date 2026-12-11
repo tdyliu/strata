@@ -52,7 +52,7 @@
     font-size: 12px;
     font-weight: 600;
     paint-order: stroke;
-    stroke: #f6f7f4;
+    stroke: var(--paper);
     stroke-width: 3px;
   }
 </style>

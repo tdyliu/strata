@@ -139,6 +139,6 @@
   .danger {
     width: 100%;
     margin-top: 8px;
-    color: #c8412e !important;
+    color: var(--danger) !important;
   }
 </style>

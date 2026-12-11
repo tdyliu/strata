@@ -1,3 +1,6 @@
+import { IMPORT_EXTS, importTitle, importerFor, importerForBytes, type Importer } from "../import/registry";
+import "../import/builtins";
+import { canReplace, isDefaultTitle } from "./names";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { referencedAssets } from "../items/intake";
 import type { View } from "../ink/camera";
@@ -37,7 +40,8 @@ const AUTOSAVE_KEY = "strata.autosave";
 /** Paths of the tabs open at the end of the last session, for the "resume" start option. */
 const SESSION_KEY = "strata.session";
 const FILTERS = [{ name: "Strata note", extensions: ["strata"] }];
-const OPEN_FILTERS = [{ name: "Notes and PDFs", extensions: ["strata", "pdf"] }, ...FILTERS, { name: "PDF", extensions: ["pdf"] }];
+/** Built when the picker opens, so importers registered later (plugins) are offered too. */
+const openFilters = () => [{ name: "Notes, PDFs and other apps' notes", extensions: IMPORT_EXTS() }, ...FILTERS, { name: "PDF", extensions: ["pdf"] }];
 
 /** A PDF by name, or (for content URIs, which have none) by its first bytes. */
 export function isPdf(path: string, head?: Uint8Array): boolean {
@@ -93,6 +97,17 @@ export interface Tab {
 export type CloseChoice = "save" | "discard" | "cancel";
 
 export class Tabs {
+  /** Settings > Storage: a new note whose name is taken replaces the old one (to the Bin), or takes a free name. */
+  sameName: "rename" | "replace" = "rename";
+  /** What a plain "New note" makes (the library setting). */
+  newKind: "pages" | "canvas" = $state("pages");
+
+  /** Replace only when no other open tab holds a note by that name: never bin a file someone has open. */
+  private mayReplace(tab: Tab): boolean {
+    if (this.sameName !== "replace" || isDefaultTitle(tab.title)) return false;
+    return canReplace(tab.title, this.list.flatMap((t) => (t !== tab && t.path ? [t.path] : [])));
+  }
+
   list: Tab[] = $state([]);
   activeId = $state("");
   recent: string[] = $state(loadRecent());
@@ -262,8 +277,9 @@ export class Tabs {
     this.onActivate(next, prev);
   }
 
-  newNote(folder: string | null = null): Tab {
-    return this.add(NoteDoc.create({ template: this.templateFor(folder) }), { folder });
+  newNote(folder: string | null = null, kind: "pages" | "canvas" = this.newKind): Tab {
+    const template = this.templateFor(folder);
+    return this.add(NoteDoc.create(kind === "canvas" ? { template, paper: "infinite" } : { template }), { folder });
   }
 
   /** Opens files as tabs; a file that is already open just comes to the front. */
@@ -274,10 +290,20 @@ export class Tabs {
         this.activate(open.id);
         continue;
       }
+      const importer = importerFor(path);
+      if (importer) {
+        await this.importFile(path, importer);
+        continue;
+      }
       try {
         const bytes = isPdf(path) || path.startsWith("content:") ? await io.readBytes(path) : null;
         if (bytes && isPdf(path, bytes)) {
           await this.openPdf(path, bytes);
+          continue;
+        }
+        const sniffed = bytes && path.startsWith("content:") ? await importerForBytes(bytes) : null;
+        if (bytes && sniffed) {
+          await this.importFile(path, sniffed, bytes);
           continue;
         }
         const f = await io.readNote(path);
@@ -286,10 +312,27 @@ export class Tabs {
         this.remember(path);
       } catch (e) {
         this.forget(path);
-        // The note can't be shown, so report on the active tab rather than a modal.
-        const t = this.active ?? this.newNote();
-        t.error = `Couldn't open ${io.titleFromPath(path)}: ${e}`;
+        // The note can't be shown: report it (library or active tab), never in a new empty tab.
+        const msg = `Couldn't open ${io.titleFromPath(path)}: ${e}`;
+        if (this.onerror) this.onerror(msg);
+        else if (this.active) this.active.error = msg;
       }
+    }
+  }
+
+  /** Where import errors go (the library shows them); without it, on the active tab. */
+  onerror: ((msg: string) => void) | null = null;
+
+  /** Another app's note opens as a new, unsaved note; a file that can't be read opens nothing. */
+  private async importFile(path: string, importer: Importer, read?: Uint8Array) {
+    const title = importTitle(path, importer.exts);
+    try {
+      const { doc, files, notice } = await importer.run(read ?? (await io.readBytes(path)), title, { template: this.templateFor(null) });
+      this.add(doc, { title, files, notice: notice ?? "" });
+    } catch (e) {
+      const msg = `Couldn't import ${title}: ${e instanceof Error ? e.message : e}`;
+      if (this.onerror) this.onerror(msg);
+      else if (this.active) this.active.error = msg;
     }
   }
 
@@ -350,9 +393,11 @@ export class Tabs {
     }
   }
 
-  async openWithDialog() {
-    const picked = await openDialog({ multiple: true, filters: OPEN_FILTERS });
+  /** Opens or imports picked files; false when the picker was cancelled. */
+  async openWithDialog(): Promise<boolean> {
+    const picked = await openDialog({ multiple: true, filters: openFilters() });
     if (picked) await this.openPaths(picked);
+    return !!picked;
   }
 
   /** Notes recovered from a session that ended with unsaved, untitled work. */
@@ -372,7 +417,7 @@ export class Tabs {
     if (!io.native) return false;
     if (tab.kind === "pdf") return this.savePdf(tab, as);
     let path = tab.path;
-    if (!path && !as) path = await io.newNotePath(tab.title, tab.folder);
+    if (!path && !as) path = await io.newNotePath(tab.title, tab.folder, this.mayReplace(tab));
     if (!path || as) {
       path = await saveDialog({ defaultPath: `${tab.title}.strata`, filters: FILTERS });
       if (!path) return false;

@@ -170,7 +170,7 @@
     cursor: grab;
   }
   .point {
-    fill: #fff;
+    fill: var(--surface);
     stroke: var(--strata);
     stroke-width: 2.4;
     cursor: grab;
@@ -198,7 +198,7 @@
     min-height: 44px;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: #fff;
+    background: var(--surface);
     font: inherit;
     color: inherit;
     cursor: pointer;

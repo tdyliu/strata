@@ -5,6 +5,9 @@
   import type { NoteDoc } from "$lib/doc/note";
   import { PAPER_COLORS, PAPER_LABELS, pageSize, type PaperKind, type Setup } from "$lib/doc/paper";
   import TemplateCards from "./TemplateCards.svelte";
+  import { TILE, isFlippable, textureTile, textures } from "$lib/doc/textures";
+  import { readBg } from "$lib/doc/background";
+  import { theme } from "$lib/theme/apply.svelte";
   import PageStyle from "./PageStyle.svelte";
   import { drawPage, pageThumb } from "$lib/doc/thumbs";
   import type { LibNote } from "$lib/doc/io";
@@ -17,6 +20,8 @@
     onclose,
     onexport,
     onhistory,
+    darkPages = true,
+    ondarkpages,
   }: {
     engine: InkEngine;
     tabs: Tabs;
@@ -27,7 +32,16 @@
     onexport?: (pages: number[]) => void;
     /** Open revision history; undefined when the note has none. */
     onhistory?: () => void;
+    /** "Adjust for dark theme" (a global pref, mirrored in Settings). */
+    darkPages?: boolean;
+    ondarkpages?: (on: boolean) => void;
   } = $props();
+
+  /** Draws a texture's tile, scaled down, into a swatch's canvas. */
+  function tile(c: HTMLCanvasElement, id: string) {
+    const ctx = c.getContext("2d");
+    if (ctx) ctx.drawImage(textureTile(id) as CanvasImageSource, 0, 0, TILE / 4, TILE / 4, 0, 0, c.width, c.height);
+  }
 
   // The sheet is re-created per tab ({#key} in +page), so it reads its note once.
   const doc: NoteDoc = untrack(() => engine.doc);
@@ -66,8 +80,15 @@
     Object.values(thumbs).forEach(URL.revokeObjectURL);
   });
 
+  /** Pages whose thumbnail shows flipped in dark theme ("None" paper, nothing under the ink). */
+  let flips = $state(new Set<string>());
+  const flipping = $derived(darkPages && theme.dark);
+
   async function refreshThumbs() {
     const s = doc.setup;
+    const f = new Set<string>();
+    for (const page of doc.pages.toArray()) if (isFlippable(s.color, s.texture) && !readBg(page)) f.add(String(page.get("id")));
+    flips = f;
     for (const page of doc.pages.toArray()) {
       const id = String(page.get("id"));
       const png = await pageThumb(page, s); // cached per page until it changes
@@ -181,6 +202,17 @@
   }
 
   // ---- setup ----
+  let convertNote = $state("");
+  function convert() {
+    convertNote = "";
+    if (setup.paper === "infinite") doc.toPages();
+    else {
+      const r = doc.toCanvas();
+      if (!r.ok) return void (convertNote = r.reason);
+    }
+    requestAnimationFrame(() => engine.setView(engine.fitView(0)));
+  }
+
   function setPaper(paper: PaperKind) {
     doc.setSetup({ paper });
     requestAnimationFrame(() => engine.setView(engine.fitView(Math.min(current, doc.pages.length - 1))));
@@ -232,7 +264,7 @@
               onkeydown={(e) => key(e, i)}
               oncontextmenu={(e) => (e.preventDefault(), toggle(i))}
             >
-              {#if thumbs[id]}<img src={thumbs[id]} alt="" draggable="false" />{/if}
+              {#if thumbs[id]}<img src={thumbs[id]} alt="" draggable="false" class:flip={flipping && flips.has(id)} />{/if}
             </button>
             <span class="num">{i + 1}</span>
             <button class="check" aria-label="Select page {i + 1}" aria-pressed={selected.includes(i)} onclick={() => toggle(i)}>
@@ -275,6 +307,10 @@
               <label>Height <input type="number" min="20" max="2000" value={Math.round(setup.h / MM)} onchange={(e) => doc.setSetup({ h: Math.max(20, +e.currentTarget.value) * MM })} /> mm</label>
             </div>
           {/if}
+          <div class="convert">
+            <button class="quiet" onclick={convert}>{setup.paper === "infinite" ? "Convert to Pages" : "Convert to Canvas"}</button>
+            {#if convertNote}<p class="note" role="status">{convertNote}</p>{/if}
+          </div>
         </fieldset>
         {#if paged}
           <fieldset>
@@ -289,9 +325,20 @@
           <legend>Paper colour</legend>
           <div class="colors">
             {#each PAPER_COLORS as [hex, name] (hex)}
-              <button class="swatch" style:--ink={hex} aria-label={name} title={name} aria-pressed={setup.color === hex} onclick={() => doc.setSetup({ color: hex })}></button>
+              <button class="swatch" class:none={name === "None"} style:--ink={hex} aria-label={name} title={name} aria-pressed={!setup.texture && setup.color === hex} onclick={() => doc.setSetup({ color: hex, texture: "" })}></button>
             {/each}
           </div>
+          <div class="colors">
+            {#each textures() as t (t.id)}
+              <button class="swatch textured" aria-label={t.label} title={t.label} aria-pressed={setup.texture === t.id} onclick={() => doc.setSetup({ color: t.tint, texture: t.id })}
+                ><canvas width="36" height="36" use:tile={t.id}></canvas></button
+              >
+            {/each}
+          </div>
+          {#if ondarkpages}
+            <label class="check"><input type="checkbox" checked={darkPages} onchange={(e) => ondarkpages(e.currentTarget.checked)} />Adjust for dark theme</label>
+            <p class="hint">In dark theme, None pages turn dark and their ink turns light. Other papers stay as they are.</p>
+          {/if}
         </fieldset>
         <fieldset>
           <legend>Default template for new pages</legend>
@@ -332,7 +379,7 @@
     display: grid;
     align-items: end;
     justify-items: center;
-    background: rgb(34 40 42 / 0.2);
+    background: rgb(var(--shade-rgb) / 0.2);
   }
   .sheet {
     width: min(920px, var(--vw, 100vw));
@@ -427,7 +474,7 @@
     padding: 0;
     border: 1px solid var(--rule);
     border-radius: 3px;
-    background: #fff;
+    background: var(--surface);
     overflow: hidden;
     line-height: 0;
     min-height: 60px;
@@ -494,7 +541,7 @@
   .check[aria-pressed="true"] {
     background: var(--strata);
     border-color: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
   }
 
   footer {
@@ -521,7 +568,7 @@
     background: var(--film);
   }
   .danger {
-    color: #a93a2a;
+    color: var(--danger);
   }
 
   .setup {
@@ -552,7 +599,7 @@
     padding: 0 14px;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: #fff;
+    background: var(--surface);
   }
   .seg button[aria-pressed="true"] {
     border-color: var(--strata);
@@ -576,9 +623,23 @@
     border: 1px solid var(--rule);
     border-radius: 12px;
   }
+  .convert {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .convert .note {
+    margin: 0;
+    color: var(--slate);
+    font-size: 13px;
+  }
   .colors {
     display: flex;
     gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
   }
   .swatch {
     width: 36px;
@@ -587,13 +648,35 @@
     border-radius: 50%;
     border: 3px solid var(--paper);
     background: var(--ink);
-    box-shadow: 0 0 0 1px var(--rule);
+    box-shadow: 0 0 0 1px var(--slate);
     position: relative;
   }
   .swatch::after {
     content: "";
     position: absolute;
     inset: -7px;
+  }
+  /* Dark pages: lightness flipped, hue kept (close to ink/flip.ts). */
+  img.flip {
+    filter: invert(1) hue-rotate(180deg);
+  }
+  .swatch.none {
+    background: linear-gradient(to top right, transparent calc(50% - 1px), var(--danger) calc(50% - 1px), var(--danger) calc(50% + 1px), transparent calc(50% + 1px)), #ffffff;
+  }
+  .swatch.textured {
+    overflow: hidden;
+  }
+  .swatch.textured canvas {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    display: block;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
   }
   .swatch[aria-pressed="true"] {
     box-shadow: 0 0 0 2px var(--strata);

@@ -82,7 +82,7 @@
     flex-direction: column;
   }
   dialog::backdrop {
-    background: rgb(34 40 42 / 0.25);
+    background: rgb(var(--shade-rgb) / 0.25);
   }
   h2 {
     margin: 0 0 4px;
@@ -94,7 +94,7 @@
     color: var(--slate);
   }
   .error {
-    color: #a93a2a;
+    color: var(--danger);
   }
   .grid {
     overflow-y: auto;
@@ -117,7 +117,7 @@
   }
   .pg canvas {
     width: 112px;
-    background: #fff;
+    background: var(--surface);
     border: 1px solid var(--rule);
   }
   .pg[aria-pressed="true"] {
@@ -147,7 +147,7 @@
   .primary {
     border: 0;
     background: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
     font-weight: 600;
   }
   .primary:disabled {

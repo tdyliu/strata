@@ -186,7 +186,7 @@
     display: contents;
   }
   .textLayer :global(::selection) {
-    background: rgb(31 110 120 / 0.3);
+    background: rgb(var(--strata-rgb) / 0.3);
     color: transparent;
   }
   .textLayer :global(.endOfContent) {
@@ -223,7 +223,7 @@
     cursor: pointer;
   }
   .bar button:hover {
-    background: rgb(255 255 255 / 0.6);
+    background: color-mix(in srgb, var(--surface) 60%, transparent);
   }
   .bar button:focus-visible {
     outline: 2px solid var(--strata);
@@ -237,6 +237,6 @@
     opacity: 0.6;
   }
   .danger {
-    color: #a93a2a !important;
+    color: var(--danger) !important;
   }
 </style>

@@ -23,7 +23,25 @@ Subject: a pen-first notebook and sketchbook. Audience: people who write and dra
 
 Ink swatches (phase 1): graphite `#22282A`, cobalt `#2450A8`, vermilion `#C8412E`, moss `#4F7A2E`, ochre `#C99A2E`, highlighter yellow `#F2D43A`.
 
-Dark theme arrives in phase 10; tokens are named by role so it is a palette swap.
+### Dark shades (phase 10b)
+
+Tokens live in `app/src/lib/theme/tokens.ts` (the source of truth; `tokens.test.ts` checks AA for every set). Theme is Light / Dark / System; the dark palette is one of three shades. A plugin can `registerShade` more.
+
+| Token | Light | Dim | Dark (default) | Black |
+|---|---|---|---|---|
+| `--paper` | `#F6F7F4` | `#2A3134` | `#1B2022` | `#000000` |
+| `--graphite` | `#22282A` | `#EEF1F0` | `#E6EAE8` | `#E8ECEA` |
+| `--slate` | `#5B6568` | `#B6BFC1` | `#A3ADB0` | `#9DA7AA` |
+| `--film` | `rgb(233 237 235 / .86)` | `rgb(52 60 64 / .88)` | `rgb(38 45 48 / .88)` | `rgb(18 22 24 / .9)` |
+| `--rule` | `#D3D9D7` | `#4A5558` | `#3A4447` | `#2C3436` |
+| `--strata` | `#1F6E78` | `#7CC4CE` | `#5FB3BE` | `#56A9B4` |
+| `--on-strata` | `#FFFFFF` | `#12191B` | `#0E1416` | `#000000` |
+| `--danger` | `#A93A2A` | `#FF9E96` | `#FF8A80` | `#FF7B72` |
+| `--surface` | `#FFFFFF` | `#343C40` | `#252B2E` | `#121618` |
+| `--desk` | `#E3E7E4` | `#22282B` | `#141819` | `#000000` |
+| `--shade-rgb` | `34 40 42` | `0 0 0` | `0 0 0` | `0 0 0` |
+
+`--strata-rgb` is derived from `--strata` for translucent tints (`rgb(var(--strata-rgb) / .08)`). Content colours (ink, paper and folder swatches, brush samples) stay literal in components.
 
 ## Type
 

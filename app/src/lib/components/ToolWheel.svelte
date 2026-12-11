@@ -288,10 +288,10 @@
   .face {
     position: absolute;
     inset: 0;
-    filter: drop-shadow(0 6px 18px rgb(34 40 42 / 0.18));
+    filter: drop-shadow(0 6px 18px rgb(var(--shade-rgb) / 0.18));
   }
   .disc {
-    fill: rgb(236 240 238 / 0.97); /* nearly opaque: ink below mustn't compete with the samples */
+    fill: var(--film); /* nearly opaque: ink below mustn't compete with the samples */
     stroke: var(--rule);
   }
   .wedge {
@@ -299,10 +299,10 @@
     transition: fill 80ms;
   }
   .wedge.hot {
-    fill: rgb(255 255 255 / 0.7);
+    fill: color-mix(in srgb, var(--surface) 70%, transparent);
   }
   .wedge.on {
-    fill: #fff;
+    fill: var(--surface);
     stroke: var(--strata);
     stroke-width: 2;
   }
@@ -319,7 +319,7 @@
     stroke: var(--strata);
   }
   .knob {
-    fill: #fff;
+    fill: var(--surface);
     stroke: var(--strata);
     stroke-width: 2;
     pointer-events: none;
@@ -334,7 +334,7 @@
   }
   .hit:focus-visible {
     outline: none;
-    stroke: rgb(31 110 120 / 0.25);
+    stroke: rgb(var(--strata-rgb) / 0.25);
   }
 
   button {
@@ -367,7 +367,7 @@
     width: 72px;
     height: 72px;
     border-radius: 50%;
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--rule);
   }
   .mini {
@@ -375,7 +375,7 @@
     width: 30px;
     height: 30px;
     border-radius: 50%;
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--rule);
   }
   .chip {

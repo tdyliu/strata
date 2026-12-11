@@ -68,7 +68,7 @@
     box-shadow: var(--shadow);
   }
   dialog::backdrop {
-    background: rgb(34 40 42 / 0.25);
+    background: rgb(var(--shade-rgb) / 0.25);
   }
   h2 {
     margin: 0 0 12px;
@@ -147,7 +147,7 @@
   .primary {
     border: 0;
     background: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
     font-weight: 600;
   }
   button:focus-visible,

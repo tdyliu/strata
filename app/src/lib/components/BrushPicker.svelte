@@ -149,7 +149,7 @@
     text-align: left;
   }
   .brush[aria-pressed="true"] {
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 0 0 0 2px var(--strata);
   }
 

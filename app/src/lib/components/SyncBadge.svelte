@@ -40,6 +40,6 @@
     stroke: var(--strata);
   }
   .error {
-    stroke: #a93a2a;
+    stroke: var(--danger);
   }
 </style>

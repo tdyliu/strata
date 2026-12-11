@@ -78,7 +78,7 @@
   .frame {
     position: absolute;
     outline: calc(1.5px * var(--k)) solid var(--strata);
-    box-shadow: 0 0 0 100vmax rgb(34 40 42 / 0.28);
+    box-shadow: 0 0 0 100vmax rgb(var(--shade-rgb) / 0.28);
   }
   .edge {
     position: absolute;
@@ -144,7 +144,7 @@
     border-radius: 22px;
     background: var(--film);
     backdrop-filter: blur(12px);
-    box-shadow: 0 6px 24px rgb(34 40 42 / 0.12);
+    box-shadow: 0 6px 24px rgb(var(--shade-rgb) / 0.12);
   }
   .bar button {
     font: inherit;

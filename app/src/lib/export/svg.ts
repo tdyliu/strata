@@ -3,6 +3,7 @@
  * PDF backgrounds and textured strokes as embedded PNGs. Objects sit under their layer's ink, text
  * as <text>, images as cropped <image>; sticky notes on top.
  */
+import { TILE, textureOf, texturePng } from "../doc/textures";
 import { readBg } from "../doc/background";
 import { layerOf } from "../doc/layers";
 import { readMarks } from "../doc/marks";
@@ -34,6 +35,12 @@ export async function pageSvg(doc: NoteDoc, files: Map<string, Uint8Array>, page
   const [w, h] = pageSizeOf(doc.setup, y);
   const out: string[] = [`<svg xmlns="http://www.w3.org/2000/svg" width="${r2(w)}" height="${r2(h)}" viewBox="0 0 ${r2(w)} ${r2(h)}">`];
   out.push(`<rect width="100%" height="100%" fill="${esc(doc.setup.color)}"/>`);
+  if (doc.setup.texture && textureOf(doc.setup.texture)) {
+    // The paper's tile, repeating from the page origin like on screen.
+    const t = `${TILE}`;
+    out.push(`<defs><pattern id="paper" width="${t}" height="${t}" patternUnits="userSpaceOnUse"><image href="${dataUri(await texturePng(doc.setup.texture))}" width="${t}" height="${t}"/></pattern></defs>`);
+    out.push(`<rect width="100%" height="100%" fill="url(#paper)"/>`);
+  }
   if (readBg(y)) {
     const pic = await deps.picture({ doc, files, page, dpi: BG_DPI, background: true, ids: [], marks: false, kind: "png" });
     out.push(`<image href="${dataUri(pic.bytes)}" width="${r2(w)}" height="${r2(h)}" preserveAspectRatio="none"/>`);

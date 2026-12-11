@@ -11,6 +11,7 @@
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
   import { ColorStore, INKS } from "$lib/color.svelte";
   import { RAIL_MAX, RAIL_MIN, RAIL_SCALE, endPreview, holdZoom, liveSizes, previewSize } from "$lib/doc/library.svelte";
+  import Welcome from "$lib/components/Welcome.svelte";
   import Settings from "$lib/components/Settings.svelte";
   import ColorPicker from "$lib/components/ColorPicker.svelte";
   import ToolWheel from "$lib/components/ToolWheel.svelte";
@@ -59,6 +60,7 @@
   import { isPressureSpec, type PressureSpec } from "$lib/ink/pressure";
   import { InkEngine, brushTool, type EngineState } from "$lib/ink/engine";
   import { places } from "$lib/doc/places";
+  import { theme } from "$lib/theme/apply.svelte";
 
   const PRESSURE_KEY = "strata.pressure";
 
@@ -318,6 +320,21 @@
     if (!engine || !def) return;
     engine.set({ brush: $state.snapshot(def), size: Math.min(def.size.max, Math.max(def.size.min, engine.size)) });
   });
+  $effect(() => {
+    tabs.sameName = library.prefs.sameName;
+    tabs.newKind = library.prefs.newKind;
+  });
+  // Import errors show where the user is: on the library, or on the open note.
+  tabs.onerror = (msg) => {
+    if (showLibrary || !tabs.active) library.error = msg;
+    else tabs.active.error = msg;
+  };
+  // Dark theme: "None" pages show dark with flipped ink, the desk follows the theme.
+  $effect(() => {
+    const on = theme.dark && library.prefs.darkPages;
+    const t = theme.tokens;
+    engine?.setDarkPages(on, t.paper, t.desk);
+  });
   // Remember where the open note is viewed, half a second after it stops moving.
   $effect(() => {
     if (!s?.view || !library.prefs.reopenPlace) return;
@@ -465,6 +482,12 @@
       { id: "next-page", label: "Next page", keys: ["PageDown"], when: canvas, run: () => engine!.goToPage(engine!.state.page + 1) },
       { id: "prev-page", label: "Previous page", keys: ["PageUp"], when: canvas, run: () => engine!.goToPage(engine!.state.page - 1) },
       { id: "new-note", label: "New note", keys: ["Ctrl+N"], run: () => (tabs.newNote(), (showLibrary = false)) },
+      {
+        id: "new-note-other",
+        label: library.prefs.newKind === "canvas" ? "New Pages note" : "New Canvas note",
+        keys: ["Ctrl+Shift+N"],
+        run: () => (tabs.newNote(null, library.prefs.newKind === "canvas" ? "pages" : "canvas"), (showLibrary = false)),
+      },
       ...(native ? [{ id: "open", label: "Open", keys: ["Ctrl+O"], run: () => tabs.openWithDialog() }] : []),
       { id: "save", label: "Save", keys: ["Ctrl+S"], when: () => !!t(), run: () => tabs.save(t()!, false) },
       { id: "save-as", label: "Save as", keys: ["Ctrl+Shift+S"], when: () => !!t(), run: () => tabs.save(t()!, true) },
@@ -640,9 +663,20 @@
     store={library}
     {tabs}
     onopen={openNotes}
-    onnew={(folder) => ((showLibrary = false), tabs.newNote(folder))}
+    onnew={(folder, kind) => ((showLibrary = false), tabs.newNote(folder, kind))}
     onback={tabs.list.length ? () => (showLibrary = false) : undefined}
     onshortcuts={() => (showShortcuts = true)}
+  />
+{/if}
+
+{#if native && !solo && !library.prefs.welcomed}
+  <Welcome
+    onskip={() => library.setPref("welcomed", true)}
+    onimport={async () => {
+      const picked = await tabs.openWithDialog();
+      if (picked) library.setPref("welcomed", true);
+      return picked;
+    }}
   />
 {/if}
 
@@ -989,7 +1023,7 @@
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </header>
-      <Settings store={library} hold={false} onshortcuts={() => ((showSettings = false), (showShortcuts = true))} />
+      <Settings store={library} hold={false} onshortcuts={() => ((showSettings = false), (showShortcuts = true))} onwelcome={() => ((showSettings = false), (showLibrary = true), library.setPref("welcomed", false))} />
     </div>
   {/if}
   {#if showLayers && s}
@@ -1023,6 +1057,8 @@
         onclose={() => (showPages = false)}
         onexport={(p) => ((showPages = false), (exporting = p))}
         onhistory={hasHistory() ? () => ((showPages = false), (history = true)) : undefined}
+        darkPages={library.prefs.darkPages}
+        ondarkpages={(on) => library.setPref("darkPages", on)}
       />
     {/key}
   {/if}
@@ -1045,7 +1081,13 @@
     --film: rgb(233 237 235 / 0.86);
     --rule: #d3d9d7;
     --strata: #1f6e78;
-    --shadow: 0 6px 24px rgb(34 40 42 / 0.12);
+    --on-strata: #ffffff;
+    --danger: #a93a2a;
+    --surface: #ffffff;
+    --desk: #e3e7e4;
+    --shade-rgb: 34 40 42;
+    --strata-rgb: 31 110 120;
+    --shadow: 0 6px 24px rgb(var(--shade-rgb) / 0.12);
     font-family: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
     font-size: 15px;
     color: var(--graphite);
@@ -1197,7 +1239,7 @@
     backdrop-filter: blur(14px);
   }
   .tool[aria-pressed="true"] {
-    background: #fff;
+    background: var(--surface);
     box-shadow: inset 0 0 0 2px var(--strata);
   }
   .layers {
@@ -1209,7 +1251,7 @@
     stroke-width: 1.7;
   }
   .layers[aria-expanded="true"] {
-    background: #fff;
+    background: var(--surface);
   }
   .layers.flash {
     color: var(--strata);
@@ -1217,13 +1259,13 @@
   }
   @keyframes blocked {
     50% {
-      background: #fff;
+      background: var(--surface);
     }
   }
   @media (prefers-reduced-motion: reduce) {
     .layers.flash {
       animation: none;
-      background: #fff;
+      background: var(--surface);
     }
   }
   .badge {
@@ -1236,7 +1278,7 @@
     box-sizing: border-box;
     border-radius: 8px;
     background: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
     font-size: 11px;
     line-height: 16px;
     font-variant-numeric: tabular-nums;
@@ -1501,7 +1543,7 @@
     font-size: 15px;
   }
   .guest .notice {
-    color: #c8412e;
+    color: var(--danger);
   }
   .guest button {
     min-height: 36px;

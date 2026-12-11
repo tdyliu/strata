@@ -308,18 +308,41 @@ fn notes_dir_set(app: AppHandle, path: String) -> Result<notes_dir::MoveOutcome,
     Ok(r)
 }
 
-/// A free path for a note titled `title` ("Trip.strata", "Trip 2.strata", ...): in `folder`
-/// (a library folder) if given and still there, else in the notes folder.
+/// A path for a new note titled `title` ("Trip.strata", "Trip 2.strata", ...): in `folder`
+/// (a library folder) if given and still there, else in the notes folder. With `replace`, a
+/// note already named `title` moves to the bin and its name is reused.
 #[tauri::command]
-fn new_note_path(app: AppHandle, title: String, folder: Option<String>) -> Result<String, String> {
+fn new_note_path(
+    app: AppHandle,
+    title: String,
+    folder: Option<String>,
+    replace: Option<bool>,
+) -> Result<String, String> {
     let root = notes_dir(&app)?;
-    let dir = folder
-        .and_then(|f| library::folder_in(&root, &f))
-        .unwrap_or(root);
-    Ok(free_name(&dir, &title).to_string_lossy().into_owned())
+    Ok(note_path(&root, &title, folder, replace.unwrap_or(false))?
+        .to_string_lossy()
+        .into_owned())
 }
 
-fn free_name(dir: &std::path::Path, title: &str) -> std::path::PathBuf {
+fn note_path(
+    root: &std::path::Path,
+    title: &str,
+    folder: Option<String>,
+    replace: bool,
+) -> Result<std::path::PathBuf, String> {
+    let dir = folder
+        .and_then(|f| library::folder_in(root, &f))
+        .unwrap_or_else(|| root.to_path_buf());
+    let first = dir.join(format!("{}.{}", base_name(title), strata_format::EXTENSION));
+    if replace && first.is_file() {
+        library::trash(root, &[first.to_string_lossy().into_owned()]).map_err(|e| e.to_string())?;
+        return Ok(first);
+    }
+    Ok(free_name(&dir, title))
+}
+
+/// A title made safe for a file name ("Untitled" when nothing is left).
+fn base_name(title: &str) -> String {
     let clean: String = title
         .chars()
         .map(|c| {
@@ -330,10 +353,14 @@ fn free_name(dir: &std::path::Path, title: &str) -> std::path::PathBuf {
             }
         })
         .collect();
-    let base = match clean.trim().trim_end_matches('.') {
-        "" => "Untitled",
-        b => b,
-    };
+    match clean.trim().trim_end_matches('.') {
+        "" => "Untitled".into(),
+        b => b.into(),
+    }
+}
+
+fn free_name(dir: &std::path::Path, title: &str) -> std::path::PathBuf {
+    let base = base_name(title);
     (1..)
         .map(|n| match n {
             1 => dir.join(format!("{base}.{}", strata_format::EXTENSION)),
@@ -722,6 +749,26 @@ mod tests {
             "Untitled.strata"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn note_path_replace_trashes_existing() {
+        let root = std::env::temp_dir().join(format!("strata-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let old = root.join("Trip.strata");
+        std::fs::write(&old, b"old").unwrap();
+        let got = note_path(&root, "Trip", None, true).unwrap();
+        assert_eq!(got, old);
+        assert!(!old.exists(), "the old note moved to the bin");
+        assert_eq!(library::trash_list(&root).unwrap().len(), 1);
+        assert!(!root.join("Trip 2.strata").exists());
+        // Rename keeps today's behaviour.
+        std::fs::write(&old, b"again").unwrap();
+        assert_eq!(
+            note_path(&root, "Trip", None, false).unwrap(),
+            root.join("Trip 2.strata")
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

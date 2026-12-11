@@ -212,7 +212,7 @@
     min-height: 44px;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: #fff;
+    background: var(--surface);
     font: inherit;
     color: inherit;
     cursor: pointer;
@@ -220,7 +220,7 @@
   .row .primary {
     background: var(--strata);
     border-color: var(--strata);
-    color: #fff;
+    color: var(--on-strata);
   }
   .row button:disabled {
     opacity: 0.45;

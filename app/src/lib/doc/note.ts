@@ -6,7 +6,7 @@ import { POINT_STRIDE, buildStroke, type ShapeSpec, type Stroke } from "../ink/s
 import { assetName, readBg, type Bg } from "./background";
 import { itemAssets, itemMap, writeText, type Item, type NewItem } from "./items";
 import { BASE_LAYER, layerMap, layerOf, readLayers, type Layer } from "./layers";
-import { DEFAULT_SETUP, pageSize, pageSizeOf, readSetup, type Setup } from "./paper";
+import { DEFAULT_SETUP, layoutPages, pageSize, pageSizeOf, readSetup, type Setup } from "./paper";
 
 /** Transaction origin for edits made on this device; only these are undoable. */
 export const LOCAL = Symbol("local");
@@ -201,6 +201,69 @@ export class NoteDoc {
     for (const p of this.pages)
       for (const m of (p.get("strokes") as Y.Array<YStroke> | undefined) ?? []) if (brushOf(this.ydoc, String(m.get("brush"))).redact) return true;
     return false;
+  }
+
+  /**
+   * Pages to Canvas: every page's strokes and objects move onto the first page at the place
+   * they had in the page stack, and the paper becomes infinite. One undo step. Refused when a
+   * page has a PDF or picture background (those pages can't become canvas).
+   */
+  toCanvas(): { ok: true } | { ok: false; reason: string } {
+    if (this.pages.toArray().some((p) => readBg(p))) return { ok: false, reason: "This note has PDF or picture pages." };
+    const s = this.setup;
+    const rects = layoutPages(s, this.pages.map((p) => pageSizeOf(s, p)));
+    const keep = new Set(this.layers(0).map((l) => l.id));
+    this.step(() => {
+      if (this.setupMap.get("paper") === undefined) Object.entries(s).forEach(([k, v]) => this.setupMap.set(k, v));
+      for (let i = 1; i < this.pages.length; i++) {
+        const { x: dx, y: dy } = rects[i];
+        const moved = this.strokes(i).map((m) => {
+          const c = m.clone();
+          c.set("points", pointBlob(offsetPoints(readPoints(m), dx - rects[0].x, dy - rects[0].y)));
+          if (!keep.has(String(c.get("layer")))) c.delete("layer");
+          return c;
+        });
+        const objs = this.items(i).map((m) => {
+          const c = m.clone();
+          c.set("x", Number(m.get("x")) + dx - rects[0].x);
+          c.set("y", Number(m.get("y")) + dy - rects[0].y);
+          if (!keep.has(String(c.get("layer")))) c.delete("layer");
+          return c;
+        });
+        if (moved.length) this.strokes(0).push(moved);
+        if (objs.length) this.items(0).push(objs);
+      }
+      if (this.pages.length > 1) this.pages.delete(1, this.pages.length - 1);
+      this.pages.get(0).delete("w");
+      this.pages.get(0).delete("h");
+      this.setupMap.set("paper", "infinite");
+    });
+    return { ok: true };
+  }
+
+  /** Canvas to Pages: one custom page around all the ink, with a margin; at least A4. One undo step. */
+  toPages() {
+    const M = 48;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const m of this.strokes(0)) {
+      const p = readPoints(m);
+      for (let i = 0; i + 1 < p.length; i += 6) (x0 = Math.min(x0, p[i])), (x1 = Math.max(x1, p[i])), (y0 = Math.min(y0, p[i + 1])), (y1 = Math.max(y1, p[i + 1]));
+    }
+    for (const m of this.items(0)) {
+      const [x, y, w, h] = ["x", "y", "w", "h"].map((k) => Number(m.get(k)) || 0);
+      (x0 = Math.min(x0, x - w / 2)), (x1 = Math.max(x1, x + w / 2)), (y0 = Math.min(y0, y - h / 2)), (y1 = Math.max(y1, y + h / 2));
+    }
+    if (!Number.isFinite(x0)) [x0, y0, x1, y1] = [0, 0, 0, 0];
+    const [aw, ah] = pageSize({ ...this.setup, paper: "a4", landscape: false });
+    const w = Math.max(aw, x1 - x0 + 2 * M);
+    const h = Math.max(ah, y1 - y0 + 2 * M);
+    const dx = M - x0;
+    const dy = M - y0;
+    this.step(() => {
+      for (const m of this.strokes(0)) m.set("points", pointBlob(offsetPoints(readPoints(m), dx, dy)));
+      for (const m of this.items(0)) (m.set("x", Number(m.get("x")) + dx), m.set("y", Number(m.get("y")) + dy));
+      Object.entries({ ...this.setup, paper: "custom", w, h, landscape: false }).forEach(([k, v]) => this.setupMap.set(k, v));
+    });
   }
 
   /** Runs several edits as one undo step (nested steps join it). */
