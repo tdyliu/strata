@@ -24,6 +24,8 @@ interface Prefs {
   fps: number;
   /** Keep a rough picture under the ink while moving (a few MB of graphics memory). */
   overview: boolean;
+  /** Drawing backend; auto picks WebGPU when it is present and draws correctly (ink/gpu/pick.ts). */
+  renderer: "auto" | "webgpu" | "webgl2";
   /** Open a note where it was last viewed (this device only). */
   reopenPlace: boolean;
   /** Fingers: draw until a pen is seen (auto), always draw, or only navigate. */
@@ -98,7 +100,7 @@ export function holdZoom(saved: number): number {
 export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, reopenPlace: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS, theme: "system", darkShade: "dark", darkPages: true, newKind: "pages", sameName: "rename", welcomed: false };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, renderer: "auto", reopenPlace: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS, theme: "system", darkShade: "dark", darkPages: true, newKind: "pages", sameName: "rename", welcomed: false };
   try {
     const saved = migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}"));
     return { ...d, ...saved, updates: withUpdateDefaults(saved.updates as Partial<UpdatePrefs> | undefined) };

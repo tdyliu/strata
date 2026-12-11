@@ -7,6 +7,15 @@
   import SyncSettings from "./SyncSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
   import { shades } from "$lib/theme/tokens";
+  import { gpuStatus } from "$lib/ink/gpu/pick";
+  import { onMount } from "svelte";
+
+  let gpu = $state(gpuStatus());
+  onMount(() => {
+    const on = () => (gpu = gpuStatus());
+    window.addEventListener("strata-gpu", on);
+    return () => window.removeEventListener("strata-gpu", on);
+  });
 
   // App-wide settings, shown in the library menu and in the sheet over a note.
   let {
@@ -127,6 +136,16 @@
         <label><input type="radio" name="fps" checked={store.prefs.fps === r} onchange={() => store.setPref("fps", r)} />{r} fps (saves battery)</label>
       {/each}
       <label><input type="checkbox" checked={store.prefs.overview} onchange={(e) => store.setPref("overview", e.currentTarget.checked)} />Rough preview while moving (uses up to 8 MB of graphics memory)</label>
+    </fieldset>
+    <fieldset>
+      <legend>Renderer</legend>
+      {#each [["auto", "Automatic"], ["webgpu", "WebGPU"], ["webgl2", "WebGL2"]] as const as [v, label] (v)}
+        <label><input type="radio" name="renderer" checked={store.prefs.renderer === v} onchange={() => store.setPref("renderer", v)} />{label}</label>
+      {/each}
+      <p class="aside" data-testid="gpu-status">
+        Drawing with {gpu.using === "webgpu" ? "WebGPU" : "WebGL2"}{gpu.adapter ? ` on ${gpu.adapter}` : ""}.{gpu.reason && gpu.using === "webgl2" && store.prefs.renderer !== "webgl2" ? ` WebGPU isn't used: ${gpu.reason}.` : ""}
+        Automatic keeps WebGL2 unless WebGPU draws the same.
+      </p>
     </fieldset>
     <h3 class="section">Input</h3>
     <fieldset>

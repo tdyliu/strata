@@ -26,6 +26,10 @@ interface WgBuf extends Buf {
 }
 
 const FORMAT: GPUTextureFormat = "rgba8unorm";
+// Flag values from the WebGPU spec (TypeScript's DOM lib types the API but not these globals).
+const STAGE = { VERTEX: 1, FRAGMENT: 2 };
+const BUFFER = { COPY_DST: 0x8, UNIFORM: 0x40, STORAGE: 0x80 };
+const TEXTURE = { COPY_DST: 0x2, TEXTURE_BINDING: 0x4, RENDER_ATTACHMENT: 0x10 };
 const SLOT = 256;
 const SLOTS = 8192;
 const FACTOR: Record<Factor, GPUBlendFactor> = {
@@ -72,7 +76,7 @@ export class WebGpuGpu implements Gpu {
     /** Asked for a new device after a loss; null gives up on WebGPU. */
     private again: DeviceSource = async () => null,
   ) {
-    const ctx = canvas.getContext("webgpu");
+    const ctx = canvas.getContext("webgpu") as GPUCanvasContext | null;
     if (!ctx) throw new Error("WebGPU canvas context is not available");
     this.ctx = ctx;
     this.format = navigator.gpu.getPreferredCanvasFormat();
@@ -87,7 +91,7 @@ export class WebGpuGpu implements Gpu {
     this.graveyard = [];
     this.enc = this.pass = this.frame = null;
     this.used = 0;
-    const vf = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+    const vf = STAGE.VERTEX | STAGE.FRAGMENT;
     const ids = Object.keys(WGSL) as PipelineId[];
     const u = {} as Record<PipelineId, GPUBindGroupLayout>;
     const tex = {} as Record<PipelineId, GPUBindGroupLayout | null>;
@@ -101,14 +105,14 @@ export class WebGpuGpu implements Gpu {
       tex[id] = n
         ? d.createBindGroupLayout({
             entries: Array.from({ length: n }, (_, i) => [
-              { binding: 2 * i, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" as const } },
-              { binding: 2 * i + 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" as const } },
+              { binding: 2 * i, visibility: STAGE.FRAGMENT, texture: { sampleType: "float" as const } },
+              { binding: 2 * i + 1, visibility: STAGE.FRAGMENT, sampler: { type: "filtering" as const } },
             ]).flat(),
           })
         : null;
     }
     this.modules = modules;
-    const st = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }] });
+    const st = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: STAGE.VERTEX, buffer: { type: "read-only-storage" } }] });
     this.layouts = { u, tex, st };
     const lin = { magFilter: "linear", minFilter: "linear" } as const;
     this.samplers = {
@@ -117,7 +121,7 @@ export class WebGpuGpu implements Gpu {
       linear: d.createSampler(lin),
       nearest: d.createSampler(),
     };
-    this.ring = d.createBuffer({ size: SLOT * SLOTS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.ring = d.createBuffer({ size: SLOT * SLOTS, usage: BUFFER.UNIFORM | BUFFER.COPY_DST });
     this.uGroups = Object.fromEntries(
       ids.map((id) => [id, d.createBindGroup({ layout: u[id], entries: [{ binding: 0, resource: { buffer: this.ring, size: LAYOUTS[id].size * 4 } }] })]),
     ) as Record<PipelineId, GPUBindGroup>;
@@ -157,7 +161,7 @@ export class WebGpuGpu implements Gpu {
     const tex = this.device.createTexture({
       size: [w, h],
       format: FORMAT,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      usage: TEXTURE.RENDER_ATTACHMENT | TEXTURE.TEXTURE_BINDING,
     });
     return { kind: "target", w, h, id: ++this.ids, tex, view: tex.createView(), linear } as WgTarget;
   }
@@ -184,7 +188,7 @@ export class WebGpuGpu implements Gpu {
       size: [Math.max(1, w), Math.max(1, h)],
       format: FORMAT,
       mipLevelCount: Math.floor(Math.log2(Math.max(w, h, 1))) + 1,
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      usage: TEXTURE.TEXTURE_BINDING | TEXTURE.COPY_DST | TEXTURE.RENDER_ATTACHMENT,
     });
     return { kind: "tex", id: ++this.ids, tex, view: tex.createView(), repeat };
   }
@@ -217,7 +221,7 @@ export class WebGpuGpu implements Gpu {
 
   vertices(data: Float32Array, into?: Buf, _stream = false): Buf {
     // Always a fresh buffer: draws already recorded may still read the old contents.
-    const buf = this.device.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: GPUBufferUsage.STORAGE, mappedAtCreation: true });
+    const buf = this.device.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: BUFFER.STORAGE, mappedAtCreation: true });
     new Float32Array(buf.getMappedRange(), 0, data.length).set(data);
     buf.unmap();
     const b = into as WgBuf | undefined;
@@ -321,7 +325,7 @@ export class WebGpuGpu implements Gpu {
     const key = `${id}|${b ? `${b.op}${b.src}${b.dst}` : "-"}|${format}`;
     let p = this.pipelines.get(key);
     if (p) return p;
-    const c: GPUBlendComponent | undefined = b && { operation: b.op, srcFactor: FACTOR[b.src], dstFactor: FACTOR[b.dst] };
+    const c: GPUBlendComponent | undefined = b ? { operation: b.op, srcFactor: FACTOR[b.src], dstFactor: FACTOR[b.dst] } : undefined;
     const groups = [this.layouts.u[id]];
     if (this.layouts.tex[id]) groups.push(this.layouts.tex[id]!);
     if (id === "stamp" || id === "capsule") groups.push(this.layouts.st);
