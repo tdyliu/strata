@@ -1,3 +1,4 @@
+import { canReplace } from "./names";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { referencedAssets } from "../items/intake";
 import type { View } from "../ink/camera";
@@ -93,6 +94,15 @@ export interface Tab {
 export type CloseChoice = "save" | "discard" | "cancel";
 
 export class Tabs {
+  /** Settings > Storage: a new note whose name is taken replaces the old one (to the Bin), or takes a free name. */
+  sameName: "rename" | "replace" = "rename";
+
+  /** Replace only when no other open tab holds a note by that name: never bin a file someone has open. */
+  private mayReplace(tab: Tab): boolean {
+    if (this.sameName !== "replace") return false;
+    return canReplace(tab.title, this.list.flatMap((t) => (t !== tab && t.path ? [t.path] : [])));
+  }
+
   list: Tab[] = $state([]);
   activeId = $state("");
   recent: string[] = $state(loadRecent());
@@ -372,7 +382,7 @@ export class Tabs {
     if (!io.native) return false;
     if (tab.kind === "pdf") return this.savePdf(tab, as);
     let path = tab.path;
-    if (!path && !as) path = await io.newNotePath(tab.title, tab.folder);
+    if (!path && !as) path = await io.newNotePath(tab.title, tab.folder, this.mayReplace(tab));
     if (!path || as) {
       path = await saveDialog({ defaultPath: `${tab.title}.strata`, filters: FILTERS });
       if (!path) return false;

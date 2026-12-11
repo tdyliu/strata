@@ -319,6 +319,9 @@
     if (!engine || !def) return;
     engine.set({ brush: $state.snapshot(def), size: Math.min(def.size.max, Math.max(def.size.min, engine.size)) });
   });
+  $effect(() => {
+    tabs.sameName = library.prefs.sameName;
+  });
   // Dark theme: "None" pages show dark with flipped ink, the desk follows the theme.
   $effect(() => {
     const on = theme.dark && library.prefs.darkPages;

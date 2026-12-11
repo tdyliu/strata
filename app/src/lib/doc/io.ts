@@ -137,8 +137,9 @@ export function remapPath(p: string, pairs: [string, string][]): string {
 }
 
 /** A free path in the default notes folder (~/Strata on desktop). */
-export const newNotePath = (title: string, folder?: string | null) =>
-  invoke<string>("new_note_path", { title, folder: folder || null });
+/** A path for a new note; with `replace`, a note already named `title` goes to the Bin and its name is reused. */
+export const newNotePath = (title: string, folder?: string | null, replace = false) =>
+  invoke<string>("new_note_path", { title, folder: folder || null, replace });
 export const startupPaths = () => invoke<string[]>("startup_paths");
 
 /** "C:\\notes\\Trip.strata" or a content:// URI -> "Trip". */
