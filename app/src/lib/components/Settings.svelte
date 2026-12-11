@@ -6,15 +6,19 @@
   import CollabSettings from "./CollabSettings.svelte";
   import SyncSettings from "./SyncSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
+  import { shades } from "$lib/theme/tokens";
 
   // App-wide settings, shown in the library menu and in the sheet over a note.
   let {
     store,
     onshortcuts,
+    onwelcome,
     hold = true,
   }: {
     store: LibraryStore;
     onshortcuts?: () => void;
+    /** Opens the welcome screen again. */
+    onwelcome?: () => void;
     /** Keep this panel at its saved size while the interface size is previewed (off when the container does it). */
     hold?: boolean;
   } = $props();
@@ -58,6 +62,25 @@
 </script>
 
 <div class="settings" style:zoom={hold ? holdZoom(store.prefs.uiScale ?? 1) : 1}>
+    <h3 class="section">Appearance</h3>
+    <fieldset>
+      <legend>Theme</legend>
+      {#each [["light", "Light"], ["dark", "Dark"], ["system", "Match system"]] as const as [v, label] (v)}
+        <label><input type="radio" name="theme" checked={store.prefs.theme === v} onchange={() => store.setPref("theme", v)} />{label}</label>
+      {/each}
+    </fieldset>
+    <fieldset>
+      <legend>Dark shade</legend>
+      {#each shades() as s (s.id)}
+        <label><input type="radio" name="shade" checked={store.prefs.darkShade === s.id} onchange={() => store.setPref("darkShade", s.id)} />{s.label}</label>
+      {/each}
+      <p class="aside">Black saves power on OLED screens.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Pages in dark theme</legend>
+      <label><input type="checkbox" checked={store.prefs.darkPages} onchange={(e) => store.setPref("darkPages", e.currentTarget.checked)} />Adjust page colour for dark theme</label>
+      <p class="aside">Pages with no paper colour turn dark and their ink turns light. Coloured paper, pictures and exports stay as they are.</p>
+    </fieldset>
     <h3 class="section">Display</h3>
     <fieldset>
       <legend>Interface size</legend>
@@ -135,13 +158,32 @@
       <label><input type="checkbox" checked={store.prefs.wheelPinned} onchange={(e) => store.setPref("wheelPinned", e.currentTarget.checked)} />Keep a small wheel in the corner</label>
       <p class="aside">The Tab key opens it too (change it under Keyboard shortcuts).</p>
     </fieldset>
-    {#if native && !ANDROID}
+    {#if native}
       <h3 class="section">Storage</h3>
+      {#if !ANDROID}
       <fieldset>
         <legend>Notes folder</legend>
         <p class="aside path">{notesDir}</p>
         <button class="shortcuts" onclick={changeNotesDir}>Change…</button>
         {#if notesMsg}<p class="aside">{notesMsg}</p>{/if}
+      </fieldset>
+      {/if}
+      <fieldset>
+        <legend>When Strata opens</legend>
+        {#each [["resume", "Reopen the notes I had open"], ["home", "Show the library"], ["new", "Start a new note"]] as const as [v, label] (v)}
+          <label><input type="radio" name="start" checked={store.prefs.start === v} onchange={() => store.setPref("start", v)} />{label}</label>
+        {/each}
+      </fieldset>
+      <fieldset>
+        <legend>New notes are</legend>
+        <label><input type="radio" name="new-kind" checked={store.prefs.newKind === "pages"} onchange={() => store.setPref("newKind", "pages")} />Pages</label>
+        <label><input type="radio" name="new-kind" checked={store.prefs.newKind === "canvas"} onchange={() => store.setPref("newKind", "canvas")} />Canvas (no page edges)</label>
+        <p class="aside">The arrow next to New note, or holding it, offers the other kind.</p>
+      </fieldset>
+      <fieldset>
+        <legend>When a new note's name is taken</legend>
+        <label><input type="radio" name="same-name" checked={store.prefs.sameName === "rename"} onchange={() => store.setPref("sameName", "rename")} />Pick a new name (Trip 2)</label>
+        <label><input type="radio" name="same-name" checked={store.prefs.sameName === "replace"} onchange={() => store.setPref("sameName", "replace")} />Replace the existing note (it moves to the Bin)</label>
       </fieldset>
       <fieldset>
         <legend>Opening notes</legend>
@@ -158,6 +200,9 @@
     {/if}
     {#if onshortcuts}
       <button class="shortcuts" onclick={onshortcuts}>Keyboard shortcuts</button>
+    {/if}
+    {#if native && onwelcome}
+      <button class="shortcuts" onclick={onwelcome}>Show welcome again</button>
     {/if}
 </div>
 

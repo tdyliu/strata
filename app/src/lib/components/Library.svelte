@@ -4,7 +4,7 @@
   import Settings from "./Settings.svelte";
   import SyncBadge from "./SyncBadge.svelte";
   import { folderStatus, syncStore } from "$lib/doc/sync.svelte";
-  import { FOLDER_COLORS, type LibraryStore, type StartView } from "$lib/doc/library.svelte";
+  import { FOLDER_COLORS, type LibraryStore } from "$lib/doc/library.svelte";
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import type { Sort } from "$lib/doc/arrange";
   import AskDialog, { type Ask } from "./AskDialog.svelte";
@@ -43,12 +43,6 @@
     ["modified", "Last edited"],
     ["created", "Created"],
     ["name", "Name"],
-  ];
-
-  const STARTS: [StartView, string][] = [
-    ["resume", "Reopen the notes I had open"],
-    ["home", "Show this library"],
-    ["new", "Start a new note"],
   ];
 
   function question(q: Omit<Ask, "resolve">): Promise<string | null> {
@@ -244,12 +238,6 @@
               >
             </fieldset>
           {/if}
-          <fieldset>
-            <legend>When Strata opens</legend>
-            {#each STARTS as [id, label] (id)}
-              <label><input type="radio" name="start" checked={store.prefs.start === id} onchange={() => store.setPref("start", id)} />{label}</label>
-            {/each}
-          </fieldset>
           <Settings {store} onshortcuts={onshortcuts && (() => ((showMore = false), onshortcuts!()))} />
         </div>
       {/if}
