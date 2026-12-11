@@ -35,14 +35,18 @@ struct Header {
     path: Option<String>,
     manifest: Manifest,
     doc: usize,
+    /// The doc is raw deflate, for the webview to inflate (cheaper than sending it inflated).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    deflated: bool,
     /// Name and length of each file after the doc, in order.
     files: Vec<(String, usize)>,
 }
 
-fn frame(d: Document) -> Result<Vec<u8>, String> {
+fn frame(d: Document, deflated: bool) -> Result<Vec<u8>, String> {
     let header = Header {
         path: None,
         doc: d.doc.len(),
+        deflated,
         files: d.files.iter().map(|(k, v)| (k.clone(), v.len())).collect(),
         manifest: d.manifest,
     };
@@ -90,9 +94,8 @@ async fn open_document(app: AppHandle, path: String) -> Result<Response, String>
         .fs()
         .read(FilePath::from_str(&path).unwrap())
         .map_err(err)?;
-    Ok(Response::new(frame(
-        strata_format::read(Cursor::new(bytes)).map_err(err)?,
-    )?))
+    let (doc, deflated) = strata_format::read_packed(Cursor::new(bytes)).map_err(err)?;
+    Ok(Response::new(frame(doc, deflated)?))
 }
 
 fn pack_size_ok(len: u64) -> bool {
@@ -731,10 +734,10 @@ mod tests {
                 ("thumbs/a.png".into(), vec![]),
             ]),
         };
-        let (path, back) = unframe(&frame(d.clone()).unwrap()).unwrap();
+        let (path, back) = unframe(&frame(d.clone(), false).unwrap()).unwrap();
         assert_eq!(path, None);
         assert_eq!(back, d);
         assert!(unframe(&[1, 0]).is_err());
-        assert!(unframe(&frame(d).unwrap()[..20]).is_err());
+        assert!(unframe(&frame(d, false).unwrap()[..20]).is_err());
     }
 }

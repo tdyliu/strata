@@ -3838,6 +3838,7 @@ dependencies = [
 name = "strata-format"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "serde",
  "serde_json",
  "sha2 0.11.3",

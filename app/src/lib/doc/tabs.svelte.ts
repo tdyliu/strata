@@ -26,6 +26,7 @@ export interface PdfChoice {
 export const PASSWORD_NOTICE = "Saved without the password. Strata can't write password-protected PDFs yet.";
 
 import { version as APP_VERSION } from "../../../package.json";
+import { places } from "./places";
 const AUTOSAVE_MS = 2000;
 /** A revision marker at most this often during autosave; explicit saves always add one. */
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
@@ -238,6 +239,7 @@ export class Tabs {
       t.title = io.titleFromPath(to);
     }
     this.recent = this.recent.map((r) => io.remapPath(r, pairs));
+    places().remap((p) => io.remapPath(p, pairs));
     localStorage.setItem(RECENT_KEY, JSON.stringify(this.recent));
     // Before anything opens (the notes folder moved at launch) the saved session follows too.
     if (this.list.length) this.persist();

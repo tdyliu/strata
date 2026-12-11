@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frame, remapPath, titleFromPath, unframe, type FileData } from "./io";
+import { frame, openFrame, remapPath, titleFromPath, unframe, type FileData } from "./io";
 
 describe("frame", () => {
   it("round-trips doc and files", () => {
@@ -38,5 +38,32 @@ describe("titleFromPath", () => {
     expect(titleFromPath("C:\\notes\\Trip.strata")).toBe("Trip");
     expect(titleFromPath("/home/a/Field notes.STRATA")).toBe("Field notes");
     expect(titleFromPath("content://media/doc/My%20sketch.strata")).toBe("My sketch");
+  });
+});
+
+describe("openFrame", () => {
+  const pack = (h: object, body: Uint8Array[]) => {
+    const head = new TextEncoder().encode(JSON.stringify(h));
+    const out = new Uint8Array(4 + head.length + body.reduce((n, b) => n + b.length, 0));
+    new DataView(out.buffer).setUint32(0, head.length, true);
+    out.set(head, 4);
+    let at = 4 + head.length;
+    for (const b of body) out.set(b, (at += b.length) - b.length);
+    return out;
+  };
+  const doc = new TextEncoder().encode("stroke ".repeat(400));
+  const file = new Uint8Array([1, 2, 3]);
+
+  it("inflates a doc the native side sent still compressed", async () => {
+    const z = new Uint8Array(await new Response(new Blob([doc]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+    const f = await openFrame(pack({ manifest: { title: "t" }, doc: z.length, deflated: true, files: [["a.png", 3]] }, [z, file]));
+    expect(f.doc).toEqual(doc);
+    expect(f.files.get("a.png")).toEqual(file);
+    expect(f.manifest).toEqual({ title: "t" });
+  });
+
+  it("passes an uncompressed doc through", async () => {
+    const f = await openFrame(pack({ manifest: {}, doc: doc.length, files: [] }, [doc]));
+    expect(f.doc).toEqual(doc);
   });
 });
