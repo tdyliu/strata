@@ -1023,6 +1023,8 @@
         onclose={() => (showPages = false)}
         onexport={(p) => ((showPages = false), (exporting = p))}
         onhistory={hasHistory() ? () => ((showPages = false), (history = true)) : undefined}
+        darkPages={library.prefs.darkPages}
+        ondarkpages={(on) => library.setPref("darkPages", on)}
       />
     {/key}
   {/if}

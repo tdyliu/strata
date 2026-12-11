@@ -5,6 +5,7 @@
   import type { NoteDoc } from "$lib/doc/note";
   import { PAPER_COLORS, PAPER_LABELS, pageSize, type PaperKind, type Setup } from "$lib/doc/paper";
   import TemplateCards from "./TemplateCards.svelte";
+  import { TILE, textureTile, textures } from "$lib/doc/textures";
   import PageStyle from "./PageStyle.svelte";
   import { drawPage, pageThumb } from "$lib/doc/thumbs";
   import type { LibNote } from "$lib/doc/io";
@@ -17,6 +18,8 @@
     onclose,
     onexport,
     onhistory,
+    darkPages = true,
+    ondarkpages,
   }: {
     engine: InkEngine;
     tabs: Tabs;
@@ -27,7 +30,16 @@
     onexport?: (pages: number[]) => void;
     /** Open revision history; undefined when the note has none. */
     onhistory?: () => void;
+    /** "Adjust for dark theme" (a global pref, mirrored in Settings). */
+    darkPages?: boolean;
+    ondarkpages?: (on: boolean) => void;
   } = $props();
+
+  /** Draws a texture's tile, scaled down, into a swatch's canvas. */
+  function tile(c: HTMLCanvasElement, id: string) {
+    const ctx = c.getContext("2d");
+    if (ctx) ctx.drawImage(textureTile(id) as CanvasImageSource, 0, 0, TILE / 4, TILE / 4, 0, 0, c.width, c.height);
+  }
 
   // The sheet is re-created per tab ({#key} in +page), so it reads its note once.
   const doc: NoteDoc = untrack(() => engine.doc);
@@ -289,9 +301,20 @@
           <legend>Paper colour</legend>
           <div class="colors">
             {#each PAPER_COLORS as [hex, name] (hex)}
-              <button class="swatch" style:--ink={hex} aria-label={name} title={name} aria-pressed={setup.color === hex} onclick={() => doc.setSetup({ color: hex })}></button>
+              <button class="swatch" class:none={name === "None"} style:--ink={hex} aria-label={name} title={name} aria-pressed={!setup.texture && setup.color === hex} onclick={() => doc.setSetup({ color: hex, texture: "" })}></button>
             {/each}
           </div>
+          <div class="colors">
+            {#each textures() as t (t.id)}
+              <button class="swatch textured" aria-label={t.label} title={t.label} aria-pressed={setup.texture === t.id} onclick={() => doc.setSetup({ color: t.tint, texture: t.id })}
+                ><canvas width="36" height="36" use:tile={t.id}></canvas></button
+              >
+            {/each}
+          </div>
+          {#if ondarkpages}
+            <label class="check"><input type="checkbox" checked={darkPages} onchange={(e) => ondarkpages(e.currentTarget.checked)} />Adjust for dark theme</label>
+            <p class="hint">In dark theme, None pages turn dark and their ink turns light. Other papers stay as they are.</p>
+          {/if}
         </fieldset>
         <fieldset>
           <legend>Default template for new pages</legend>
@@ -579,6 +602,8 @@
   .colors {
     display: flex;
     gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
   }
   .swatch {
     width: 36px;
@@ -594,6 +619,24 @@
     content: "";
     position: absolute;
     inset: -7px;
+  }
+  .swatch.none {
+    background: linear-gradient(to top right, transparent calc(50% - 1px), var(--danger) calc(50% - 1px), var(--danger) calc(50% + 1px), transparent calc(50% + 1px)), #ffffff;
+  }
+  .swatch.textured {
+    overflow: hidden;
+  }
+  .swatch.textured canvas {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    display: block;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
   }
   .swatch[aria-pressed="true"] {
     box-shadow: 0 0 0 2px var(--strata);

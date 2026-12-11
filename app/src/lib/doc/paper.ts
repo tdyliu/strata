@@ -12,6 +12,8 @@ export interface Setup {
   color: string;
   /** Template id for new pages. Each page stores its own. */
   template: string;
+  /** Paper texture id (doc/textures.ts); absent = flat colour. Older versions ignore it and show the tint. */
+  texture?: string;
 }
 
 export const SIZES: Record<"a4" | "letter" | "a5", [number, number]> = {
@@ -29,10 +31,18 @@ export const PAPER_LABELS: Record<PaperKind, string> = {
   endless: "Endless scroll",
 };
 
+/** "None" is plain white: the paper dark pages flip in dark theme. */
 export const PAPER_COLORS = [
-  ["#FFFFFF", "White"],
+  ["#FFFFFF", "None"],
+  ["#FAF8F3", "Off-white"],
   ["#F6F7F4", "Drafting film"],
   ["#F4EEDC", "Cream"],
+  ["#FBF3C4", "Legal yellow"],
+  ["#E3EEF7", "Pale blue"],
+  ["#E5F1E4", "Pale green"],
+  ["#F8E6EA", "Pink"],
+  ["#E6E8E8", "Grey"],
+  ["#D8C3A5", "Kraft brown"],
   ["#22282A", "Dark"],
 ] as const;
 
@@ -125,5 +135,6 @@ export function readSetup(m: { get(k: string): unknown } | null): Setup {
     landscape: pick("landscape", (v) => typeof v === "boolean"),
     color: pick("color", (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)),
     template: pick("template", (v) => typeof v === "string"),
+    ...(typeof m.get("texture") === "string" && m.get("texture") ? { texture: m.get("texture") as string } : {}),
   };
 }
