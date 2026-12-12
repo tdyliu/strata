@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canReplace, isDefaultTitle } from "./names";
+import { canReplace, isDefaultTitle, shownTitle } from "./names";
 
 describe("canReplace", () => {
   it("replaces when no open note has the name", () => {
@@ -19,4 +19,15 @@ describe("default titles", () => {
     expect(isDefaultTitle("Untitled 3")).toBe(true);
     expect(isDefaultTitle("Lecture")).toBe(false);
   });
+});
+
+describe("shownTitle", () => {
+  it.each([
+    ["Untitled", "Untitled", "Untitled"],
+    ["Untitled 12", "Untitled", "Untitled"],
+    ["a-b 2", "a/b", "a/b"],
+    ["Physics", "Untitled", "Physics"],
+    ["Trip 2019", "Trip", "Trip 2019"],
+    ["Old", "", "Old"],
+  ])("%s holding %s shows %s", (stem, title, shown) => expect(shownTitle(stem, title)).toBe(shown));
 });

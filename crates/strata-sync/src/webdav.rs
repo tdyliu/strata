@@ -8,10 +8,10 @@ use quick_xml::events::Event;
 use serde::{Deserialize, Serialize};
 use ureq::http::{Request, StatusCode};
 
-use crate::provider::{Cond, ProviderError, RemoteEntry, SyncProvider};
+use crate::provider::{Cond, ProviderError, RemoteEntry, SaveSecret, SyncProvider, parent};
 
 /// Everything but unreserved characters is escaped inside a path segment.
-const SEG: &AsciiSet = &NON_ALPHANUMERIC
+pub(crate) const SEG: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
     .remove(b'.')
@@ -46,13 +46,14 @@ pub struct WebDav {
 pub(crate) fn make(
     cfg: &serde_json::Value,
     password: String,
+    _: SaveSecret,
 ) -> Result<Box<dyn SyncProvider>, ProviderError> {
     let c: WebDavConfig =
         serde_json::from_value(cfg.clone()).map_err(|e| ProviderError::Parse(e.to_string()))?;
     Ok(Box::new(WebDav::new(c, password)))
 }
 
-fn segments(p: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn segments(p: &str) -> impl Iterator<Item = &str> {
     p.split('/').filter(|s| !s.is_empty())
 }
 
@@ -191,10 +192,6 @@ impl WebDav {
         });
         Ok(out)
     }
-
-    fn parent(rel: &str) -> &str {
-        rel.rfind('/').map(|i| &rel[..i]).unwrap_or("")
-    }
 }
 
 impl SyncProvider for WebDav {
@@ -236,7 +233,7 @@ impl SyncProvider for WebDav {
         let resp = match self.send("PUT", &url, std::slice::from_ref(&c), body) {
             // 409: a parent folder is missing.
             Err(ProviderError::Server(409, _)) => {
-                self.mkdir_all(Self::parent(path))?;
+                self.mkdir_all(parent(path))?;
                 self.send("PUT", &url, &[c], body)?
             }
             r => r?,
@@ -269,7 +266,7 @@ impl SyncProvider for WebDav {
     }
 
     fn rename(&self, from: &str, to: &str) -> Result<(), ProviderError> {
-        self.mkdir_all(Self::parent(to))?;
+        self.mkdir_all(parent(to))?;
         let headers = [
             ("Destination", self.url(to, false)),
             ("Overwrite", "F".into()),

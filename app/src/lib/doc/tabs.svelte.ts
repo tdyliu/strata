@@ -1,6 +1,6 @@
 import { IMPORT_EXTS, importTitle, importerFor, importerForBytes, type Importer } from "../import/registry";
 import "../import/builtins";
-import { canReplace, isDefaultTitle } from "./names";
+import { canReplace, isDefaultTitle, shownTitle } from "./names";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { referencedAssets } from "../items/intake";
 import type { View } from "../ink/camera";
@@ -146,11 +146,10 @@ export class Tabs {
   }
 
   private blank(): Omit<Tab, "doc"> {
-    const untitled = this.list.filter((t) => !t.path && t.title.startsWith("Untitled")).length;
     return {
       id: crypto.randomUUID(),
       kind: "note",
-      title: untitled ? `Untitled ${untitled + 1}` : "Untitled",
+      title: "Untitled",
       path: null,
       folder: null,
       recovery: null,
@@ -257,16 +256,18 @@ export class Tabs {
     }
   }
 
-  /** Follows renames and moves made in the library, including notes inside a moved folder. */
-  retarget(pairs: [string, string][]) {
+  /** Follows renames and moves made in the library, including notes inside a moved folder. `title` is a
+   *  renamed note's new title, which its file name may not match exactly. */
+  retarget(pairs: [string, string][], title?: string) {
     for (const t of this.list) {
       if (!t.path) continue;
       const to = io.remapPath(t.path, pairs);
+      if (title && t.kind === "note" && to === pairs[0][1]) t.title = title;
       if (to === t.path) continue;
       void io.syncSetOpen(t.path, false);
       void io.syncSetOpen(to, true, t.kind === "note" ? t.doc.stateVector() : undefined);
       t.path = to;
-      t.title = io.titleFromPath(to);
+      t.title = t.kind === "note" ? shownTitle(io.titleFromPath(to), t.title) : io.titleFromPath(to);
     }
     this.recent = this.recent.map((r) => io.remapPath(r, pairs));
     places().remap((p) => io.remapPath(p, pairs));
@@ -322,7 +323,7 @@ export class Tabs {
           continue;
         }
         const f = await io.readNote(path);
-        const title = path.startsWith("content:") && f.manifest.title ? f.manifest.title : io.titleFromPath(path);
+        const title = path.startsWith("content:") && f.manifest.title ? f.manifest.title : shownTitle(io.titleFromPath(path), f.manifest.title);
         this.add(NoteDoc.load(f.doc), { path, title, files: f.files, ...io.identityOf(f.manifest) });
         this.remember(path);
       } catch (e) {
@@ -439,12 +440,17 @@ export class Tabs {
     }
     // Save as to another file starts a separate note: it must never merge with the original.
     const fresh = as && tab.path !== null && path !== tab.path;
-    if (!(await this.write(tab, path, true, false, fresh))) return false;
+    // A name picked in the dialog becomes the title; otherwise the title stays, whatever number the file got.
+    const was = tab.title;
+    if (as) tab.title = io.titleFromPath(path);
+    if (!(await this.write(tab, path, true, false, fresh))) {
+      tab.title = was;
+      return false;
+    }
     if (path !== tab.path) {
       if (tab.path) void io.syncSetOpen(tab.path, false);
       void io.syncSetOpen(path, true);
       tab.path = path;
-      tab.title = io.titleFromPath(path);
       this.persist();
     }
     if (tab.recovery) {

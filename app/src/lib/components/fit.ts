@@ -8,6 +8,7 @@ export function fit(node: HTMLElement) {
   const place = () => {
     // Screen px from getBoundingClientRect; CSS px for styles. Under `zoom` they differ.
     const z = (node as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
+    const top = node.scrollTop; // lifting the cap to measure scrolls back to the top
     node.style.translate = "";
     node.style.maxHeight = "";
     const r = node.getBoundingClientRect();
@@ -24,6 +25,7 @@ export function fit(node: HTMLElement) {
     const dy = r.top + h > vh - M ? vh - M - (r.top + h) : r.top < M ? M - r.top : 0;
     const dx = r.right > vw - M ? vw - M - r.right : r.left < M ? M - r.left : 0;
     if (dx || dy) node.style.translate = `${dx / z}px ${dy / z}px`;
+    node.scrollTop = top;
   };
   let raf = requestAnimationFrame(place);
   let lastH = -1;

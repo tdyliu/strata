@@ -9,6 +9,7 @@ pub struct RemoteEntry {
     pub etag: String,
     pub is_dir: bool,
     pub size: u64,
+    /// 0 when the service isn't asked for it (the cloud providers).
     pub modified_ms: u64,
 }
 
@@ -25,7 +26,7 @@ pub enum Cond {
 pub enum ProviderError {
     #[error("server unreachable: {0}")]
     Offline(String),
-    #[error("the server refused the user name or password")]
+    #[error("the server refused the sign-in")]
     Auth,
     #[error("the file changed on the server")]
     Precondition,
@@ -52,13 +53,53 @@ pub trait SyncProvider: Send + Sync {
     fn rename(&self, from: &str, to: &str) -> Result<(), ProviderError>;
     /// Deletes a file or a whole folder.
     fn delete(&self, path: &str) -> Result<(), ProviderError>;
+    /// Whose storage this is, to show in settings; empty when the service doesn't say.
+    fn account(&self) -> Result<String, ProviderError> {
+        Ok(String::new())
+    }
 }
+
+/// Stores a secret the service replaced (cloud sign-ins renew theirs).
+pub type SaveSecret = Box<dyn Fn(&str) + Send + Sync>;
 
 /// Builds a provider from its saved settings and its secret.
 pub type MakeProvider =
-    fn(&serde_json::Value, String) -> Result<Box<dyn SyncProvider>, ProviderError>;
+    fn(&serde_json::Value, String, SaveSecret) -> Result<Box<dyn SyncProvider>, ProviderError>;
 
 /// Built-in providers by kind; a plugin would add its own entry the same way.
 pub fn registry() -> &'static [(&'static str, MakeProvider)] {
-    &[("webdav", crate::webdav::make)]
+    &[
+        ("webdav", crate::webdav::make),
+        ("onedrive", crate::onedrive::make),
+        ("gdrive", crate::gdrive::make),
+    ]
+}
+
+/// Builds the provider registered as `kind`.
+pub fn connect(
+    kind: &str,
+    cfg: &serde_json::Value,
+    secret: String,
+    save: SaveSecret,
+) -> Result<Box<dyn SyncProvider>, ProviderError> {
+    let (_, make) = registry()
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .ok_or_else(|| ProviderError::Parse(format!("unknown sync service {kind}")))?;
+    make(cfg, secret, save)
+}
+
+/// `a/b/c` -> `a/b`; empty at the top.
+pub(crate) fn parent(path: &str) -> &str {
+    path.rfind('/').map(|i| &path[..i]).unwrap_or("")
+}
+
+/// `a/b/c` -> `c`.
+pub(crate) fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// A string field of a JSON object, or empty.
+pub(crate) fn text(v: &serde_json::Value, key: &str) -> String {
+    v[key].as_str().unwrap_or("").into()
 }

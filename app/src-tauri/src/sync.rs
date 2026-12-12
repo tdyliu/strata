@@ -1,7 +1,7 @@
 //! The background sync service: one thread runs `strata_sync::Engine` against the notes folder,
 //! and commands and events connect it to the UI. Paths cross to the UI as absolute OS paths.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -9,21 +9,35 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use strata_sync::{
-    Engine, Event, FileStatus, OpenNotes, ProviderError, SyncProvider, SyncState, WebDav,
-    WebDavConfig,
+    Engine, Event, FileStatus, OpenNotes, ProviderError, SaveSecret, SyncProvider, SyncState,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_strata_secrets::SecretsExt;
 
-/// Keychain entry for the WebDAV app password.
-const SECRET: &str = "webdav";
 const OPEN_EVERY: Duration = Duration::from_secs(5);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// `<app_config_dir>/sync.json`. The password is in the keychain, never here.
+/// A cloud service the user signed in to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// New with every sign-in, even to the same account, so sync compares both sides afresh: what
+    /// the app may see there can have changed, and files it no longer sees must not read as deleted.
+    pub id: String,
+    /// Whose account it is, for the settings page.
+    pub label: String,
+}
+
+/// `<app_config_dir>/sync.json`. Passwords and sign-ins are in the keychain under the service's
+/// name, never here.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncConfig {
+    /// Which service syncs: a key of `strata_sync::registry()`.
+    #[serde(default = "default_service")]
+    pub service: String,
+    /// Signed-in cloud services.
+    #[serde(default)]
+    pub accounts: BTreeMap<String, Account>,
     #[serde(default)]
     pub url: String,
     #[serde(default)]
@@ -38,10 +52,50 @@ pub struct SyncConfig {
     /// Filled in for the UI; not stored.
     #[serde(default, skip_deserializing)]
     pub has_password: bool,
+    /// Cloud services this build can sign in to; filled in for the UI, not stored.
+    #[serde(default, skip_deserializing)]
+    pub offered: Vec<String>,
 }
 
 fn default_base() -> String {
     "/Strata".into()
+}
+
+fn default_service() -> String {
+    WEBDAV.into()
+}
+
+const WEBDAV: &str = "webdav";
+
+impl SyncConfig {
+    /// The provider's settings, or None when it isn't set up.
+    fn settings(&self) -> Option<serde_json::Value> {
+        use serde_json::json;
+        if self.service == WEBDAV {
+            return (!self.url.trim().is_empty())
+                .then(|| json!({ "url": self.url, "user": self.user, "base": self.base }));
+        }
+        self.accounts.get(&self.service)?;
+        cloud_settings(&self.service)
+    }
+
+    /// Names the server and sign-in; sync starts afresh when it changes.
+    fn account(&self) -> String {
+        if self.service == WEBDAV {
+            return format!("{WEBDAV} {}@{} {}", self.user, self.url, self.base);
+        }
+        let id = self.accounts.get(&self.service).map(|a| a.id.as_str());
+        format!("{} {}", self.service, id.unwrap_or(""))
+    }
+}
+
+fn cloud_settings(service: &str) -> Option<serde_json::Value> {
+    let reg = crate::sign_in::registration(service)?;
+    Some(serde_json::json!({
+        "clientId": reg.client_id,
+        "clientSecret": reg.client_secret,
+        "base": default_base(),
+    }))
 }
 
 /// `C:\notes` + `Work/a.strata` -> `C:\notes\Work\a.strata`.
@@ -84,6 +138,13 @@ pub fn event_payload(root: &Path, e: &Event) -> (&'static str, serde_json::Value
             "sync://conflict",
             json!({ "path": to_abs(root, path), "copy": to_abs(root, copy) }),
         ),
+        Event::Moved {
+            from, to, title, ..
+        } => (
+            "sync://moved",
+            json!([to_abs(root, from), to_abs(root, to), title]),
+        ),
+        Event::Scope => ("sync://scope", json!(null)),
         Event::Trashed(p) => ("sync://trashed", json!({ "path": to_abs(root, p) })),
     }
 }
@@ -92,7 +153,8 @@ pub fn event_payload(root: &Path, e: &Event) -> (&'static str, serde_json::Value
 enum Msg {
     Now,
     Reload,
-    Folder(String, bool),
+    /// Changes what syncs.
+    Edit(Box<dyn FnOnce(&mut SyncState) + Send>),
     Saved(String),
 }
 
@@ -149,20 +211,31 @@ pub fn label_of(app: &AppHandle) -> String {
         })
 }
 
-fn provider(c: &SyncConfig, password: String) -> WebDav {
-    WebDav::new(
-        WebDavConfig {
-            url: c.url.clone(),
-            user: c.user.clone(),
-            base: c.base.clone(),
-        },
-        password,
-    )
+/// Connects with `c`; a sign-in the service renews is stored, unless the user has signed in anew.
+fn provider(
+    app: &AppHandle,
+    c: &SyncConfig,
+    secret: String,
+) -> Result<Box<dyn SyncProvider>, ProviderError> {
+    let settings = c
+        .settings()
+        .ok_or_else(|| ProviderError::Parse("sync isn't set up".into()))?;
+    let (a, service, account) = (app.clone(), c.service.clone(), c.accounts.get(&c.service));
+    let account = account.cloned();
+    let save: SaveSecret = Box::new(move |s| {
+        if load_config(&a).accounts.get(&service) == account.as_ref() {
+            let _ = a.secrets().set(&service, s);
+        }
+    });
+    strata_sync::connect(&c.service, &settings, secret, save)
 }
 
 /// A user-facing line for a failed connection test.
-fn explain(e: &ProviderError) -> String {
+fn explain(c: &SyncConfig, e: &ProviderError) -> String {
     match e {
+        ProviderError::Auth if c.service != WEBDAV => {
+            "Your sign-in has ended. Sign in again.".into()
+        }
         ProviderError::Auth => "The server refused the user name or app password.".into(),
         ProviderError::Offline(m) => format!("Couldn't reach the server ({m})."),
         ProviderError::NotFound => "The server has no WebDAV folder at that address.".into(),
@@ -195,16 +268,17 @@ impl SyncService {
 /// Builds the engine when sync is set up and has a password; None otherwise.
 fn engine(app: &AppHandle, root: &Path) -> Option<Engine> {
     let c = load_config(app);
-    if !c.enabled || c.url.is_empty() {
+    if !c.enabled {
         return None;
     }
-    let password = app.secrets().get(SECRET).ok().flatten()?;
+    let secret = app.secrets().get(&c.service).ok().flatten()?;
     let mut e = Engine::new(
         root.to_path_buf(),
         state_path(app)?,
         label_of(app),
-        Box::new(provider(&c, password)),
+        provider(app, &c, secret).ok()?,
     );
+    e.set_account(&c.account());
     let lib_root = root.to_path_buf();
     e.set_trash_local(Box::new(move |p| {
         crate::library::trash(&lib_root, &[p.to_string_lossy().into_owned()])
@@ -234,8 +308,22 @@ fn run(
         let r = root();
         let mut emit = |e: Event| {
             let (name, payload) = event_payload(&r, &e);
-            if let Event::Status(p, s) = &e {
-                statuses.lock().unwrap().insert(to_abs(&r, p), s.clone());
+            if let Event::Moved { from, .. } = &e {
+                statuses.lock().unwrap().remove(&to_abs(&r, from));
+            }
+            match &e {
+                Event::Status(p, s) => {
+                    statuses.lock().unwrap().insert(to_abs(&r, p), s.clone());
+                }
+                Event::Moved {
+                    from,
+                    to,
+                    meta: true,
+                    ..
+                } => {
+                    let _ = crate::library::moved_by_sync(&to_abs(&r, from), &to_abs(&r, to));
+                }
+                _ => {}
             }
             let _ = app.emit(name, payload);
         };
@@ -248,22 +336,24 @@ fn run(
                 offline = false;
                 continue;
             }
-            Ok(Msg::Folder(rel, on)) => {
+            Ok(Msg::Edit(f)) => {
                 match &mut eng {
-                    Some(e) => e.set_folder(&rel, on),
+                    Some(e) => {
+                        e.edit(f);
+                        statuses
+                            .lock()
+                            .unwrap()
+                            .retain(|p, _| to_rel(&r, p).is_some_and(|p| e.state().is_synced(&p)));
+                    }
                     None => {
                         if let Some(p) = state_path(&app) {
                             let mut s = SyncState::load(&p);
-                            if on {
-                                s.folders.insert(rel)
-                            } else {
-                                s.folders.remove(&rel)
-                            };
+                            f(&mut s);
                             let _ = s.save(&p);
                         }
                     }
                 }
-                let _ = app.emit("sync://folders", ());
+                let _ = app.emit("sync://scope", ());
                 next_sweep = Instant::now();
                 continue;
             }
@@ -278,6 +368,7 @@ fn run(
             Err(RecvTimeoutError::Timeout) => {}
         }
         let Some(e) = &mut eng else {
+            let _ = app.emit("sync://swept", None::<String>);
             next_sweep = Instant::now() + SWEEP_EVERY;
             continue;
         };
@@ -291,6 +382,7 @@ fn run(
             if changed {
                 let _ = app.emit("sync://changed", ());
             }
+            let _ = app.emit("sync://swept", r2.as_ref().err().map(|e| e.to_string()));
             next_sweep = now + SWEEP_EVERY;
             next_open = now + OPEN_EVERY;
             r2
@@ -309,7 +401,12 @@ fn run(
 #[tauri::command]
 pub fn sync_config_get(app: AppHandle) -> SyncConfig {
     let mut c = load_config(&app);
-    c.has_password = matches!(app.secrets().get(SECRET), Ok(Some(_)));
+    c.has_password = matches!(app.secrets().get(WEBDAV), Ok(Some(_)));
+    c.offered = strata_sync::registry()
+        .iter()
+        .map(|(k, _)| k.to_string())
+        .filter(|k| crate::sign_in::registration(k).is_some())
+        .collect();
     if c.device.is_empty() {
         c.device = label_of(&app);
     }
@@ -321,14 +418,16 @@ pub fn sync_config_get(app: AppHandle) -> SyncConfig {
 pub fn sync_config_set(
     app: AppHandle,
     sync: tauri::State<SyncService>,
-    config: SyncConfig,
+    mut config: SyncConfig,
     password: Option<String>,
 ) -> Result<(), String> {
+    // Sign-ins change only by signing in or out.
+    config.accounts = load_config(&app).accounts;
     if config.url.trim().is_empty() {
         // No server: forget its password too.
-        let _ = app.secrets().delete(SECRET);
+        let _ = app.secrets().delete(WEBDAV);
     } else if let Some(p) = password.filter(|p| !p.is_empty()) {
-        app.secrets().set(SECRET, &p)?;
+        app.secrets().set(WEBDAV, &p)?;
     }
     save_config(&app, &config)?;
     sync.send(Msg::Reload);
@@ -342,22 +441,89 @@ pub async fn sync_test(
     config: SyncConfig,
     password: Option<String>,
 ) -> Result<(), String> {
-    let password = match password.filter(|p| !p.is_empty()) {
+    let secret = match password.filter(|p| !p.is_empty()) {
         Some(p) => p,
         None => app
             .secrets()
-            .get(SECRET)?
+            .get(&config.service)?
             .ok_or("Enter the app password.")?,
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let p = provider(&config, password);
-        p.mkdir_all("")
-            .and_then(|_| p.list(""))
+        provider(&app, &config, secret)
+            .and_then(|p| {
+                p.mkdir_all("")?;
+                p.list("")
+            })
             .map(|_| ())
-            .map_err(|e| explain(&e))
+            .map_err(|e| explain(&config, &e))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Signs in to a cloud service in the browser, then syncs with it.
+#[tauri::command]
+pub async fn sync_sign_in(app: AppHandle, service: String) -> Result<SyncConfig, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = crate::sign_in::run(&app, &service)?;
+        let settings = cloud_settings(&service).ok_or("sync isn't set up")?;
+        // The first connection may already renew the token; keep the newest.
+        let newest = Arc::new(Mutex::new(token.clone()));
+        let keep = newest.clone();
+        let mut c = load_config(&app);
+        c.service = service.clone();
+        c.enabled = true;
+        let label = strata_sync::connect(
+            &service,
+            &settings,
+            token,
+            Box::new(move |s| *keep.lock().unwrap() = s.into()),
+        )
+        .and_then(|p| {
+            p.mkdir_all("")?;
+            p.account()
+        })
+        .map_err(|e| explain(&c, &e))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let account = Account {
+            id: now.to_string(),
+            label,
+        };
+        c.accounts.insert(service.clone(), account);
+        save_config(&app, &c)?;
+        app.secrets()
+            .set(&service, newest.lock().unwrap().as_str())?;
+        app.state::<SyncService>().send(Msg::Reload);
+        Ok(sync_config_get(app))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn sync_sign_in_cancel(waiting: tauri::State<crate::sign_in::Waiting>) {
+    waiting.cancel();
+}
+
+/// Forgets a cloud sign-in. Notes stay where they are, here and there.
+#[tauri::command]
+pub fn sync_sign_out(
+    app: AppHandle,
+    sync: tauri::State<SyncService>,
+    service: String,
+) -> Result<SyncConfig, String> {
+    let mut c = load_config(&app);
+    c.accounts.remove(&service);
+    if c.service == service {
+        c.enabled = false;
+    }
+    save_config(&app, &c)?;
+    app.secrets().delete(&service)?;
+    sync.send(Msg::Reload);
+    Ok(sync_config_get(app))
 }
 
 /// Turns sync on or off for one library folder (the notes folder itself for loose notes).
@@ -370,17 +536,63 @@ pub fn sync_set_folder(
 ) -> Result<(), String> {
     let rel =
         to_rel(&crate::notes_dir(&app)?, &path).ok_or("That folder isn't in the notes folder.")?;
-    sync.send(Msg::Folder(rel, on));
+    sync.send(Msg::Edit(Box::new(move |s| s.set_folder(&rel, on))));
     Ok(())
 }
 
+/// Turns sync on or off for one note, whatever its folder does.
 #[tauri::command]
-pub fn sync_folders(app: AppHandle) -> Result<Vec<String>, String> {
+pub fn sync_set_note(
+    app: AppHandle,
+    sync: tauri::State<SyncService>,
+    path: String,
+    on: bool,
+) -> Result<(), String> {
+    let rel =
+        to_rel(&crate::notes_dir(&app)?, &path).ok_or("That note isn't in the notes folder.")?;
+    sync.send(Msg::Edit(Box::new(move |s| s.set_note(&rel, on))));
+    Ok(())
+}
+
+/// The library renamed or moved these (absolute old and new paths).
+pub fn moved(app: &AppHandle, root: &Path, pairs: &[(String, String)]) {
+    let pairs: Vec<_> = pairs
+        .iter()
+        .filter_map(|(a, b)| Some((to_rel(root, a)?, to_rel(root, b)?)))
+        .filter(|(a, b)| a != b)
+        .collect();
+    if !pairs.is_empty() {
+        app.state::<SyncService>()
+            .send(Msg::Edit(Box::new(move |s| {
+                pairs.iter().for_each(|(a, b)| s.moved(a, b))
+            })));
+    }
+}
+
+/// What syncs on this device, as absolute paths.
+#[derive(Serialize)]
+pub struct Scope {
+    /// Sync is set up and turned on.
+    enabled: bool,
+    folders: Vec<String>,
+    notes: Vec<String>,
+    off: Vec<String>,
+}
+
+#[tauri::command]
+pub fn sync_scope(app: AppHandle) -> Result<Scope, String> {
     let root = crate::notes_dir(&app)?;
     let s = state_path(&app)
         .map(|p| SyncState::load(&p))
         .unwrap_or_default();
-    Ok(s.folders.iter().map(|f| to_abs(&root, f)).collect())
+    let c = load_config(&app);
+    let abs = |v: &std::collections::BTreeSet<String>| v.iter().map(|f| to_abs(&root, f)).collect();
+    Ok(Scope {
+        enabled: c.enabled && c.settings().is_some(),
+        folders: abs(&s.folders),
+        notes: abs(&s.notes),
+        off: abs(&s.off),
+    })
 }
 
 #[tauri::command]
@@ -511,5 +723,25 @@ mod tests {
             (c.base.as_str(), c.enabled, c.has_password),
             ("/Strata", false, false)
         );
+        // Settings saved before cloud services existed are WebDAV ones.
+        assert_eq!(c.service, "webdav");
+        assert!(c.settings().is_some());
+    }
+
+    #[test]
+    fn a_new_sign_in_is_a_new_account() {
+        let at = |id: &str| {
+            let account = Account {
+                id: id.into(),
+                label: "me".into(),
+            };
+            SyncConfig {
+                service: "gdrive".into(),
+                accounts: [("gdrive".to_string(), account)].into(),
+                ..Default::default()
+            }
+            .account()
+        };
+        assert_ne!(at("1"), at("2"));
     }
 }

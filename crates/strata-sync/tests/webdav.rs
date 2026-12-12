@@ -176,7 +176,7 @@ fn registry_builds_webdav_from_config() {
     let (kind, make) = strata_sync::registry()[0];
     assert_eq!(kind, "webdav");
     let cfg = serde_json::json!({ "url": m.url, "user": "u", "base": "/Strata" });
-    let p = make(&cfg, "p".into()).unwrap();
+    let p = make(&cfg, "p".into(), Box::new(|_| {})).unwrap();
     p.mkdir_all("").unwrap();
     assert!(p.list("").unwrap().is_empty());
 }

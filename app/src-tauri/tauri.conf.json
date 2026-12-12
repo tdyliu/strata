@@ -74,7 +74,8 @@
       "mobile": [
         {
           "scheme": [
-            "strata"
+            "strata",
+            "app.strata.notes"
           ],
           "appLink": false
         }

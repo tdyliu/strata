@@ -1,5 +1,7 @@
 <script lang="ts">
   import { fit } from "./fit";
+  import { PULL, pull } from "./pull";
+  import { keepScroll } from "./scroll";
   import { cubicOut } from "svelte/easing";
 
   /** Opening a note: the shelf falls back and fades, as if the note came up to you. Closing: it settles back in. */
@@ -55,6 +57,16 @@
   let selected: string[] = $state([]);
   let showMore = $state(false);
   let showSort = $state(false);
+
+  /** How far the list is pulled down, in px. */
+  let pulled = $state(0);
+  /** Looks for changes from other devices, then rereads the notes folder. */
+  async function refresh() {
+    const error = await syncStore.refresh();
+    await store.refresh();
+    if (error) store.error = `Couldn't sync: ${error}`;
+  }
+  const fail = (e: unknown) => (store.error = String(e));
 
   const SORTS: [Sort, string][] = [
     ["modified", "Last edited"],
@@ -185,7 +197,7 @@
     const name = await question({ title: isNote ? "Rename note" : "Rename folder", label: "Name", value: current, confirm: "Rename" });
     if (!name || name === current) return;
     const to = await store.rename(path, name);
-    if (to) tabs.retarget([[path, to]]);
+    if (to) tabs.retarget([[path, to]], isNote ? name : undefined);
   }
 
   async function editTags(n: LibNote) {
@@ -299,15 +311,15 @@
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
       </button>
       {#if showMore}
-        <div class="menu wide" role="group" aria-label="Library options" use:fit>
+        <div class="menu wide" role="group" aria-label="Library options" use:fit use:keepScroll={"settings"}>
           {#if native}
             <fieldset>
               <legend>Sync</legend>
               <label
                 ><input
                   type="checkbox"
-                  checked={syncStore.folders.includes(store.here)}
-                  onchange={(e) => void syncStore.setFolder(store.here, e.currentTarget.checked).catch((err) => (store.error = String(err)))}
+                  checked={syncStore.scope.folders.includes(store.here)}
+                  onchange={(e) => void syncStore.setFolder(store.here, e.currentTarget.checked).catch(fail)}
                 />Sync the notes in this folder</label
               >
             </fieldset>
@@ -318,7 +330,16 @@
     </div>
   </header>
 
-  <div class="body">
+  <div
+    class="body"
+    use:keepScroll={`library:${store.place}:${store.here}`}
+    use:pull={{ onmove: (px) => (pulled = px), onpull: () => void refresh(), busy: () => !native || store.place === "bin" || !!drag || !!menu || syncStore.refreshing }}
+  >
+    {#if pulled || (syncStore.refreshing && store.place !== "bin")}
+      <p class="pulled" class:live={pulled > 0} role="status" style:height="{pulled || 40}px">
+        {syncStore.refreshing ? "Syncing…" : pulled >= PULL ? "Let go to sync" : "Pull down to sync"}
+      </p>
+    {/if}
     {#if !native}
       <p class="empty">The library shows your Strata notes folder. It works in the installed app, not in a browser tab.</p>
     {:else if store.place === "bin"}
@@ -388,6 +409,13 @@
           {#if selecting}
             <button class="quiet" onclick={endSelect}>Done</button>
           {:else}
+            {#if syncStore.scope.enabled}
+              <button class="icon" aria-label="Sync now" title="Sync now" disabled={syncStore.refreshing} onclick={refresh}>
+                <svg class:turning={syncStore.refreshing} viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"
+                  ><path d="M19.5 12a7.5 7.5 0 0 1-13.4 4.6M4.5 12a7.5 7.5 0 0 1 13.4-4.6M18.5 3.5v4h-4M5.5 20.5v-4h4" /></svg
+                >
+              </button>
+            {/if}
             <button class="icon" aria-label="Select" title="Select notes" onclick={() => (selecting = true)}>
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2Z M8.5 12l2.5 2.5 4.5-5" /></svg>
             </button>
@@ -431,7 +459,7 @@
                 <span class="name">{f.name}</span>
                 <span class="meta"
                   >{store.folderNoteCount(f.path) ? `${store.folderNoteCount(f.path)} ${store.folderNoteCount(f.path) === 1 ? "note" : "notes"}` : "Empty"}
-                  {#if syncStore.folders.includes(f.path)}<SyncBadge status={folderStatus(syncStore.status, f.path) ?? { state: "queued" }} />{/if}</span
+                  {#if syncStore.scope.folders.includes(f.path)}<SyncBadge status={folderStatus(syncStore.status, f.path) ?? { state: "queued" }} />{/if}</span
                 >
               </button>
               <button class="kebab" aria-label="Options for {f.name}" onclick={(e) => openMenu(e, { folder: f })}>
@@ -508,6 +536,10 @@
         <button role="menuitem" onclick={() => rename(n.path, n.title, true)}>Rename</button>
         <button role="menuitem" onclick={() => ((store.pin(n, !n.pinned)), (menu = null))}>{n.pinned ? "Unpin" : "Pin to top"}</button>
         <button role="menuitem" onclick={() => editTags(n)}>Tags…</button>
+        {#if native}
+          {@const on = syncStore.noteSyncs(n.path, n.folder)}
+          <button role="menuitem" onclick={() => (void syncStore.setNote(n.path, !on).catch(fail), (menu = null))}>{on ? "Stop syncing" : "Sync this note"}</button>
+        {/if}
         <button role="menuitem" onclick={() => (((picking = [n.path])), (menu = null))}>Move to…</button>
         <button role="menuitem" class="danger" onclick={() => remove([n.path], `“${n.title}”`)}>Delete</button>
       {:else if menu.folder}
@@ -521,8 +553,8 @@
         </div>
         <button role="menuitem" onclick={() => (((tplFolder = f)), (menu = null))}>Default template…</button>
         {#if native}
-          {@const on = syncStore.folders.includes(f.path)}
-          <button role="menuitem" onclick={() => ((void syncStore.setFolder(f.path, !on).catch((err) => (store.error = String(err)))), (menu = null))}
+          {@const on = syncStore.scope.folders.includes(f.path)}
+          <button role="menuitem" onclick={() => (void syncStore.setFolder(f.path, !on).catch(fail), (menu = null))}
             >{on ? "Stop syncing" : "Sync this folder"}</button
           >
         {/if}
@@ -705,9 +737,35 @@
     background: transparent;
   }
 
+  .pulled {
+    margin: -12px 0 8px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    font-size: 14px;
+    transition: height 0.2s;
+  }
+  .pulled.live {
+    transition: none;
+  }
+  .turning {
+    animation: turn 1s linear infinite;
+  }
+  @keyframes turn {
+    to {
+      rotate: 1turn;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .turning {
+      animation: none;
+    }
+  }
+
   .body {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior-y: contain;
     padding: 20px max(24px, env(safe-area-inset-right)) 96px max(24px, env(safe-area-inset-left));
   }
   .head {

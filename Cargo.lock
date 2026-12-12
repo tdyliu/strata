@@ -3852,11 +3852,13 @@ name = "strata-sync"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "getrandom 0.3.4",
  "httpdate",
  "percent-encoding",
  "quick-xml",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "strata-format",
  "thiserror 2.0.21",
  "tiny_http",

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepScroll } from "./scroll";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import type { NoteDoc } from "$lib/doc/note";
   import * as io from "$lib/doc/io";
@@ -111,7 +112,7 @@
   }
 </script>
 
-<div class="style">
+<div class="style" use:keepScroll={"page-style"}>
   <p class="hint">
     {pages.length === 1 ? `Page ${pages[0] + 1}` : `${pages.length} pages`}. Pick what the page shows under your ink. Ink stays as it is.
   </p>

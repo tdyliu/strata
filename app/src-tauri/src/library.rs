@@ -291,6 +291,7 @@ fn walk(dir: &Path, lib: &mut Library) -> Result<()> {
             }
             match manifest {
                 Ok(m) => {
+                    note.title = strata_format::shown_title(&note.title, &m.title).to_owned();
                     note.pages = m.pages.len();
                     note.thumb = m.pages.first().and_then(|id| m.thumbnails.get(id)).cloned();
                 }
@@ -330,6 +331,9 @@ pub fn rename(root: &Path, path: &str, name: &str) -> Result<String> {
         None => stem.clone(),
     });
     if wanted == p {
+        if note {
+            set_title(&p, name.trim())?;
+        }
         return Ok(s(&p));
     }
     // Same name in another case is a rename on Windows too; otherwise don't overwrite.
@@ -345,7 +349,64 @@ pub fn rename(root: &Path, path: &str, name: &str) -> Result<String> {
     };
     std::fs::rename(&p, &to).map_err(err)?;
     put_meta(&to, meta)?;
+    if note {
+        // A file that can't be read is still renamed; it shows its file name.
+        let _ = set_title(&to, name.trim());
+    }
     Ok(s(&to))
+}
+
+/// Stores a note's title in its file. Other notes in the folder may have the same one.
+fn set_title(p: &Path, title: &str) -> Result<()> {
+    let f = File::open(p).map_err(err)?;
+    let was = f.metadata().and_then(|m| m.modified()).map_err(err)?;
+    let mut d = strata_format::read(BufReader::new(f)).map_err(err)?;
+    if d.manifest.title == title {
+        return Ok(());
+    }
+    d.manifest.title = title.into();
+    d.manifest.modified = now_ms(); // the latest title wins when devices sync
+    let tmp = p.with_file_name(format!(".strata-title-{:x}.tmp", rand_u32()));
+    let write = || -> Result<()> {
+        let f = File::create(&tmp).map_err(err)?;
+        let f = strata_format::write(std::io::BufWriter::new(f), &d)
+            .map_err(err)?
+            .into_inner()
+            .map_err(err)?;
+        // Not an edit, so the note keeps its place in the library; a hair later, so sync looks.
+        f.set_modified(was + std::time::Duration::from_millis(1))
+            .map_err(err)?;
+        f.sync_all().map_err(err)?;
+        drop(f);
+        std::fs::rename(&tmp, p).map_err(err)
+    };
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// The name to number from when a note's own file name is taken: its title's, not "Trip 2 2".
+fn own_stem(p: &Path) -> String {
+    let stem = p
+        .file_stem()
+        .map(|x| x.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let title = File::open(p)
+        .ok()
+        .and_then(|f| strata_format::read_manifest(BufReader::new(f)).ok())
+        .map(|m| m.title)
+        .unwrap_or_default();
+    if strata_format::shown_title(&stem, &title) == stem {
+        stem
+    } else {
+        strata_format::file_stem(&title)
+    }
+}
+
+/// Sync renamed a note: its pin and tags follow.
+pub fn moved_by_sync(from: &str, to: &str) -> Result<()> {
+    let meta = take_meta(Path::new(from))?;
+    put_meta(Path::new(to), meta)
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -368,9 +429,7 @@ pub fn move_to(root: &Path, paths: &[String], dest: &str) -> Result<Vec<(String,
             continue;
         }
         let note = is_note(&p);
-        let stem = if note { p.file_stem() } else { p.file_name() }
-            .map(|x| x.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let stem = if note { own_stem(&p) } else { file_name(&p) };
         let to = free_path(&dest, &stem, note.then_some(EXT));
         let meta = if note {
             take_meta(&p)?
@@ -523,7 +582,7 @@ pub fn restore(root: &Path, ids: &[String]) -> Result<Vec<String>> {
         let stem = if rec.is_dir {
             rec.name.clone()
         } else {
-            rec.name.trim_end_matches(&format!(".{EXT}")).to_owned()
+            own_stem(&slot.join(&rec.name))
         };
         let to = if original.exists() {
             free_path(dir, &stem, (!rec.is_dir).then_some(EXT))
@@ -654,6 +713,33 @@ mod tests {
         assert!(n.meta.pinned);
         assert_eq!(n.meta.tags, vec!["math"]);
         assert!(!r.join(SIDECAR).exists(), "empty sidecar removed");
+    }
+
+    #[test]
+    fn notes_may_share_a_title() {
+        let t = root();
+        let r = &t.0;
+        let a = rename(r, &note(r, "A.strata"), "Same").unwrap();
+        let b = rename(r, &note(r, "B.strata"), "Same").unwrap();
+        assert!(b.ends_with("Same 2.strata"));
+        let titles = || -> Vec<String> {
+            let lib = scan(r).unwrap();
+            lib.notes.into_iter().map(|n| n.title).collect()
+        };
+        assert_eq!(titles(), ["Same", "Same"]);
+        // Moving both keeps the titles, and the number starts over instead of piling up.
+        let sub = mkdir(r, &s(r), "Sub").unwrap();
+        let moved = move_to(r, &[b, a], &sub).unwrap();
+        assert!(moved[0].1.ends_with("Same.strata") && moved[1].1.ends_with("Same 2.strata"));
+        assert_eq!(titles(), ["Same", "Same"]);
+        // A bin round trip too; the content is untouched.
+        trash(r, std::slice::from_ref(&moved[1].1)).unwrap();
+        restore(r, &[trash_list(r).unwrap()[0].id.clone()]).unwrap();
+        assert_eq!(titles(), ["Same", "Same"]);
+        assert_eq!(entry(r, &moved[1].1, "thumbs/p1.png").unwrap(), [1, 2, 3]);
+        // Asking for a number shows it.
+        rename(r, &moved[1].1, "Same 2").unwrap();
+        assert_eq!(titles(), ["Same 2", "Same"]);
     }
 
     #[test]

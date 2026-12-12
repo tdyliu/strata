@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepScroll } from "./scroll";
   import { onMount } from "svelte";
   import { bind, chordOf, conflicts, keysOf, listCommands, resetBindings } from "$lib/commands";
 
@@ -55,7 +56,7 @@
 >
   <h2 id="keys-title">Keyboard shortcuts</h2>
   <p class="hint">Select a key to change it, then press the new keys. Esc cancels.</p>
-  <ul>
+  <ul use:keepScroll={"shortcuts"}>
     {#each rows as c (c.id)}
       <li>
         <span class="name">{c.label}</span>

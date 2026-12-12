@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+- Sync with OneDrive: sign in through your browser in Settings > Sync. Strata can only open its own folder there (Apps/Strata).
+- Folders and notes synced on one device appear on the others by themselves. Single notes can sync on their own, from the note's menu.
+- Sync now button in the library, or pull the list down.
+- Notes can share a title, and new notes are just "Untitled"; a hidden ID tells them apart.
+- Renaming or moving a synced note carries over to other devices, even while it's open there.
+- Menus and lists stay where you scrolled them.
+- Accent colours, page layouts, quick brush swap on the tool wheel, and a tidier library.
+
+## v0.10.3 — Tablet polish and joining fixes (2026-12-11)
+- Fixes from use on a tablet, and for joining shared notes. The signaling server for live collaboration is running.
+
 ## v0.10.2 — Phase 10c: WebGPU renderer (2026-12-10)
 - New setting in Settings > Display: Renderer (Automatic, WebGPU, WebGL2), with a line saying which one is drawing and why. A change applies at once; your note, view and tool stay.
 - Automatic uses WebGPU only where it draws the same as WebGL2 (a quick check the first time on each graphics card and version) and doesn't make pen ink appear later. On Windows, WebGL2 shows ink about a frame sooner, so Automatic keeps WebGL2 there; choose WebGPU yourself to try it.

@@ -58,7 +58,7 @@ test("tabs keep separate documents", async ({ page }) => {
 
   await page.getByRole("button", { name: "New note", exact: true }).click();
   await expect(page.getByRole("tab")).toHaveCount(2);
-  await expect(page.getByRole("tab", { name: /Untitled 2/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: /Untitled/ }).last()).toHaveAttribute("aria-selected", "true");
   expect(await strokes(page)).toBe(0);
   await draw(300);
   expect(await strokes(page)).toBe(1);
@@ -71,27 +71,27 @@ test("tabs keep separate documents", async ({ page }) => {
 
   // Unsaved work asks first. Cancel keeps the tab; "Don't save" closes it.
   await expect(page.getByRole("button", { name: /^Not saved yet/ })).toBeVisible();
-  await page.getByRole("button", { name: "Close Untitled 2" }).click();
+  await page.getByRole("button", { name: "Close Untitled" }).last().click();
   const dialog = page.locator("dialog[open]");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("heading")).toHaveText(/Untitled 2/);
+  await expect(dialog.getByRole("heading")).toHaveText(/Untitled/);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("tab")).toHaveCount(2);
-  await page.getByRole("button", { name: "Close Untitled 2" }).click();
+  await page.getByRole("button", { name: "Close Untitled" }).last().click();
   await dialog.getByRole("button", { name: "Don't save" }).click();
   await expect(page.getByRole("tab")).toHaveCount(1);
   expect(await strokes(page)).toBe(1);
 
   // An empty untitled note closes without asking.
   await page.getByRole("button", { name: "New note", exact: true }).click();
-  await page.getByRole("button", { name: "Close Untitled 2" }).click();
+  await page.getByRole("button", { name: "Close Untitled" }).last().click();
   await expect(page.getByRole("tab")).toHaveCount(1);
 
   // A note with only a text box in it is not empty: closing asks.
   await page.getByRole("button", { name: "New note", exact: true }).click();
   await page.evaluate(() => (window as unknown as { __strata: { addTextBox(t: string): void } }).__strata.addTextBox("Keep me"));
-  await page.getByRole("button", { name: "Close Untitled 2" }).click();
+  await page.getByRole("button", { name: "Close Untitled" }).last().click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Don't save" }).click();
   await expect(page.getByRole("tab")).toHaveCount(1);

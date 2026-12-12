@@ -5,6 +5,7 @@
   import { emitterOptions } from "$lib/brush/emitter";
   import Tour from "$lib/components/Tour.svelte";
   import { fit } from "$lib/components/fit";
+  import { keepScroll } from "$lib/components/scroll";
   import BrushIcon from "$lib/components/BrushIcon.svelte";
   import { brushKind, kindColor } from "$lib/brush/kind";
   import type { BrushDef } from "$lib/brush/def";
@@ -689,7 +690,7 @@
       } else {
         startDocuments();
         void startCollab();
-        void startSync({ remote: (p, u, d) => tabs.onRemote(p, u, d), changed: () => void library.refresh() });
+        void startSync({ remote: (p, u, d) => tabs.onRemote(p, u, d), changed: () => void library.refresh(), moved: (from, to, title) => tabs.retarget([[from, to]], title) });
         window.addEventListener(NOTES_MOVED, (e) => tabs.retarget([(e as CustomEvent<[string, string]>).detail]));
         if (native) void startDeepLinks();
       }
@@ -1244,6 +1245,7 @@
     <div
       class="settings-sheet"
       use:fit
+      use:keepScroll={"settings"}
       class:left={rail.edge === "right"}
       style:zoom={holdZoom(library.prefs.uiScale ?? 1)}
       role="dialog"

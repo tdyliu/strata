@@ -1,6 +1,25 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RemoteInbox } from "./remote";
-import { folderStatus, type FileStatus } from "./sync.svelte";
+import { folderStatus, syncStore, type FileStatus } from "./sync.svelte";
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", async (real) => ({ ...(await real<object>()), invoke }));
+
+describe("signing in", () => {
+  it("keeps the result for a settings page opened later, and only the latest attempt's", async () => {
+    const ends: { ok: (v: unknown) => void; fail: (e: unknown) => void }[] = [];
+    invoke.mockImplementation(() => new Promise((ok, fail) => ends.push({ ok, fail })));
+    const first = syncStore.signIn("onedrive");
+    const second = syncStore.signIn("onedrive");
+    ends[0].fail("Sign-in cancelled.");
+    await first;
+    expect([syncStore.signing, syncStore.signInResult]).toEqual(["onedrive", null]);
+    ends[1].ok({ enabled: true });
+    await second;
+    expect(syncStore.signing).toBeNull();
+    expect(syncStore.signInResult).toEqual({ service: "onedrive", config: { enabled: true } });
+  });
+});
 
 describe("RemoteInbox", () => {
   it("applies at once while the pen is up", () => {

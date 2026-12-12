@@ -505,7 +505,7 @@ fn note_opened_mid_sweep_is_not_written() {
 }
 
 #[test]
-fn unrelated_same_name_notes_conflict_copy() {
+fn unrelated_same_name_notes_both_stay() {
     let m = MockDav::start();
     let (mut a, mut b) = (
         Dev::new(&m, "unrel-a", "pc"),
@@ -515,16 +515,71 @@ fn unrelated_same_name_notes_conflict_copy() {
     b.write("Ideas.strata", &note_bytes(&fixture("other.yjs"), "id2", 2));
     a.sweep().unwrap();
     let ev = b.sweep().unwrap();
-    let copy = "Ideas (conflict tablet 2026-12-09 14-32).strata";
+    let second = "Ideas 2.strata";
     assert!(
-        ev.contains(&Event::Conflict {
-            path: "Ideas.strata".into(),
-            copy: copy.into()
+        ev.contains(&Event::Moved {
+            from: "Ideas.strata".into(),
+            to: second.into(),
+            title: None,
+            meta: true,
         }),
         "{ev:?}"
     );
-    assert_eq!(read_note(&b.p("Ideas.strata")).manifest.doc_id, "id1");
-    assert_eq!(read_note(&b.p(copy)).manifest.doc_id, "id2");
+    a.sweep().unwrap();
+    for d in [&a, &b] {
+        assert_eq!(read_note(&d.p("Ideas.strata")).manifest.doc_id, "id1");
+        assert_eq!(read_note(&d.p(second)).manifest.doc_id, "id2");
+    }
+}
+
+#[test]
+fn an_open_note_gives_up_its_name_without_overwriting_the_other() {
+    let m = MockDav::start();
+    let (mut a, mut b) = (
+        Dev::new(&m, "openname-a", "pc"),
+        Dev::new(&m, "openname-b", "tablet"),
+    );
+    a.write(
+        "Untitled.strata",
+        &note_bytes(&fixture("base.yjs"), "id1", 1),
+    );
+    b.write(
+        "Untitled.strata",
+        &note_bytes(&fixture("other.yjs"), "id2", 2),
+    );
+    b.open.open("Untitled.strata");
+    a.sweep().unwrap();
+    b.sweep().unwrap();
+    // The tab hasn't followed yet: its old name is left alone.
+    assert!(!b.p("Untitled.strata").exists());
+    b.open.set("Untitled.strata", None);
+    b.open.open("Untitled 2.strata");
+    b.sweep().unwrap();
+    a.sweep().unwrap();
+    for d in [&a, &b] {
+        assert_eq!(read_note(&d.p("Untitled.strata")).manifest.doc_id, "id1");
+        assert_eq!(read_note(&d.p("Untitled 2.strata")).manifest.doc_id, "id2");
+    }
+}
+
+#[test]
+fn a_new_title_alone_reaches_the_other_device() {
+    let m = MockDav::start();
+    let (mut a, mut b) = (
+        Dev::new(&m, "title-a", "pc"),
+        Dev::new(&m, "title-b", "tablet"),
+    );
+    a.write("n 2.strata", &note_bytes(&fixture("base.yjs"), "id1", 1));
+    a.sweep().unwrap();
+    b.sweep().unwrap();
+    let mut d = read_note(&a.p("n 2.strata"));
+    d.manifest.title = "n".into();
+    d.manifest.modified = 50;
+    let bytes = strata_format::write(std::io::Cursor::new(Vec::new()), &d).unwrap();
+    a.write("n 2.strata", &bytes.into_inner());
+    a.sweep().unwrap();
+    b.sweep().unwrap();
+    assert_eq!(read_note(&b.p("n 2.strata")).manifest.title, "n");
 }
 
 #[test]
@@ -599,4 +654,147 @@ fn file_saved_mid_download_is_not_overwritten() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(names.len(), 2, "{names:?}");
+}
+
+/// `rename` as the library does it: the title goes into the note, then sync hears of it.
+fn rename_on(d: &mut Dev, from: &str, to: &str, title: &str) {
+    let mut doc = read_note(&d.p(from));
+    doc.manifest.title = title.into();
+    doc.manifest.modified += 1;
+    let bytes = strata_format::write(std::io::Cursor::new(Vec::new()), &doc).unwrap();
+    d.write(to, &bytes.into_inner());
+    std::fs::remove_file(d.p(from)).unwrap();
+    d.eng.edit(|s| s.moved(from, to));
+}
+
+fn notes_in(d: &Dev) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(&d.root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".strata"))
+        .collect();
+    v.sort();
+    v
+}
+
+/// The state both fixtures' ink merges to.
+fn both_inks() -> Vec<u8> {
+    let d = |f: &str| {
+        strata_format::read(std::io::Cursor::new(note_bytes(&fixture(f), "id1", 1))).unwrap()
+    };
+    strata_sync::merge_notes(&d("a.yjs"), &d("b.yjs"), 1)
+        .unwrap()
+        .doc
+        .doc
+}
+
+fn same_ink(got: &[u8], want: &[u8]) -> bool {
+    let d =
+        |doc: &[u8]| strata_format::read(std::io::Cursor::new(note_bytes(doc, "id1", 1))).unwrap();
+    let m = strata_sync::merge_notes(&d(got), &d(want), 1).unwrap();
+    !m.local_changed && !m.remote_changed
+}
+
+#[test]
+fn a_rename_is_followed_by_a_closed_note_with_its_unsynced_ink() {
+    let m = MockDav::start();
+    let (mut a, mut b) = (Dev::new(&m, "ren-a", "pc"), Dev::new(&m, "ren-b", "tablet"));
+    a.write(
+        "Untitled.strata",
+        &note_bytes(&fixture("base.yjs"), "id1", 1),
+    );
+    a.sweep().unwrap();
+    b.sweep().unwrap();
+    // Ink on both, not synced yet, then a renames.
+    a.write("Untitled.strata", &note_bytes(&fixture("a.yjs"), "id1", 10));
+    b.write("Untitled.strata", &note_bytes(&fixture("b.yjs"), "id1", 11));
+    rename_on(&mut a, "Untitled.strata", "Physics.strata", "Physics");
+    a.sweep().unwrap();
+    b.eng.local_saved("Untitled.strata");
+    b.sweep().unwrap();
+    a.sweep().unwrap();
+    for d in [&a, &b] {
+        assert_eq!(notes_in(d), ["Physics.strata"]);
+        let n = read_note(&d.p("Physics.strata"));
+        assert!(same_ink(&n.doc, &both_inks()));
+    }
+}
+
+#[test]
+fn a_rename_is_followed_by_an_open_note() {
+    let m = MockDav::start();
+    let (mut a, mut b) = (
+        Dev::new(&m, "reno-a", "pc"),
+        Dev::new(&m, "reno-b", "tablet"),
+    );
+    a.write(
+        "Untitled.strata",
+        &note_bytes(&fixture("base.yjs"), "id1", 1),
+    );
+    a.sweep().unwrap();
+    b.sweep().unwrap();
+    b.open.open("Untitled.strata");
+    a.write("Untitled.strata", &note_bytes(&fixture("a.yjs"), "id1", 10));
+    rename_on(&mut a, "Untitled.strata", "Physics.strata", "Physics");
+    a.sweep().unwrap();
+    let ev = b.sweep().unwrap();
+    assert!(
+        ev.contains(&Event::Moved {
+            from: "Untitled.strata".into(),
+            to: "Physics.strata".into(),
+            title: Some("Physics".into()),
+            meta: false,
+        }),
+        "{ev:?}"
+    );
+    // The tab hears of the new name before any ink for it.
+    assert!(!ev.iter().any(|e| matches!(e, Event::RemoteUpdate { .. })));
+    let ev = b.sweep().unwrap();
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, Event::RemoteUpdate { path, .. } if path == "Physics.strata"))
+    );
+    a.sweep().unwrap();
+    assert_eq!(notes_in(&a), ["Physics.strata"]);
+    assert_eq!(notes_in(&b), ["Physics.strata"]);
+}
+
+#[test]
+fn ink_added_elsewhere_before_a_rename_comes_along() {
+    let m = MockDav::start();
+    let (mut a, mut b) = (
+        Dev::new(&m, "reni-a", "pc"),
+        Dev::new(&m, "reni-b", "tablet"),
+    );
+    a.write("Untitled.strata", &note_bytes(&fixture("a.yjs"), "id1", 1));
+    a.sweep().unwrap();
+    b.sweep().unwrap();
+    b.write("Untitled.strata", &note_bytes(&fixture("b.yjs"), "id1", 11));
+    b.sweep().unwrap();
+    // a hasn't seen b's ink, and renames twice before it syncs.
+    rename_on(&mut a, "Untitled.strata", "Phys.strata", "Phys");
+    rename_on(&mut a, "Phys.strata", "Physics.strata", "Physics");
+    a.sweep().unwrap();
+    b.sweep().unwrap();
+    for d in [&a, &b] {
+        assert_eq!(notes_in(d), ["Physics.strata"]);
+        assert!(same_ink(
+            &read_note(&d.p("Physics.strata")).doc,
+            &both_inks()
+        ));
+    }
+}
+
+#[test]
+fn a_deleted_note_is_still_deleted_beside_a_new_one() {
+    let m = MockDav::start();
+    let (mut a, mut b) = (Dev::new(&m, "del-a", "pc"), Dev::new(&m, "del-b", "tablet"));
+    a.write("Old.strata", &note_bytes(&fixture("base.yjs"), "id1", 1));
+    a.sweep().unwrap();
+    b.sweep().unwrap();
+    std::fs::remove_file(a.p("Old.strata")).unwrap();
+    a.write("New.strata", &note_bytes(&fixture("other.yjs"), "id2", 2));
+    a.sweep().unwrap();
+    b.sweep().unwrap();
+    assert_eq!(notes_in(&b), ["New.strata"]);
 }

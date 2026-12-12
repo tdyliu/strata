@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepScroll } from "./scroll";
   import { untrack } from "svelte";
   import type { BrushLibrary } from "$lib/brush/library.svelte";
   import type { PressureSpec } from "$lib/ink/pressure";
@@ -49,7 +50,7 @@
     </div>
   {/if}
 
-  <ul class="case">
+  <ul class="case" use:keepScroll={"brushes"}>
     {#each set?.brushes ?? [] as b (b.id)}
       {@const pinned = lib.quick.includes(b.id)}
       <li>

@@ -50,7 +50,7 @@ class MainActivity : TauriActivity() {
       Intent.ACTION_SEND -> listOfNotNull(intent.extra<Uri>(Intent.EXTRA_STREAM))
       Intent.ACTION_SEND_MULTIPLE -> intent.extraList<Uri>(Intent.EXTRA_STREAM)
       else -> emptyList()
-    }
+    }.filter { it.scheme == "content" || it.scheme == "file" } // strata:// links go to the deep-link plugin
     // Keep read/write access past this activity instance where the provider allows it.
     val rw = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     for (u in uris) {

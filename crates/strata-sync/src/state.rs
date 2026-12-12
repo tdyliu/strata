@@ -8,11 +8,17 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::plan::Base;
+use crate::provider::parent;
 
 /// Work that must reach the server, kept across restarts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", content = "path", rename_all = "camelCase")]
 pub enum QueuedOp {
+    /// Renamed or moved here: the server's copy follows.
+    Move {
+        from: String,
+        to: String,
+    },
     Upload(String),
     Trash(String),
 }
@@ -27,6 +33,16 @@ pub struct SyncState {
     /// Folders that sync, relative to the notes folder; `""` is the root (loose notes).
     #[serde(default)]
     pub folders: BTreeSet<String>,
+    /// Files that sync although their folder doesn't.
+    #[serde(default)]
+    pub notes: BTreeSet<String>,
+    /// Folders and files the user turned off here: never picked up again from the server, and a
+    /// file listed here doesn't sync even when its folder does.
+    #[serde(default)]
+    pub off: BTreeSet<String>,
+    /// Which server and sign-in `files` describes.
+    #[serde(default)]
+    pub account: String,
 }
 
 impl SyncState {
@@ -51,20 +67,111 @@ impl SyncState {
         std::fs::rename(tmp, path)
     }
 
+    /// Points the record at a server. A different one starts from scratch: "synced before and gone
+    /// now" would otherwise read as deleted there, and move every note here to the trash.
+    pub fn use_account(&mut self, account: &str) {
+        // States from before accounts were kept are WebDAV ones.
+        let same =
+            self.account == account || (self.account.is_empty() && account.starts_with("webdav"));
+        if !same {
+            self.files.clear();
+            self.queue.clear();
+        }
+        self.account = account.into();
+    }
+
     /// Queues `op`; the latest op for a path replaces any earlier one.
     pub fn enqueue(&mut self, op: QueuedOp) {
-        let path = match &op {
-            QueuedOp::Upload(p) | QueuedOp::Trash(p) => p.clone(),
-        };
-        self.queue
-            .retain(|q| !matches!(q, QueuedOp::Upload(p) | QueuedOp::Trash(p) if *p == path));
+        self.queue.retain(|q| q.path() != op.path());
         self.queue.push(op);
     }
 
-    /// True when the file's own folder syncs (toggles don't reach into subfolders).
+    /// True when the file itself or its own folder syncs (toggles don't reach into subfolders).
     pub fn is_synced(&self, rel: &str) -> bool {
-        let folder = rel.rfind('/').map(|i| &rel[..i]).unwrap_or("");
-        self.folders.contains(folder)
+        !self.off.contains(rel) && (self.notes.contains(rel) || self.folders.contains(parent(rel)))
+    }
+
+    /// Turns a folder on or off here. Turning on compares both sides afresh, so changes made while
+    /// it was off can't read as deletions.
+    pub fn set_folder(&mut self, rel: &str, on: bool) {
+        if on {
+            if self.folders.insert(rel.into()) {
+                self.files.retain(|p, _| parent(p) != rel);
+            }
+            self.off.remove(rel);
+        } else {
+            self.folders.remove(rel);
+            self.off.insert(rel.into());
+        }
+    }
+
+    /// The same for one file.
+    pub fn set_note(&mut self, rel: &str, on: bool) {
+        if on {
+            if !self.is_synced(rel) {
+                self.files.remove(rel);
+            }
+            self.off.remove(rel);
+            if !self.folders.contains(parent(rel)) {
+                self.notes.insert(rel.into());
+            }
+        } else {
+            self.notes.remove(rel);
+            self.off.insert(rel.into());
+        }
+    }
+
+    /// A file or folder was renamed or moved here: its settings follow, and the server's copies do
+    /// at the next sweep.
+    pub fn moved(&mut self, from: &str, to: &str) {
+        let inside = format!("{from}/");
+        let new_name = |p: &String| {
+            if p == from {
+                Some(to.to_string())
+            } else {
+                p.strip_prefix(&inside).map(|r| format!("{to}/{r}"))
+            }
+        };
+        let old: Vec<String> = self
+            .files
+            .keys()
+            .filter(|p| new_name(p).is_some() && self.is_synced(p))
+            .cloned()
+            .collect();
+        for set in [&mut self.folders, &mut self.notes, &mut self.off] {
+            *set = std::mem::take(set)
+                .into_iter()
+                .map(|p| new_name(&p).unwrap_or(p))
+                .collect();
+        }
+        // Work still queued under the old name.
+        for op in std::mem::take(&mut self.queue) {
+            let op = match op {
+                QueuedOp::Upload(p) => QueuedOp::Upload(new_name(&p).unwrap_or(p)),
+                QueuedOp::Move { from, to } => QueuedOp::Move {
+                    to: new_name(&to).unwrap_or(to),
+                    from,
+                },
+                trash => trash,
+            };
+            if !matches!(&op, QueuedOp::Move { from, to } if from == to) {
+                self.queue.push(op);
+            }
+        }
+        for p in old {
+            if let Some(to) = new_name(&p) {
+                self.enqueue(QueuedOp::Move { from: p, to });
+            }
+        }
+    }
+}
+
+impl QueuedOp {
+    /// The file it acts on.
+    pub fn path(&self) -> &str {
+        match self {
+            QueuedOp::Upload(p) | QueuedOp::Trash(p) | QueuedOp::Move { from: p, .. } => p,
+        }
     }
 }
 

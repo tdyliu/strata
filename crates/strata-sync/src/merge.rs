@@ -75,8 +75,8 @@ pub fn merge_notes(local: &Document, remote: &Document, now_ms: u64) -> Result<M
         .apply_update(u)
         .map_err(|e| MergeError::Corrupt(e.to_string()))?;
     let snap = merged.transact().snapshot();
-    let local_changed = l.transact().snapshot() != snap;
-    let remote_changed = r.transact().snapshot() != snap;
+    let mut local_changed = l.transact().snapshot() != snap;
+    let mut remote_changed = r.transact().snapshot() != snap;
 
     let newer = if rm.modified > lm.modified {
         remote
@@ -91,6 +91,8 @@ pub fn merge_notes(local: &Document, remote: &Document, now_ms: u64) -> Result<M
         lm.doc_id.clone()
     };
     m.modified = lm.modified.max(rm.modified);
+    local_changed |= m.title != lm.title;
+    remote_changed |= m.title != rm.title;
     let (older, younger) = if rm.modified > lm.modified {
         (lm, rm)
     } else {

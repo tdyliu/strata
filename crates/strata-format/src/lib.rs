@@ -171,6 +171,38 @@ pub fn write<W: Write + Seek>(w: W, d: &Document) -> Result<W> {
     Ok(z.finish()?)
 }
 
+/// A title made safe for a file name ("Untitled" when nothing is left).
+pub fn file_stem(title: &str) -> String {
+    let clean: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    match clean.trim().trim_end_matches('.') {
+        "" => "Untitled".into(),
+        b => b.into(),
+    }
+}
+
+/// The title to show for a note stored as `stem`. Notes in one folder may share a title, so their
+/// files get a number ("Trip 2"), which isn't shown. A file renamed outside Strata shows that name.
+pub fn shown_title<'a>(stem: &'a str, title: &'a str) -> &'a str {
+    if title.trim().is_empty() {
+        return stem;
+    }
+    let number = |n: &str| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit());
+    match stem.strip_prefix(file_stem(title).as_str()) {
+        Some("") => title,
+        Some(rest) if rest.strip_prefix(' ').is_some_and(number) => title,
+        _ => stem,
+    }
+}
+
 /// Just the manifest, for listing notes without loading their documents.
 pub fn read_manifest<R: Read + Seek>(r: R) -> Result<Manifest> {
     let mut z = ZipArchive::new(r)?;
@@ -504,5 +536,21 @@ mod tests {
             read_entry(Cursor::new(&b), "doc.yjs").is_err(),
             "only allowed entries"
         );
+    }
+
+    #[test]
+    fn titles_hide_the_number_that_keeps_files_apart() {
+        for (stem, title, shown) in [
+            ("Untitled", "Untitled", "Untitled"),
+            ("Untitled 12", "Untitled", "Untitled"),
+            ("a-b 2", "a/b", "a/b"),
+            ("Physics", "Untitled", "Physics"),
+            ("Trip 2019", "Trip", "Trip 2019"),
+            ("Trip (conflict pc)", "Trip", "Trip (conflict pc)"),
+            ("Untitled 4", "Untitled 4", "Untitled 4"),
+            ("Old", "", "Old"),
+        ] {
+            assert_eq!(shown_title(stem, title), shown, "{stem} / {title}");
+        }
     }
 }

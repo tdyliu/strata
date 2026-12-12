@@ -12,6 +12,7 @@ mod brushlib;
 mod lan_signal;
 mod library;
 mod notes_dir;
+mod sign_in;
 mod sync;
 mod updates;
 
@@ -355,7 +356,11 @@ fn note_path(
     let dir = folder
         .and_then(|f| library::folder_in(root, &f))
         .unwrap_or_else(|| root.to_path_buf());
-    let first = dir.join(format!("{}.{}", base_name(title), strata_format::EXTENSION));
+    let first = dir.join(format!(
+        "{}.{}",
+        strata_format::file_stem(title),
+        strata_format::EXTENSION
+    ));
     if replace && first.is_file() {
         library::trash(root, &[first.to_string_lossy().into_owned()]).map_err(|e| e.to_string())?;
         return Ok(first);
@@ -363,26 +368,8 @@ fn note_path(
     Ok(free_name(&dir, title))
 }
 
-/// A title made safe for a file name ("Untitled" when nothing is left).
-fn base_name(title: &str) -> String {
-    let clean: String = title
-        .chars()
-        .map(|c| {
-            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    match clean.trim().trim_end_matches('.') {
-        "" => "Untitled".into(),
-        b => b.into(),
-    }
-}
-
 fn free_name(dir: &std::path::Path, title: &str) -> std::path::PathBuf {
-    let base = base_name(title);
+    let base = strata_format::file_stem(title);
     (1..)
         .map(|n| match n {
             1 => dir.join(format!("{base}.{}", strata_format::EXTENSION)),
@@ -492,7 +479,10 @@ fn library_mkdir(app: AppHandle, parent: String, name: String) -> Result<String,
 
 #[tauri::command]
 fn library_rename(app: AppHandle, path: String, name: String) -> Result<String, String> {
-    library::rename(&notes_dir(&app)?, &path, &name)
+    let root = notes_dir(&app)?;
+    let to = library::rename(&root, &path, &name)?;
+    sync::moved(&app, &root, &[(path, to.clone())]);
+    Ok(to)
 }
 
 #[tauri::command]
@@ -501,7 +491,10 @@ fn library_move(
     paths: Vec<String>,
     dest: String,
 ) -> Result<Vec<(String, String)>, String> {
-    library::move_to(&notes_dir(&app)?, &paths, &dest)
+    let root = notes_dir(&app)?;
+    let pairs = library::move_to(&root, &paths, &dest)?;
+    sync::moved(&app, &root, &pairs);
+    Ok(pairs)
 }
 
 #[tauri::command]
@@ -593,7 +586,18 @@ pub fn run() {
         .setup(|app| {
             let root = notes_dir::startup(app.handle());
             app.manage(root);
+            app.manage(sign_in::Waiting::default());
             app.manage(sync::SyncService::start(app.handle()));
+            #[cfg(mobile)]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let h = app.handle().clone();
+                app.deep_link().on_open_url(move |e| {
+                    for u in e.urls() {
+                        h.state::<sign_in::Waiting>().reply(u.as_str());
+                    }
+                });
+            }
             app.manage(lan_signal::LanState::default());
             // Installers register strata:// links; a dev or portable build registers itself at launch.
             #[cfg(desktop)]
@@ -642,8 +646,12 @@ pub fn run() {
             sync::sync_config_get,
             sync::sync_config_set,
             sync::sync_test,
+            sync::sync_sign_in,
+            sync::sync_sign_in_cancel,
+            sync::sync_sign_out,
             sync::sync_set_folder,
-            sync::sync_folders,
+            sync::sync_set_note,
+            sync::sync_scope,
             sync::sync_status,
             sync::sync_set_open,
             sync::sync_saved,

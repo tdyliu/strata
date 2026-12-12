@@ -9,6 +9,11 @@ permissions:
 
 env:
   NDK_VERSION: 30.0.16248370
+  # Cloud sign-in registrations (docs/CLOUD-SYNC.md); a missing one leaves that service out.
+  STRATA_MICROSOFT_ID: ${{ secrets.STRATA_MICROSOFT_ID }}
+  STRATA_GOOGLE_DESKTOP_ID: ${{ secrets.STRATA_GOOGLE_DESKTOP_ID }}
+  STRATA_GOOGLE_DESKTOP_SECRET: ${{ secrets.STRATA_GOOGLE_DESKTOP_SECRET }}
+  STRATA_GOOGLE_ANDROID_ID: ${{ secrets.STRATA_GOOGLE_ANDROID_ID }}
 
 jobs:
   create-release:

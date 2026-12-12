@@ -12,7 +12,7 @@ use strata_format::{Document, sha256_hex};
 
 use crate::merge::{MergeError, merge_notes, missing_update};
 use crate::plan::{Action, Base, Kind, LocalFile, Seen, plan};
-use crate::provider::{Cond, ProviderError, SyncProvider};
+use crate::provider::{Cond, ProviderError, SyncProvider, name_of, parent};
 use crate::state::{QueuedOp, SyncState};
 
 /// Server folder that holds deleted files, by day: `.strata-trash/<YYYY-MM-DD>/<ms>/<path>`.
@@ -35,6 +35,8 @@ pub enum FileStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// Another device's folder or note now syncs here too.
+    Scope,
     /// A file's status changed (paths are relative to the notes folder, `/`-separated).
     Status(String, FileStatus),
     /// Ink from another device for a note open in a tab.
@@ -45,6 +47,15 @@ pub enum Event {
     },
     /// Both sides changed a file that can't merge: the local one now lives at `copy`.
     Conflict { path: String, copy: String },
+    /// A local file gave its name to a different one from the server.
+    /// Or the note was renamed on another device, where it got `title`.
+    Moved {
+        from: String,
+        to: String,
+        title: Option<String>,
+        /// Its pin and tags have to move along too (they aren't coming from the server).
+        meta: bool,
+    },
     /// Deleted on another device: moved to the local bin.
     Trashed(String),
 }
@@ -68,6 +79,15 @@ impl OpenNotes {
     }
     pub fn contains(&self, rel: &str) -> bool {
         self.0.lock().unwrap().contains_key(rel)
+    }
+    /// The tab on `from` is about to follow its file to `to`. False if no tab has it open.
+    fn rename(&self, from: &str, to: &str) -> bool {
+        let mut m = self.0.lock().unwrap();
+        let Some(state) = m.remove(from) else {
+            return false;
+        };
+        m.insert(to.into(), state);
+        true
     }
     pub fn state(&self, rel: &str) -> Option<Vec<u8>> {
         self.0.lock().unwrap().get(rel).cloned()
@@ -119,6 +139,16 @@ pub struct Engine {
     hashes: HashMap<String, (u64, u128, String)>,
     /// Last status sent per file; only changes are emitted.
     last: HashMap<String, FileStatus>,
+    /// Notes on the server that this device doesn't have, looked up once per sweep when needed.
+    strangers: Option<Vec<Stranger>>,
+    /// Open notes just renamed here: left alone until their tab has followed.
+    settling: BTreeSet<String>,
+}
+
+struct Stranger {
+    path: String,
+    doc_id: String,
+    title: String,
 }
 
 impl Engine {
@@ -149,6 +179,8 @@ impl Engine {
             }),
             hashes: HashMap::new(),
             last: HashMap::new(),
+            strangers: None,
+            settling: BTreeSet::new(),
         }
     }
 
@@ -165,6 +197,12 @@ impl Engine {
         self.device = device;
     }
 
+    /// Names the server and sign-in being used; see [`SyncState::use_account`].
+    pub fn set_account(&mut self, account: &str) {
+        self.state.use_account(account);
+        let _ = self.state.save(&self.state_path);
+    }
+
     pub fn state(&self) -> &SyncState {
         &self.state
     }
@@ -175,11 +213,14 @@ impl Engine {
     }
 
     pub fn set_folder(&mut self, rel: &str, on: bool) {
-        if on {
-            self.state.folders.insert(rel.into());
-        } else {
-            self.state.folders.remove(rel);
-        }
+        self.edit(|s| s.set_folder(rel, on));
+    }
+
+    /// Changes what syncs, and saves it.
+    pub fn edit(&mut self, f: impl FnOnce(&mut SyncState)) {
+        f(&mut self.state);
+        let state = &self.state;
+        self.last.retain(|p, _| state.is_synced(p));
         let _ = self.state.save(&self.state_path);
     }
 
@@ -237,7 +278,7 @@ impl Engine {
                 .files
                 .keys()
                 .cloned()
-                .chain(self.state.queue.iter().map(|q| op_path(q).to_string()))
+                .chain(self.state.queue.iter().map(|q| q.path().to_string()))
                 .collect();
             for p in known {
                 self.status(&p, status.clone(), emit);
@@ -251,24 +292,61 @@ impl Engine {
         open: &OpenNotes,
         emit: &mut dyn FnMut(Event),
     ) -> Result<(), ProviderError> {
+        self.strangers = None;
+        self.settling.clear();
         for op in self.state.queue.clone() {
-            self.sync_one(op_path(&op), None, open, emit)?;
+            match &op {
+                QueuedOp::Move { from, to } => self.move_remote(from, to, open, emit)?,
+                // An upload queued before sync was turned off here is dropped.
+                QueuedOp::Upload(p) if !self.state.is_synced(p) => {}
+                QueuedOp::Upload(p) | QueuedOp::Trash(p) => self.sync_one(p, None, open, emit)?,
+            }
             self.state.queue.retain(|q| *q != op);
         }
         let mut remote = BTreeMap::new();
-        for f in self.state.folders.clone() {
-            match self.provider.list(&f) {
-                Ok(v) => remote.extend(
-                    v.into_iter()
-                        .filter(|e| !e.is_dir && !skipped(&e.path))
-                        .map(|e| (e.path, e.etag)),
-                ),
-                Err(ProviderError::NotFound) => {}
+        // The library's top, whether or not loose notes sync, to find what other devices added.
+        let mut dirs = vec![String::new()];
+        dirs.extend(self.state.folders.iter().filter(|f| !f.is_empty()).cloned());
+        let mut listed = BTreeSet::new();
+        while let Some(f) = dirs.pop() {
+            if !listed.insert(f.clone()) {
+                continue;
+            }
+            let found: Vec<_> = match self.provider.list(&f) {
+                Ok(v) => v.into_iter().filter(|e| !skipped(&e.path)).collect(),
+                Err(ProviderError::NotFound) => continue,
                 Err(e) => return Err(e),
+            };
+            if found.iter().any(|e| !e.is_dir) && !f.is_empty() && self.is_new_here(&f) {
+                std::fs::create_dir_all(self.path(&f)).ok();
+                self.state.set_folder(&f, true);
+                emit(Event::Scope);
+            }
+            for e in found {
+                if e.is_dir {
+                    if !self.state.off.contains(&e.path) && !hidden(&e.path) {
+                        dirs.push(e.path);
+                    }
+                    continue;
+                }
+                // A file added on its own elsewhere, in a folder that doesn't sync here.
+                if !hidden(&e.path)
+                    && !self.state.off.contains(&f)
+                    && !self.state.off.contains(&e.path)
+                    && !self.state.is_synced(&e.path)
+                {
+                    self.make_room(&e.path, emit)?;
+                    self.state.set_note(&e.path, true);
+                    emit(Event::Scope);
+                }
+                if self.state.is_synced(&e.path) {
+                    remote.insert(e.path, e.etag);
+                }
             }
         }
         let mut all: BTreeSet<String> = remote.keys().cloned().collect();
         all.extend(self.list_local());
+        all.extend(self.state.notes.iter().cloned());
         all.extend(
             self.state
                 .files
@@ -276,11 +354,231 @@ impl Engine {
                 .filter(|p| self.state.is_synced(p))
                 .cloned(),
         );
-        for rel in all {
-            let r = remote.get(&rel).cloned();
-            self.sync_one(&rel, Some(r), open, emit)?;
+        // Files gone from the server first: a note may only have a new name, which is then not a new note.
+        let (gone, rest): (Vec<_>, Vec<_>) = all
+            .into_iter()
+            .partition(|p| self.state.files.contains_key(p) && !remote.contains_key(p));
+        for rel in gone.into_iter().chain(rest) {
+            if self.settling.contains(&rel) {
+                continue;
+            }
+            // Missing from a list isn't proof of a deletion (Google's can lag behind an upload), so a
+            // file synced before is asked for by name.
+            let r = match remote.get(&rel) {
+                None if self.state.files.contains_key(&rel) || !listed.contains(parent(&rel)) => {
+                    None
+                }
+                r => Some(r.cloned()),
+            };
+            self.sync_one(&rel, r, open, emit)?;
         }
         self.purge_trash()
+    }
+
+    /// A file from another device is about to take `rel`. A different one already here under that name
+    /// was never meant to sync, so it's renamed on this device and stays off the server. The same note
+    /// (or an identical file) stays where it is and links up.
+    fn make_room(&mut self, rel: &str, emit: &mut dyn FnMut(Event)) -> Result<(), ProviderError> {
+        let Ok(local) = std::fs::read(self.path(rel)) else {
+            return Ok(());
+        };
+        let (remote, _) = self.provider.get(rel)?;
+        let same_note = || {
+            let (Ok(a), Ok(b)) = (read_doc(&local), read_doc(&remote)) else {
+                return false;
+            };
+            merge_notes(&a, &b, (self.clock)()).is_ok()
+        };
+        if local == remote || (Kind::of(rel) == Kind::Note && same_note()) {
+            return Ok(());
+        }
+        // If it can't be renamed, it's left as it is and both are kept later instead.
+        match self.step_aside(rel, emit) {
+            Err(Fail::Provider(e)) => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Renames the server's copy after a rename here, in one step, so other devices never see both
+    /// names or neither. Ink they added under the old name comes along and merges.
+    fn move_remote(
+        &mut self,
+        from: &str,
+        to: &str,
+        open: &OpenNotes,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<(), ProviderError> {
+        let free = !self.path(from).exists()
+            && self.path(to).exists()
+            && self.state.is_synced(to)
+            && self.provider.stat(to)?.is_none();
+        let old = self.provider.stat(from)?.map(|e| e.etag);
+        if !free || old.is_none() {
+            self.sync_one(from, None, open, emit)?;
+            return match self.state.is_synced(to) {
+                true => self.sync_one(to, None, open, emit),
+                false => Ok(()),
+            };
+        }
+        self.provider.rename(from, to)?;
+        self.last.remove(from);
+        let base = self.state.files.remove(from);
+        // A note is compared with what's there now; another file is only known unchanged by its tag.
+        if let Some(b) = base
+            && Kind::of(to) == Kind::Other
+            && old.as_ref() == Some(&b.etag)
+            && let Some(now) = self.provider.stat(to)?
+        {
+            let etag = now.etag;
+            self.state.files.insert(to.into(), Base { etag, ..b });
+        }
+        self.sync_one(to, None, open, emit)
+    }
+
+    /// A synced note's name is gone from the server. If the same note (by id) is there under a name
+    /// this device doesn't know, it was renamed elsewhere: the local file and its tab follow, and the
+    /// two merge as usual. False if there's no such note, so it was deleted.
+    fn follow(
+        &mut self,
+        rel: &str,
+        open: &OpenNotes,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<bool, ProviderError> {
+        let id = std::fs::File::open(self.path(rel))
+            .ok()
+            .and_then(|f| strata_format::read_manifest(io::BufReader::new(f)).ok())
+            .map(|m| m.doc_id)
+            .unwrap_or_default();
+        if id.is_empty() {
+            return Ok(false);
+        }
+        if self.strangers.is_none() {
+            self.strangers = Some(self.find_strangers()?);
+        }
+        let list = self.strangers.as_mut().expect("just set");
+        let Some(i) = list.iter().position(|s| s.doc_id == id) else {
+            return Ok(false);
+        };
+        let Stranger {
+            path: to, title, ..
+        } = list.swap_remove(i);
+        let dir = parent(&to).to_string();
+        let new_dir = !dir.is_empty() && self.is_new_here(&dir);
+        if std::fs::create_dir_all(self.path(&dir)).is_err()
+            || std::fs::rename(self.path(rel), self.path(&to)).is_err()
+        {
+            return Ok(false);
+        }
+        if !self.state.is_synced(&to) {
+            match new_dir {
+                true => self.state.set_folder(&dir, true),
+                false => self.state.set_note(&to, true),
+            }
+            emit(Event::Scope);
+        }
+        self.state.files.remove(rel);
+        self.state.notes.remove(rel);
+        self.hashes.remove(rel);
+        self.last.remove(rel);
+        if open.rename(rel, &to) {
+            self.settling.insert(to.clone());
+        }
+        if !parent(rel).is_empty() {
+            let _ = std::fs::remove_dir(self.path(parent(rel)));
+        }
+        emit(Event::Moved {
+            from: rel.into(),
+            to,
+            title: Some(title).filter(|t| !t.is_empty()),
+            meta: !self.state.folders.contains(&dir),
+        });
+        Ok(true)
+    }
+
+    fn find_strangers(&self) -> Result<Vec<Stranger>, ProviderError> {
+        let mut out = vec![];
+        let mut dirs = vec![String::new()];
+        while let Some(d) = dirs.pop() {
+            let found = match self.provider.list(&d) {
+                Ok(v) => v,
+                Err(ProviderError::NotFound) => continue,
+                Err(e) => return Err(e),
+            };
+            for e in found {
+                if skipped(&e.path) || hidden(&e.path) || self.state.off.contains(&e.path) {
+                    continue;
+                }
+                if e.is_dir {
+                    dirs.push(e.path);
+                    continue;
+                }
+                if Kind::of(&e.path) != Kind::Note
+                    || self.state.files.contains_key(&e.path)
+                    || self.path(&e.path).exists()
+                {
+                    continue;
+                }
+                let bytes = match self.provider.get(&e.path) {
+                    Ok((b, _)) => b,
+                    Err(ProviderError::NotFound) => continue,
+                    Err(e) => return Err(e),
+                };
+                if let Ok(m) = strata_format::read_manifest(io::Cursor::new(&bytes)) {
+                    out.push(Stranger {
+                        path: e.path,
+                        doc_id: m.doc_id,
+                        title: m.title,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Renames the local file at `rel` to the next free number ("Untitled 2"), free on the server
+    /// too. Notes go on showing their own title. Returns the new name.
+    fn step_aside(&mut self, rel: &str, emit: &mut dyn FnMut(Event)) -> Result<String, Fail> {
+        let (path, ext) = split_ext(rel);
+        let stem = name_of(path);
+        let title = std::fs::File::open(self.path(rel))
+            .ok()
+            .and_then(|f| strata_format::read_manifest(io::BufReader::new(f)).ok())
+            .map(|m| m.title)
+            .unwrap_or_default();
+        let base = if strata_format::shown_title(stem, &title) == stem {
+            stem.to_string()
+        } else {
+            strata_format::file_stem(&title)
+        };
+        let dir = &path[..path.len() - stem.len()];
+        let mut n = 2;
+        let to = loop {
+            let p = format!("{dir}{base} {n}{ext}");
+            if !self.path(&p).exists() && self.provider.stat(&p)?.is_none() {
+                break p;
+            }
+            n += 1;
+        };
+        std::fs::rename(self.path(rel), self.path(&to))?;
+        self.hashes.remove(rel);
+        emit(Event::Moved {
+            from: rel.into(),
+            to: to.clone(),
+            title: None,
+            meta: true,
+        });
+        Ok(to)
+    }
+
+    /// A server folder this device has no say about yet: not chosen, not turned off, and no notes of
+    /// its own under that name (those never upload without being asked).
+    fn is_new_here(&self, f: &str) -> bool {
+        !self.state.folders.contains(f)
+            && !self.state.off.contains(f)
+            && !std::fs::read_dir(self.path(f)).is_ok_and(|d| {
+                d.flatten()
+                    .any(|e| !hidden(&e.file_name().to_string_lossy()))
+            })
     }
 
     fn status(&mut self, rel: &str, s: FileStatus, emit: &mut dyn FnMut(Event)) {
@@ -325,6 +623,14 @@ impl Engine {
                 remote: etag,
                 open: open.contains(rel),
             };
+            if seen.kind == Kind::Note
+                && seen.base.is_some()
+                && seen.local.is_some()
+                && seen.remote.is_none()
+                && self.follow(rel, open, emit)?
+            {
+                return Ok(());
+            }
             let action = plan(&seen);
             if !matches!(action, Action::Nothing | Action::Forget) {
                 self.status(rel, FileStatus::Syncing, emit);
@@ -336,6 +642,11 @@ impl Engine {
                         Action::TrashLocal | Action::TrashRemote | Action::Forget
                     ) {
                         self.last.remove(rel);
+                        self.state.notes.remove(rel);
+                        // A folder emptied or renamed elsewhere doesn't linger (only an empty one goes).
+                        if matches!(action, Action::TrashLocal) && !parent(rel).is_empty() {
+                            let _ = std::fs::remove_dir(self.path(parent(rel)));
+                        }
                     } else {
                         self.status(rel, FileStatus::Synced, emit);
                     }
@@ -458,10 +769,18 @@ impl Engine {
         let remote = read_doc(&remote_bytes)?;
         let merged = match merge_notes(&local, &remote, (self.clock)()) {
             Err(MergeError::DifferentDoc) => {
-                if open.contains(rel) {
-                    return Err(Fail::Defer);
+                // Two notes that only share a name. Both stay, and both sync.
+                let to = self.step_aside(rel, emit)?;
+                self.state.files.remove(rel);
+                if self.state.notes.contains(rel) {
+                    self.state.notes.insert(to.clone());
                 }
-                return self.conflict(rel, local_bytes, remote_bytes, remote_etag, emit);
+                let etag = self.put(&to, &local_bytes, Cond::IfNoneMatch)?;
+                let hash = sha256_hex(&local_bytes);
+                self.state.files.insert(to.clone(), Base { etag, hash });
+                self.status(&to, FileStatus::Synced, emit);
+                // Now the other one comes in (once the open tab has moved along, if there is one).
+                return Err(Fail::Retry);
             }
             r => r?,
         };
@@ -602,12 +921,16 @@ impl Engine {
             };
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if e.file_type().map(|t| t.is_file()).unwrap_or(false) && !skipped(&name) {
-                    out.push(if f.is_empty() {
-                        name
-                    } else {
-                        format!("{f}/{name}")
-                    });
+                let rel = if f.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{f}/{name}")
+                };
+                if e.file_type().map(|t| t.is_file()).unwrap_or(false)
+                    && !skipped(&name)
+                    && self.state.is_synced(&rel)
+                {
+                    out.push(rel);
                 }
             }
         }
@@ -635,10 +958,9 @@ impl Engine {
     }
 }
 
-fn op_path(op: &QueuedOp) -> &str {
-    match op {
-        QueuedOp::Upload(p) | QueuedOp::Trash(p) => p,
-    }
+/// Not a note or a file the user put there (folder colours and the like).
+fn hidden(path: &str) -> bool {
+    name_of(path).starts_with('.')
 }
 
 /// Names sync leaves alone: the library bin, server trash, partial and temp files.
@@ -662,19 +984,21 @@ fn write_doc(d: &Document) -> Result<Vec<u8>, MergeError> {
         .map_err(|e| MergeError::Corrupt(e.to_string()))
 }
 
+/// `Work/Trip.pdf` -> (`Work/Trip`, `.pdf`).
+fn split_ext(rel: &str) -> (&str, &str) {
+    let name = rel.rfind('/').map_or(0, |i| i + 1);
+    match rel[name..].rfind('.') {
+        Some(i) if i > 0 => rel.split_at(name + i),
+        _ => (rel, ""),
+    }
+}
+
 /// `Trip (conflict tablet 2026-12-09 14-32).pdf` (UTC), beside the original.
 pub fn conflict_name(rel: &str, device: &str, ms: u64) -> String {
-    let (dir, name) = match rel.rfind('/') {
-        Some(i) => (&rel[..=i], &rel[i + 1..]),
-        None => ("", rel),
-    };
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
-        _ => (name, ""),
-    };
+    let (stem, ext) = split_ext(rel);
     let mins = (ms / 60_000) % (24 * 60);
     format!(
-        "{dir}{stem} (conflict {device} {} {:02}-{:02}){ext}",
+        "{stem} (conflict {device} {} {:02}-{:02}){ext}",
         date(ms),
         mins / 60,
         mins % 60
