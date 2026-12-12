@@ -90,7 +90,7 @@ registerShade("dark", "Dark", {
   desk: "#141819",
   "shade-rgb": "0 0 0",
 });
-registerShade("black", "Black", {
+registerShade("black", "Black (AMOLED)", {
   paper: "#000000",
   graphite: "#E8ECEA",
   slate: "#9DA7AA",
@@ -139,4 +139,44 @@ export function contrast(fg: string, bg: string, ground = "#FFFFFF"): number {
 
 function rgbString([r, g, b]: number[]): string {
   return `rgb(${r} ${g} ${b})`;
+}
+
+/**
+ * Accent colours. Teal is Strata's own and keeps each shade's hand-tuned value; the others are one
+ * hue each, fitted to the theme by `withAccent` so text on and in them stays readable.
+ * "system" follows the wallpaper (Android 12+) or the Windows accent colour.
+ */
+export const ACCENTS: [id: string, label: string, hex: string][] = [
+  ["teal", "Teal", "#1F6E78"],
+  ["cobalt", "Cobalt", "#2450A8"],
+  ["moss", "Moss", "#4F7A2E"],
+  ["vermilion", "Vermilion", "#C8412E"],
+  ["ochre", "Ochre", "#9A6B12"],
+  ["plum", "Plum", "#7A3B6E"],
+  ["graphite", "Graphite", "#3D4548"],
+];
+
+function mix([r, g, b]: number[], [R, G, B]: number[], t: number): string {
+  const c = (a: number, b: number) => Math.round(a + (b - a) * t).toString(16).padStart(2, "0");
+  return `#${c(r, R)}${c(g, G)}${c(b, B)}`.toUpperCase();
+}
+
+/** Moves `hex` toward black (light theme) or white (dark theme) until it reads at 4.5:1 on `ground`. */
+export function fitAccent(hex: string, ground: string, dark: boolean): string {
+  const from = parseColor(hex);
+  const to = dark ? [255, 255, 255] : [0, 0, 0];
+  for (let t = 0; t <= 1; t += 0.05) {
+    const c = mix(from, to, t);
+    if (contrast(c, ground) >= 4.5) return c;
+  }
+  return mix(from, to, 1);
+}
+
+/** The token set with `hex` as its accent; `null` keeps the set's own (Teal). */
+export function withAccent(tokens: TokenSet, hex: string | null, dark: boolean): TokenSet {
+  if (!hex) return tokens;
+  const strata = fitAccent(hex, tokens.paper, dark);
+  // White or the shade's ground on the accent, whichever reads better.
+  const on = contrast("#FFFFFF", strata) >= contrast(tokens.paper, strata) ? "#FFFFFF" : tokens.paper;
+  return { ...tokens, strata, "on-strata": on };
 }

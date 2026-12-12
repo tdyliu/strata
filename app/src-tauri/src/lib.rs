@@ -18,6 +18,23 @@ mod updates;
 /// Emitted with `Vec<String>` when the OS asks a running app to open files.
 const OPEN_EVENT: &str = "open-paths";
 
+/// The Windows accent colour as "#RRGGBB", or "" where there is none (other systems, or unreadable).
+#[tauri::command]
+fn system_accent() -> String {
+    #[cfg(windows)]
+    {
+        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+        // Stored as 0xAABBGGRR.
+        if let Ok(v) = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Microsoft\Windows\DWM")
+            .and_then(|k| k.get_value::<u32, _>("AccentColor"))
+        {
+            return format!("#{:02X}{:02X}{:02X}", v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF);
+        }
+    }
+    String::new()
+}
+
 #[tauri::command]
 fn format_info() -> (String, u32) {
     (
@@ -598,6 +615,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             format_info,
+            system_accent,
             lan_signal::lan_signal_start,
             lan_signal::lan_signal_stop,
             updates::update_check,

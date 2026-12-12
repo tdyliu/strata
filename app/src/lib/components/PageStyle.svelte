@@ -22,7 +22,7 @@
     rev: number;
   } = $props();
 
-  let makeDefault = $state(false);
+  let makeDefault = $state(true); // in Page setup, a pick usually means "this note looks like this"
   let busy = $state(false);
   let error = $state("");
   let picking: { bytes: Uint8Array; resolve: (p: number[] | null) => void } | null = $state(null);
@@ -115,7 +115,7 @@
   <p class="hint">
     {pages.length === 1 ? `Page ${pages[0] + 1}` : `${pages.length} pages`}. Pick what the page shows under your ink. Ink stays as it is.
   </p>
-  <label class="default"><input type="checkbox" bind:checked={makeDefault} /> Also make a template the default for new pages</label>
+  <label class="default"><input type="checkbox" bind:checked={makeDefault} /> Use it for new pages too</label>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
   {#each groups as { s, choices } (s.id)}

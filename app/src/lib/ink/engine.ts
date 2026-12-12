@@ -41,7 +41,7 @@ import { overviewBounds } from "./overview";
 import { PageCache, STAMP_BUDGET, nearPages } from "./pagecache";
 import { Slicer } from "./slicer";
 import { POINT_STRIDE, buildStroke, hitStroke, stampReach, strokeExtent, type Stroke } from "./stroke";
-import { LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, unbounded, type Rect, type Setup } from "../doc/paper";
+import { DEFAULT_ARRANGE, LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, spreadOf, unbounded, union, type Arrange, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
 import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } from "../doc/layers";
 
@@ -218,6 +218,24 @@ export class InkEngine {
   /** Every page with derived stamps, mirrored from the Yjs doc and laid out top to bottom. */
   pages: PageView[] = [];
   setup: Setup = LEGACY_SETUP;
+  /** How pages are laid out on this screen (a device preference). */
+  private arrange: Arrange = DEFAULT_ARRANGE;
+
+  /** Re-lays the pages and keeps the page that was in view at the top. */
+  setArrange(a: Arrange) {
+    if (a.flow === this.arrange.flow && a.spread === this.arrange.spread) return;
+    const at = this.pages.length ? this.currentPage() : 0;
+    this.arrange = a;
+    this.sync();
+    if (this.pages.length) this.goToPage(at);
+    this.invalidate();
+  }
+
+  /** Page i together with the page it's shown beside, as one rectangle. */
+  private spreadRect(i: number): Rect | undefined {
+    if (!this.pages[i]) return undefined;
+    return union(spreadOf(i, this.arrange, this.pages.length).map((k) => this.pages[k].rect));
+  }
   doc!: NoteDoc;
   /**
    * Derived render data per stored stroke, kept per page: pages near the view stay, the rest go
@@ -462,7 +480,7 @@ export class InkEngine {
     if (endless && ys[0]) this.loadPage(ys[0]);
     let bottom = 0;
     if (endless) for (const m of arr(ys[0])?.toArray() ?? []) bottom = Math.max(bottom, this.derive(m).bbox[3]);
-    const rects = layoutPages(this.setup, ys.map((p) => pageSizeOf(this.setup, p)), bottom);
+    const rects = layoutPages(this.setup, ys.map((p) => pageSizeOf(this.setup, p)), bottom, this.arrange);
     const near = new Set((unbounded(this.setup) ? [0] : nearPages(rects, this.viewWorld())).map((i) => ys[i]).filter(Boolean));
     this.pageCache.pin(near);
     const waiting: Y.Map<unknown>[] = [];
@@ -676,16 +694,16 @@ export class InkEngine {
 
   /** The first page, fitted to the window's width (at most 125%), top just under the tab strip. */
   fitView(page = 0): View {
-    const r = this.pages[page]?.rect;
+    const r = this.spreadRect(page);
     if (!r || unbounded(this.setup)) return IDENTITY;
     const w = this.rect.width || innerWidth;
     const scale = Math.min(1.25, Math.max(0.1, (w - 2 * FIT_X) / r.w));
     return { x: (w - r.w * scale) / 2 - r.x * scale, y: FIT_TOP - r.y * scale, scale, angle: 0 };
   }
 
-  /** Scrolls page i to the top, keeping the zoom. */
+  /** Scrolls page i (and the page beside it) to the top, keeping the zoom. */
   goToPage(i: number) {
-    const r = this.pages[i]?.rect;
+    const r = this.spreadRect(i);
     if (!r || unbounded(this.setup)) return;
     const w = this.rect.width || innerWidth;
     const scale = this.view.scale;
@@ -2022,8 +2040,10 @@ export class InkEngine {
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
     const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.rect.height : 1;
-    const dx = e.deltaX * k;
-    const dy = e.deltaY * k;
+    let dx = e.deltaX * k;
+    let dy = e.deltaY * k;
+    // Pages running across: a plain mouse wheel scrolls sideways.
+    if (this.arrange.flow === "horizontal" && !dx && !e.shiftKey) [dx, dy] = [dy, 0];
     const [x, y] = this.local(e);
     if (e.ctrlKey || e.metaKey) this.setView(zoomAt(this.view, x, y, Math.exp(-Math.max(-100, Math.min(100, dy)) * 0.005)));
     else if (e.altKey) this.setView(rotateAt(this.view, x, y, dy * 0.002));

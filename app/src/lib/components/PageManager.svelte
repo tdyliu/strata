@@ -3,8 +3,7 @@
   import { onDestroy, untrack } from "svelte";
   import type { InkEngine } from "$lib/ink/engine";
   import type { NoteDoc } from "$lib/doc/note";
-  import { PAPER_COLORS, PAPER_LABELS, pageSize, type PaperKind, type Setup } from "$lib/doc/paper";
-  import TemplateCards from "./TemplateCards.svelte";
+  import { DEFAULT_ARRANGE, PAPER_COLORS, PAPER_LABELS, pageSize, type Arrange, type PaperKind, type Setup } from "$lib/doc/paper";
   import { TILE, isFlippable, textureTile, textures } from "$lib/doc/textures";
   import { readBg } from "$lib/doc/background";
   import { theme } from "$lib/theme/apply.svelte";
@@ -22,6 +21,8 @@
     onhistory,
     darkPages = true,
     ondarkpages,
+    arrange = DEFAULT_ARRANGE,
+    onarrange,
   }: {
     engine: InkEngine;
     tabs: Tabs;
@@ -35,6 +36,9 @@
     /** "Adjust for dark theme" (a global pref, mirrored in Settings). */
     darkPages?: boolean;
     ondarkpages?: (on: boolean) => void;
+    /** How pages are laid out on this device. */
+    arrange?: Arrange;
+    onarrange?: (a: Arrange) => void;
   } = $props();
 
   /** Draws a texture's tile, scaled down, into a swatch's canvas. */
@@ -52,7 +56,7 @@
   let selected: number[] = $state([]);
   let current = $state(untrack(() => engine.state.page));
   let moving = $state(false);
-  let tab: "pages" | "style" | "setup" = $state("pages");
+  let tab: "pages" | "setup" = $state("pages");
   let drag: { from: number; to: number; x: number; y: number } | null = $state(null);
   let grid: HTMLUListElement | undefined = $state();
 
@@ -233,7 +237,6 @@
     <header>
       <nav aria-label="Page views">
         <button aria-pressed={tab === "pages"} onclick={() => (tab = "pages")}>Pages</button>
-        <button aria-pressed={tab === "style"} onclick={() => (tab = "style")}>Page style</button>
         <button aria-pressed={tab === "setup"} onclick={() => (tab = "setup")}>Page setup</button>
       </nav>
       <button class="icon" aria-label="Close pages" onclick={onclose}>
@@ -284,8 +287,6 @@
         <button class="quiet" disabled={!onhistory} title={onhistory ? "" : "No saved revisions yet"} onclick={() => onhistory?.()}>Revision history…</button>
         <button class="quiet danger" disabled={targets.length >= ids.length} onclick={remove}>Delete</button>
       </footer>
-    {:else if tab === "style"}
-      <PageStyle {doc} files={tabs.active?.files ?? new Map()} pages={targets} {rev} />
     {:else}
       <div class="setup">
         <fieldset>
@@ -312,6 +313,20 @@
             {#if convertNote}<p class="note" role="status">{convertNote}</p>{/if}
           </div>
         </fieldset>
+        {#if paged && onarrange}
+          <fieldset>
+            <legend>Page layout on this device</legend>
+            <div class="seg">
+              <button aria-pressed={arrange.flow === "vertical"} onclick={() => onarrange({ ...arrange, flow: "vertical" })}>Scroll down</button>
+              <button aria-pressed={arrange.flow === "horizontal"} onclick={() => onarrange({ ...arrange, flow: "horizontal" })}>Scroll across</button>
+            </div>
+            <div class="seg">
+              <button aria-pressed={arrange.spread === "single"} onclick={() => onarrange({ ...arrange, spread: "single" })}>One page</button>
+              <button aria-pressed={arrange.spread === "double"} onclick={() => onarrange({ ...arrange, spread: "double" })}>Two pages</button>
+              <button aria-pressed={arrange.spread === "book"} onclick={() => onarrange({ ...arrange, spread: "book" })}>Open book</button>
+            </div>
+          </fieldset>
+        {/if}
         {#if paged}
           <fieldset>
             <legend>Orientation</legend>
@@ -341,8 +356,8 @@
           {/if}
         </fieldset>
         <fieldset>
-          <legend>Default template for new pages</legend>
-          <TemplateCards selected={setup.template} color={setup.color} onpick={(id) => id && doc.setSetup({ template: id })} />
+          <legend>Page style</legend>
+          <PageStyle {doc} files={tabs.active?.files ?? new Map()} pages={targets} {rev} />
         </fieldset>
       </div>
     {/if}

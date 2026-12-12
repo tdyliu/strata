@@ -15,7 +15,8 @@
   import type { PressureSpec } from "$lib/ink/pressure";
   import SyncSettings from "./SyncSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
-  import { shades } from "$lib/theme/tokens";
+  import { ACCENTS, shades } from "$lib/theme/tokens";
+  import { systemAccent } from "$lib/theme/apply.svelte";
   import { gpuStatus } from "$lib/ink/gpu/pick";
   import { onMount } from "svelte";
 
@@ -91,18 +92,36 @@
     </div>
     {#if tab === "look"}
     <h3 class="section">Appearance</h3>
-    <fieldset>
+    <fieldset class="seg">
       <legend>Theme</legend>
       {#each [["light", "Light"], ["dark", "Dark"], ["system", "Match system"]] as const as [v, label] (v)}
         <label><input type="radio" name="theme" checked={store.prefs.theme === v} onchange={() => store.setPref("theme", v)} />{label}</label>
       {/each}
     </fieldset>
-    <fieldset>
+    <fieldset class="seg">
       <legend>Dark shade</legend>
       {#each shades() as s (s.id)}
         <label><input type="radio" name="shade" checked={store.prefs.darkShade === s.id} onchange={() => store.setPref("darkShade", s.id)} />{s.label}</label>
       {/each}
-      <p class="aside">Black saves power on OLED screens.</p>
+      <p class="aside">Black saves power on AMOLED screens.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Accent colour</legend>
+      <div class="accents" role="radiogroup" aria-label="Accent colour">
+        <button
+          class="accent system"
+          role="radio"
+          aria-checked={store.prefs.accent === "system"}
+          aria-label={ANDROID ? "Wallpaper colour" : "System accent colour"}
+          title={ANDROID ? "Wallpaper colour" : "System accent colour"}
+          style:--swatch={systemAccent.light ?? "transparent"}
+          onclick={() => store.setPref("accent", "system")}
+        ></button>
+        {#each ACCENTS as [id, label, hex] (id)}
+          <button class="accent" role="radio" aria-checked={(store.prefs.accent ?? "teal") === id} aria-label={label} title={label} style:--swatch={hex} onclick={() => store.setPref("accent", id)}></button>
+        {/each}
+      </div>
+      {#if store.prefs.accent === "system" && !systemAccent.light}<p class="aside">This device doesn't share a system colour, so Teal is used.</p>{/if}
     </fieldset>
     <fieldset>
       <legend>Pages in dark theme</legend>
@@ -126,7 +145,7 @@
         <output>{pct(ui)}</output>
       </label>
     </fieldset>
-    <fieldset>
+    <fieldset class="seg">
       <legend>While drawing, controls</legend>
       {#each [["drawing", "Fade"], ["near", "Fade only near the pen"], ["never", "Stay as they are"]] as const as [v, label] (v)}
         <label><input type="radio" name="dim" checked={store.prefs.dim === v} onchange={() => store.setPref("dim", v)} />{label}</label>
@@ -135,8 +154,8 @@
     <fieldset>
       <legend>Toolbar</legend>
       <label><input type="checkbox" checked={!store.prefs.railHidden} onchange={(e) => store.setPref("railHidden", !e.currentTarget.checked)} />Show the toolbar</label>
-      {#if !store.prefs.railHidden}<label><input type="checkbox" checked={store.prefs.railAuto} onchange={(e) => store.setPref("railAuto", e.currentTarget.checked)} />Fold the toolbar away when not in use</label>
-        <p class="aside">It shows just the current brush. Tap the arrow to open it; it folds again 4 seconds later or when you start writing.</p>{/if}
+      {#if !store.prefs.railHidden}<label><input type="checkbox" checked={store.prefs.railAuto} onchange={(e) => store.setPref("railAuto", e.currentTarget.checked)} />Hide the toolbar at the screen edge until a pen or pointer comes near</label>
+        <p class="aside">Hover the pen or mouse at that edge, or tap the line there, to bring it back. It leaves again when you move away or start writing.</p>{/if}
       {#if store.prefs.railHidden}<p class="aside">Change tools from the tool wheel: pen side button, right-click, the Tab key, or keep a small wheel in the corner (under Input).</p>{/if}
     </fieldset>
     <fieldset>
@@ -152,7 +171,7 @@
       <label><input type="checkbox" checked={store.prefs.smoothInk} onchange={(e) => store.setPref("smoothInk", e.currentTarget.checked)} />Smooth fast curves</label>
       <p class="aside">Draws a curve between pen samples, so quick arcs stay round. Turn off if drawing lags on a slower device.</p>
     </fieldset>
-    <fieldset>
+    <fieldset class="seg">
       <legend>Brush images</legend>
       <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "standard"} onchange={() => store.setPref("imageQuality", "standard")} />Standard (faster, less memory)</label>
       <label><input type="radio" name="quality" checked={store.prefs.imageQuality === "high"} onchange={() => store.setPref("imageQuality", "high")} />High detail</label>
@@ -165,7 +184,7 @@
       {/each}
       <label><input type="checkbox" checked={store.prefs.overview} onchange={(e) => store.setPref("overview", e.currentTarget.checked)} />Rough preview while moving (uses up to 8 MB of graphics memory)</label>
     </fieldset>
-    <fieldset>
+    <fieldset class="seg">
       <legend>Renderer</legend>
       {#each [["auto", "Automatic"], ["webgpu", "WebGPU"], ["webgl2", "WebGL2"]] as const as [v, label] (v)}
         <label><input type="radio" name="renderer" checked={store.prefs.renderer === v} onchange={() => store.setPref("renderer", v)} />{label}</label>
@@ -229,7 +248,7 @@
       <fieldset>
         <legend>Notes folder</legend>
         <p class="aside path">{notesDir}</p>
-        <button class="shortcuts" onclick={changeNotesDir}>Change…</button>
+        <button class="shortcuts" onclick={changeNotesDir}>Change…</button>
         {#if notesMsg}<p class="aside">{notesMsg}</p>{/if}
       </fieldset>
       {/if}
@@ -369,6 +388,82 @@
     width: 18px;
     height: 18px;
     margin: 0;
+  }
+  /* Short choices as one segmented control: the radios stay (keyboard, screen readers), drawn as segments. */
+  fieldset.seg {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  fieldset.seg > .aside {
+    flex-basis: 100%;
+  }
+  fieldset.seg > label {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  fieldset.seg > .aside {
+    margin-top: 4px;
+  }
+  fieldset.seg > label {
+    justify-content: center;
+    min-height: 40px;
+    padding: 0 8px;
+    border: 1px solid var(--rule);
+    margin-left: -1px;
+    text-align: center;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  }
+  fieldset.seg > label:first-of-type {
+    margin-left: 0;
+    border-radius: 10px 0 0 10px;
+  }
+  fieldset.seg > label:last-of-type {
+    border-radius: 0 10px 10px 0;
+  }
+  fieldset.seg > label:has(input:checked) {
+    position: relative;
+    background: rgb(var(--strata-rgb) / 0.12);
+    border-color: var(--strata);
+    color: var(--graphite);
+    font-weight: 500;
+    z-index: 1;
+  }
+  fieldset.seg > label:has(input:focus-visible) {
+    outline: 2px solid var(--strata);
+    outline-offset: 1px;
+    z-index: 2;
+  }
+  fieldset.seg input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .accents {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 4px 0;
+  }
+  .accent {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 50%;
+    border: 0;
+    background: var(--swatch);
+    box-shadow: inset 0 0 0 1px rgb(var(--shade-rgb) / 0.16);
+    cursor: pointer;
+  }
+  .accent[aria-checked="true"] {
+    box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--graphite);
+  }
+  /* The system swatch: the colour it found, inside a ring split like a colour wheel. */
+  .accent.system {
+    background:
+      radial-gradient(circle, var(--swatch) 0 9px, transparent 10px),
+      conic-gradient(#c8412e, #c99a2e, #4f7a2e, #1f6e78, #2450a8, #7a3b6e, #c8412e);
   }
   .range input {
     flex: 1;

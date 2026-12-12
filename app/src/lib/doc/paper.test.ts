@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETUP, GAP, PAPER_COLORS, layoutPages, pageSizeOf, readSetup } from "./paper";
+import { DEFAULT_SETUP, GAP, PAPER_COLORS, layoutPages, pageSizeOf, readSetup, spreadOf } from "./paper";
 
 const page = (o: Record<string, unknown>) => ({ get: (k: string) => o[k] });
 
@@ -40,5 +40,26 @@ describe("paper colours and textures in setup", () => {
   it("starts the colours with None", () => {
     expect(PAPER_COLORS[0]).toEqual(["#FFFFFF", "None"]);
     expect(PAPER_COLORS.map(([, n]) => n)).toEqual(["None", "Off-white", "Drafting film", "Cream", "Legal yellow", "Pale blue", "Pale green", "Pink", "Grey", "Kraft brown", "Dark"]);
+  });
+});
+
+describe("page arrangements", () => {
+  const s = { ...DEFAULT_SETUP, paper: "a4" as const };
+  const sizes: [number, number][] = [[100, 200], [100, 200], [100, 200]];
+  it("stacks single pages down the screen by default", () => {
+    expect(layoutPages(s, sizes).map((r) => [r.x, r.y])).toEqual([[0, 0], [0, 232], [0, 464]]);
+  });
+  it("runs pages across", () => {
+    expect(layoutPages(s, sizes, 0, { flow: "horizontal", spread: "single" }).map((r) => [r.x, r.y])).toEqual([[0, 0], [132, 0], [264, 0]]);
+  });
+  it("pairs pages with a gap, or touching like a book; an odd last page sits alone, centred", () => {
+    expect(layoutPages(s, sizes, 0, { flow: "vertical", spread: "double" }).map((r) => [r.x, r.y])).toEqual([[0, 0], [132, 0], [66, 264]]);
+    expect(layoutPages(s, sizes, 0, { flow: "vertical", spread: "book" }).map((r) => [r.x, r.y])).toEqual([[0, 0], [100, 0], [50, 264]]);
+    expect(layoutPages(s, sizes, 0, { flow: "horizontal", spread: "book" }).map((r) => [r.x, r.y])).toEqual([[0, 0], [100, 0], [264, 0]]);
+  });
+  it("knows which pages show together", () => {
+    expect(spreadOf(2, { flow: "vertical", spread: "single" }, 3)).toEqual([2]);
+    expect(spreadOf(1, { flow: "vertical", spread: "book" }, 3)).toEqual([0, 1]);
+    expect(spreadOf(2, { flow: "vertical", spread: "double" }, 3)).toEqual([2]);
   });
 });

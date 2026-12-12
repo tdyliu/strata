@@ -2,14 +2,43 @@
  * Applies the chosen theme: `data-theme` and `data-shade` on <html>, and every token as a CSS
  * variable. app.html sets the first two before anything paints, so dark users never see a light flash.
  */
-import { LIGHT, parseColor, shade, type TokenSet } from "./tokens";
+import { ACCENTS, LIGHT, parseColor, shade, withAccent, type TokenSet } from "./tokens";
 
 export type ThemeChoice = "light" | "dark" | "system";
 
 /** The theme in effect: `dark` is resolved (System follows the OS live). */
 export const theme = $state<{ dark: boolean; tokens: TokenSet }>({ dark: false, tokens: LIGHT });
 
-let current: { theme: ThemeChoice; darkShade: string } = { theme: "system", darkShade: "dark" };
+type ThemePrefs = { theme: ThemeChoice; darkShade: string; accent?: string };
+let current: ThemePrefs = { theme: "system", darkShade: "dark" };
+/** The system's accent for light and dark themes, once read; null where there is none. */
+export const systemAccent = $state<{ light: string | null; dark: string | null }>({ light: null, dark: null });
+let asked = false;
+
+/** Reads the wallpaper colour (Android 12+) or the Windows accent colour, then re-applies the theme. */
+async function readSystemAccent() {
+  asked = true;
+  let light = "", dark = "";
+  const bridge = (globalThis as { StrataIntent?: { accent?: () => string } }).StrataIntent;
+  if (bridge?.accent) [light, dark] = bridge.accent().split("|");
+  else if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      light = dark = await invoke<string>("system_accent");
+    } catch {
+      // Not available here.
+    }
+  }
+  systemAccent.light = light || null;
+  systemAccent.dark = dark || light || null;
+  if (systemAccent.light) applyTheme(current);
+}
+
+function accentHex(id: string | undefined, dark: boolean): string | null {
+  if (!id || id === "teal") return null;
+  if (id === "system") return dark ? systemAccent.dark : systemAccent.light;
+  return ACCENTS.find(([a]) => a === id)?.[2] ?? null;
+}
 let media: MediaQueryList | null = null;
 const listeners = new Set<() => void>();
 
@@ -23,15 +52,16 @@ function systemDark(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
-export function applyTheme(p: { theme: ThemeChoice; darkShade: string }) {
-  current = { theme: p.theme, darkShade: p.darkShade };
+export function applyTheme(p: ThemePrefs) {
+  current = { theme: p.theme, darkShade: p.darkShade, accent: p.accent };
+  if (!asked) void readSystemAccent(); // also fills the System swatch in Settings
   if (!media && typeof matchMedia === "function") {
     media = matchMedia("(prefers-color-scheme: dark)");
     media.addEventListener("change", () => current.theme === "system" && applyTheme(current));
   }
   const dark = p.theme === "dark" || (p.theme === "system" && systemDark());
-  const tokens = dark ? shade(p.darkShade) : LIGHT;
-  const changed = dark !== theme.dark || tokens !== theme.tokens;
+  const tokens = withAccent(dark ? shade(p.darkShade) : LIGHT, accentHex(p.accent, dark), dark);
+  const changed = dark !== theme.dark || tokens.strata !== theme.tokens.strata || tokens.paper !== theme.tokens.paper;
   theme.dark = dark;
   theme.tokens = tokens;
   if (typeof document !== "undefined") {

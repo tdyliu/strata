@@ -381,18 +381,25 @@
         <h1>{searching ? "Search results" : heading}</h1>
         <div class="actions">
           {#if store.place === "folder" && !searching}
-            <button class="quiet" onclick={newFolder}>New folder</button>
+            <button class="icon" aria-label="New folder" title="New folder" onclick={newFolder}>
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z M12 11v5M9.5 13.5h5" /></svg>
+            </button>
           {/if}
-          <button class="quiet" aria-pressed={selecting} onclick={() => (selecting ? endSelect() : (selecting = true))}>
-            {selecting ? "Done" : "Select"}
-          </button>
-          {#if onjoin}
-            <button class="quiet" title="Open a note someone shared with you" onclick={onjoin}>Join</button>
+          {#if selecting}
+            <button class="quiet" onclick={endSelect}>Done</button>
+          {:else}
+            <button class="icon" aria-label="Select" title="Select notes" onclick={() => (selecting = true)}>
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2Z M8.5 12l2.5 2.5 4.5-5" /></svg>
+            </button>
           {/if}
-          {#if native}
-            <button class="quiet" title="Open PDFs, images or notes from elsewhere" onclick={() => void tabs.openWithDialog()}>Import</button>
-          {/if}
-          <NewNoteButton kind={store.prefs.newKind} onnew={(kind) => onnew(store.place === "folder" ? store.here : store.data?.root ?? "", kind)} />
+          <NewNoteButton
+            kind={store.prefs.newKind}
+            onnew={(kind) => onnew(store.place === "folder" ? store.here : store.data?.root ?? "", kind)}
+            extras={[
+              ...(native ? [["Import…", "PDFs, pictures or notes from elsewhere", () => void tabs.openWithDialog()] as [string, string, () => void]] : []),
+              ...(onjoin ? [["Join a shared note…", "With a link or an 8-letter code", onjoin] as [string, string, () => void]] : []),
+            ]}
+          />
         </div>
       </div>
 
@@ -423,7 +430,7 @@
               >
                 <span class="name">{f.name}</span>
                 <span class="meta"
-                  >{store.folderNoteCount(f.path)} {store.folderNoteCount(f.path) === 1 ? "note" : "notes"}
+                  >{store.folderNoteCount(f.path) ? `${store.folderNoteCount(f.path)} ${store.folderNoteCount(f.path) === 1 ? "note" : "notes"}` : "Empty"}
                   {#if syncStore.folders.includes(f.path)}<SyncBadge status={folderStatus(syncStore.status, f.path) ?? { state: "queued" }} />{/if}</span
                 >
               </button>
@@ -697,9 +704,6 @@
     border-radius: 12px;
     background: transparent;
   }
-  .quiet[aria-pressed="true"] {
-    background: var(--film);
-  }
 
   .body {
     flex: 1;
@@ -828,7 +832,7 @@
     color: var(--slate);
   }
 
-  /* Folders: a coloured tag on a quiet tile. */
+  /* Folders: quiet tiles; a colour tag is a dot before the name. */
   .folders {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -844,11 +848,20 @@
     display: grid;
     text-align: left;
     gap: 2px;
-    padding: 8px 44px 8px 18px;
+    padding: 8px 44px 8px 16px;
     border: 1px solid var(--rule);
     border-radius: 12px;
     background: var(--surface);
-    box-shadow: inset 6px 0 0 var(--tag);
+  }
+  .folder .name::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: var(--tag);
+    vertical-align: 1px;
   }
 
   .name {
@@ -872,7 +885,7 @@
    */
   .cards {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(156px, 184px));
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
     gap: 32px 28px;
   }
   .cards .kebab {

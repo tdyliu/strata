@@ -118,6 +118,14 @@ class MainActivity : TauriActivity() {
     /** Called from the page on start and on 'strata-intent'; returns and clears the queue as a JSON array. */
     @JavascriptInterface
     fun take(): String = synchronized(pending) { JSONArray(pending).toString().also { pending.clear() } }
+
+    /** The wallpaper colour (Material You) as "#light|#dark" accents, or "" before Android 12. */
+    @JavascriptInterface
+    fun accent(): String {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return ""
+      val hex = { id: Int -> "#%06X".format(0xFFFFFF and getColor(id)) }
+      return hex(android.R.color.system_accent1_600) + "|" + hex(android.R.color.system_accent1_200)
+    }
   }
 }
 

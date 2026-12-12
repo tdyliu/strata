@@ -1,3 +1,4 @@
+import { DEFAULT_ARRANGE, type Arrange } from "./paper";
 import { arrange, type Sort } from "./arrange";
 import { migratePrefs } from "./prefs";
 import { UPDATE_DEFAULTS, withUpdateDefaults, type UpdatePrefs } from "../updates.svelte";
@@ -50,8 +51,12 @@ interface Prefs {
   dim: "drawing" | "near" | "never";
   /** No toolbar at all: tools come from the tool wheel. */
   railHidden: boolean;
-  /** The toolbar folds itself away when not in use. */
+  /** The toolbar slides off the screen edge until a pen or pointer comes near. */
   railAuto: boolean;
+  /** How pages are laid out on this device: down or across, one or two at a time. */
+  arrange: Arrange;
+  /** Accent colour: an ACCENTS id, or "system" for the wallpaper or Windows accent. */
+  accent: string;
   /** Show a ring the size of the brush under a hovering pen. */
   penRing: boolean;
   /** Curve strokes between pen samples (off on slow devices). */
@@ -117,7 +122,7 @@ export function holdZoom(saved: number): number {
 export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, renderer: "auto", reopenPlace: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, fingerHold: "lasso", wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, dim: "drawing", railHidden: false, railAuto: false, penRing: true, smoothInk: true, toured: false, penSeen: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS, theme: "system", darkShade: "dark", darkPages: true, newKind: "pages", sameName: "rename", welcomed: false };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, renderer: "auto", reopenPlace: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, fingerHold: "lasso", wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, dim: "drawing", railHidden: false, railAuto: false, arrange: DEFAULT_ARRANGE, accent: "teal", penRing: true, smoothInk: true, toured: false, penSeen: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS, theme: "system", darkShade: "dark", darkPages: true, newKind: "pages", sameName: "rename", welcomed: false };
   try {
     const saved = migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}"));
     return { ...d, ...saved, updates: withUpdateDefaults(saved.updates as Partial<UpdatePrefs> | undefined) };
@@ -201,7 +206,7 @@ export class LibraryStore {
   setPref<K extends keyof Prefs>(k: K, v: Prefs[K]) {
     this.prefs[k] = v;
     localStorage.setItem(PREFS, JSON.stringify(this.prefs));
-    if (k === "theme" || k === "darkShade") applyTheme(this.prefs);
+    if (k === "theme" || k === "darkShade" || k === "accent") applyTheme(this.prefs);
   }
 
   open(place: Place, folder = "") {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LIGHT, contrast, shades } from "./tokens";
+import { ACCENTS, LIGHT, contrast, shades, withAccent } from "./tokens";
 
 describe("theme tokens", () => {
   const all = [{ id: "light", tokens: LIGHT }, ...shades()];
@@ -32,5 +32,19 @@ describe("theme tokens", () => {
   it("contrast composites translucent film over the ground", () => {
     expect(contrast("#000000", "rgb(255 255 255 / 0)", "#000000")).toBeCloseTo(1, 5);
     expect(contrast("#000000", "#FFFFFF")).toBeCloseTo(21, 1);
+  });
+});
+
+describe("accents", () => {
+  it("every preset reads at 4.5:1 as text and under its on-colour, in every theme", () => {
+    for (const [, , hex] of ACCENTS)
+      for (const [t, dark] of [[LIGHT, false], ...shades().map((s) => [s.tokens, true] as const)] as const) {
+        const a = withAccent(t, hex, dark);
+        expect(contrast(a.strata, a.paper)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(a["on-strata"], a.strata)).toBeGreaterThanOrEqual(3);
+      }
+  });
+  it("Teal keeps each shade's own tuned value", () => {
+    expect(withAccent(LIGHT, null, false)).toBe(LIGHT);
   });
 });

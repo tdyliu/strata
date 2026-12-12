@@ -127,3 +127,12 @@ Character: exact, unhurried, a little mineral. World: drafting film, graphite, c
 - **Colour and size on the rail.** The current ink leads as a 34 px chip (tap for all colours) above the six presets. Size and opacity are 6 px tracks that fill in `--strata` with an 18 px paper knob, a size glyph and an opacity glyph under them.
 - **Saved is quiet.** The save state is `--slate`; only errors take colour.
 - Settings are split into tabs: Look, Pen and touch, Notes, Sync. They reopen on the tab last used.
+
+## Accents and polish (December 2026)
+
+- **Accent is a choice, surfaces are not.** Settings → Look offers Teal (default, each shade's tuned value), Cobalt, Moss, Vermilion, Ochre, Plum, Graphite, and System: the wallpaper colour on Android 12+ (`system_accent1_600` light, `_200` dark) or the Windows accent. Any accent is fitted per theme (`withAccent` in theme/tokens.ts): mixed toward black or white until it reads at 4.5:1 on `--paper`, with white or the paper colour on top, whichever reads better. Neutrals never take the accent.
+- **Black is AMOLED.** The Black shade is labelled "Black (AMOLED)".
+- **Short choices are segmented controls.** In Settings, Theme, Dark shade, controls while drawing, brush images and renderer are one segmented row; the native radios stay inside for keyboard and screen readers. Longer choices stay as radio lists.
+- **One main action in the library header.** New note leads; Import and Join live in its menu; New folder and Select are quiet 20 px icons.
+- **Folders are quiet tiles.** A colour tag is an 8 px dot before the name; an empty folder says "Empty".
+- **Note cards fill the row** (`minmax(168px, 1fr)`), so a tablet isn't mostly empty.

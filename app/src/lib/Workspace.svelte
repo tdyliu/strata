@@ -307,6 +307,9 @@
   $effect(() => {
     emitterOptions.smooth = library.prefs.smoothInk;
   });
+  $effect(() => {
+    engine?.setArrange(library.prefs.arrange);
+  });
   const penRing = $derived(library.prefs.penRing && !!s && brushTool(s.tool) && s.tool !== "eraser" && !s.drawing);
   /** Moves the ring from the event itself: no reactive update, no layout, and to where the pen is headed. */
   function placeRing(e: PointerEvent) {
@@ -325,14 +328,19 @@
   /** Interface size for every control (not the ink), and the toolbar's own size on top. */
   const uiScale = $derived(liveSizes.ui ?? library.prefs.uiScale ?? 1);
   const railScale = $derived(liveSizes.rail ?? library.prefs.rail.scale ?? RAIL_SCALE);
-  /** Auto-hide: the toolbar folds to its current brush, opens on a tap, and folds again 4 s after it was last touched or when writing starts. */
+  /**
+   * Auto-hide, like a taskbar: the toolbar slides off the screen and comes back when a hovering pen or mouse
+   * nears its edge, or a finger taps the strip there. It leaves again once the pointer moves off it, 4 s after a
+   * tap, or when writing starts.
+   */
   let railPeek = $state(false);
   let peekTimer = 0;
-  const railFolded = $derived(rail.collapsed || (library.prefs.railAuto && !railPeek));
-  function peek() {
+  const railFolded = $derived(rail.collapsed);
+  const railAway = $derived(library.prefs.railAuto && !railPeek && !library.prefs.railHidden);
+  function peek(ms = 4000) {
     railPeek = true;
     clearTimeout(peekTimer);
-    peekTimer = window.setTimeout(() => (railPeek = false), 4000);
+    peekTimer = window.setTimeout(() => (railPeek = false), ms);
   }
   $effect(() => {
     if (s?.drawing) untrack(() => (railPeek = false));
@@ -612,7 +620,7 @@
       { id: "next-page", label: "Next page", keys: ["PageDown"], when: canvas, run: () => engine!.goToPage(engine!.state.page + 1) },
       { id: "prev-page", label: "Previous page", keys: ["PageUp"], when: canvas, run: () => engine!.goToPage(engine!.state.page - 1) },
       { id: "new-note", label: "New note", keys: ["Ctrl+N"], run: () => (tabs.newNote(), (showLibrary = false)) },
-      { id: "join", label: "Join a shared note…", keys: [], run: () => (joinAsk = true) },
+      { id: "join", label: "Join a shared note…", keys: [], run: () => (joinAsk = true) },
       {
         id: "new-note-other",
         label: library.prefs.newKind === "canvas" ? "New Pages note" : "New Canvas note",
@@ -886,7 +894,23 @@
         {#if guest.invite?.save && guest.state === "live"}<button onclick={saveGuestCopy}>Save a copy</button>{/if}
       </div>
     {/if}
-    <nav class="rail" class:wide={railWide} class:collapsed={railFolded} hidden={library.prefs.railHidden} data-edge={rail.edge} aria-label="Tools" onpointerdown={() => railPeek && peek()}>
+    {#if railAway}
+      <!-- The strip along the hidden toolbar's edge: hover a pen or mouse over it, or tap it. -->
+      <div class="rail-edge" data-edge={rail.edge} role="presentation" onpointerenter={() => peek()} onpointerdown={(e) => (e.preventDefault(), peek())}></div>
+    {/if}
+    <nav
+      class="rail"
+      class:wide={railWide}
+      class:collapsed={railFolded}
+      class:away={railAway}
+      inert={railAway}
+      hidden={library.prefs.railHidden}
+      data-edge={rail.edge}
+      aria-label="Tools"
+      onpointerdown={() => railPeek && peek()}
+      onpointerenter={() => railPeek && clearTimeout(peekTimer)}
+      onpointerleave={(e) => railPeek && e.pointerType !== "touch" && peek(1200)}
+    >
       {#if railFolded}
         {@const b = brushes.find(brushes.active)}
         {#if b && can("pen")}
@@ -894,7 +918,7 @@
             <BrushIcon kind={brushKind(b.def, b.base ?? undefined)} color={onPage(s.color)} active={brushTool(s.tool)} />
           </button>
         {/if}
-        <button class="tool chev" aria-label="Expand the toolbar" title="Expand the toolbar" onclick={() => (library.prefs.railAuto ? peek() : setRail({ collapsed: false }))}>
+        <button class="tool chev" aria-label="Expand the toolbar" title="Expand the toolbar" onclick={() => setRail({ collapsed: false })}>
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         </button>
       {:else}
@@ -1070,7 +1094,7 @@
       </div>
       {/if}
     </nav>
-    {#if !railFolded && !library.prefs.railHidden}
+    {#if !railFolded && !railAway && !library.prefs.railHidden}
       <div
         class="rail-size"
         data-edge={rail.edge}
@@ -1269,6 +1293,8 @@
         onhistory={hasHistory() ? () => ((showPages = false), (history = true)) : undefined}
         darkPages={library.prefs.darkPages}
         ondarkpages={(on) => library.setPref("darkPages", on)}
+        arrange={library.prefs.arrange}
+        onarrange={(a) => library.setPref("arrange", a)}
       />
     {/key}
   {/if}
@@ -1899,6 +1925,70 @@
   }
   .rail[hidden] {
     display: none;
+  }
+  /* Auto-hide: slid past its edge; a strip there brings it back. */
+  .rail {
+    transition: transform var(--t-enter) var(--ease);
+  }
+  .rail.away {
+    transform: translateX(calc(-100% - 40px));
+  }
+  .rail.away[data-edge="right"] {
+    transform: translateX(calc(100% + 40px));
+  }
+  .rail.away[data-edge="top"] {
+    transform: translateY(calc(-100% - 120px));
+  }
+  .rail.away[data-edge="bottom"] {
+    transform: translateY(calc(100% + 40px));
+  }
+  .rail-edge {
+    position: fixed;
+    z-index: 5;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 14px;
+    touch-action: none;
+  }
+  .rail-edge::after {
+    content: "";
+    position: absolute;
+    inset: 30% auto 30% 3px;
+    width: 3px;
+    border-radius: 2px;
+    background: rgb(var(--shade-rgb) / 0.18);
+  }
+  .rail-edge[data-edge="right"] {
+    left: auto;
+    right: 0;
+  }
+  .rail-edge[data-edge="right"]::after {
+    left: auto;
+    right: 3px;
+  }
+  .rail-edge:is([data-edge="top"], [data-edge="bottom"]) {
+    right: 0;
+    bottom: auto;
+    width: auto;
+    height: 14px;
+  }
+  .rail-edge[data-edge="bottom"] {
+    top: auto;
+    bottom: 0;
+  }
+  .rail-edge:is([data-edge="top"], [data-edge="bottom"])::after {
+    inset: 3px 35% auto 35%;
+    width: auto;
+    height: 3px;
+  }
+  .rail-edge[data-edge="bottom"]::after {
+    inset: auto 35% 3px 35%;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rail {
+      transition: none;
+    }
   }
   .rail.collapsed {
     gap: 2px;

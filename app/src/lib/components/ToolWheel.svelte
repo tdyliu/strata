@@ -83,8 +83,35 @@
     { key: "lasso", label: "Lasso", brush: undefined, on: s.tool === "lasso" },
   ]);
 
+  /** The quick slot whose replacements are listed beside the wheel. */
+  let swapping = $state<number | null>(null);
+  /** The list opens on whichever side of the wheel has room. */
+  const swapRight = $derived(left + D + 216 <= innerWidth / zoom);
+  const slotInk = (id: string) => {
+    const b = brushes.find(id);
+    return brushes.active === id ? s.color : (brushes.colors[id] ?? (b && kindColor(brushKind(b.def, b.base ?? undefined))) ?? s.color);
+  };
+
+  /** Puts `id` in slot `i` (trading places if it's already in another slot); it takes over the slot's ink. */
+  function replace(i: number, id: string) {
+    const old = brushes.quick[i];
+    const ink = slotInk(old);
+    const q = [...brushes.quick];
+    const at = q.indexOf(id);
+    if (at >= 0) q[at] = old;
+    q[i] = id;
+    brushes.quick = q;
+    brushes.setColor(id, ink);
+    brushes.active = id;
+    engine.set({ tool: "pen", color: ink });
+    swapping = null;
+  }
+
   function choose(i: number) {
     const r = ring[i];
+    // First tap picks the brush; tapping the picked brush again lists others to put in its slot.
+    if (r.brush && r.on) swapping = swapping === i ? null : i;
+    else swapping = null;
     if (r.key === "eraser") oneraser();
     else if (r.key === "lasso") engine.set({ tool: s.tool === "lasso" ? "pen" : "lasso" });
     else if (r.brush) {
@@ -339,6 +366,22 @@
     </button>
   {/if}
 
+  {#if swapping !== null}
+    {@const current = brushes.quick[swapping]}
+    <div class="swap" class:right={swapRight} role="listbox" aria-label="Replace {brushes.find(current)?.def.name ?? 'brush'} with" transition:scale={{ duration: reduced ? 0 : 140, start: 0.94, easing: cubicOut }}>
+      {#each brushes.sets as set (set.id)}
+        {#if brushes.sets.length > 1}<p class="set">{set.name}</p>{/if}
+        {#each set.brushes.filter((b) => !b.def.eraser) as b (b.id)}
+          {@const kind = brushKind(b.def, b.base ?? undefined)}
+          <button role="option" aria-selected={b.id === current} onclick={() => replace(swapping!, b.id)}>
+            <BrushIcon {kind} color={onPage(slotInk(current))} active={b.id === current} />
+            <span>{b.def.name}</span>
+          </button>
+        {/each}
+      {/each}
+    </div>
+  {/if}
+
   {#if dragging}
     <!-- Full-pressure width at the page's zoom, and the opacity, as they change. -->
     <span class="live" style:--d="{Math.min(Math.max(s.size * s.view.scale, 2), 64)}px" style:--ink={ink} style:--a={s.opacity} aria-hidden="true"></span>
@@ -470,6 +513,49 @@
   button:disabled {
     opacity: 0.35;
     cursor: default;
+  }
+  .swap {
+    position: absolute;
+    top: 0;
+    right: calc(100% + 8px);
+    width: 208px;
+    max-height: 248px;
+    overflow-y: auto;
+    padding: 4px;
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--rule), var(--shadow);
+    transform-origin: right center;
+  }
+  .swap.right {
+    right: auto;
+    left: calc(100% + 8px);
+    transform-origin: left center;
+  }
+  .swap .set {
+    margin: 8px 8px 4px;
+    font-size: 12px;
+    color: var(--slate);
+  }
+  .swap button {
+    position: static;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 40px;
+    padding: 0 8px;
+    border-radius: 10px;
+    text-align: left;
+    translate: none;
+  }
+  .swap button[aria-selected="true"] {
+    background: rgb(var(--shade-rgb) / 0.08);
+  }
+  .swap span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .seg {
     width: 48px;

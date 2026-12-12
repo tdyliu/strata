@@ -31,6 +31,13 @@ export const PASSWORD_NOTICE = "Saved without the password. Strata can't write p
 import { version as APP_VERSION } from "../../../package.json";
 import { places } from "./places";
 const AUTOSAVE_MS = 2000;
+const AUTOSAVE_MAX_MS = 30_000;
+/**
+ * Autosave runs once writing pauses for 2 s, and no sooner after the last save than this: notes that are
+ * slow to write save less often, so saving takes at most about 5% of the time (a 100 ms write can save
+ * every 2 s, a 1.5 s write every 30 s). It paces itself on each device.
+ */
+export const autosaveDelay = (writeMs: number) => Math.min(AUTOSAVE_MAX_MS, Math.max(AUTOSAVE_MS, writeMs * 20));
 /** A revision marker at most this often during autosave; explicit saves always add one. */
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
 const RECENT_KEY = "strata.recent";
@@ -75,6 +82,10 @@ export interface Tab {
   rev: number;
   lastSnapshot: number;
   timer: number;
+  /** How long the last write took, ms: sets the autosave pace. */
+  writeMs: number;
+  /** When the last write finished (performance.now()). */
+  savedAt: number;
   error: string;
   /** A one-time note for the save-status menu (how a file opened or saved). */
   notice: string;
@@ -151,6 +162,8 @@ export class Tabs {
       rev: 0,
       lastSnapshot: 0,
       timer: 0,
+      writeMs: 0,
+      savedAt: 0,
       error: "",
       notice: "",
       wasLocked: false,
@@ -221,9 +234,11 @@ export class Tabs {
       if (origin === LOAD || tab.doc !== doc) return;
       tab.dirty = true;
       tab.rev++;
+      // Waits for a pause in writing, and for the note's pace since its last save.
       if (io.native) {
         clearTimeout(tab.timer);
-        tab.timer = window.setTimeout(() => this.autosave(tab), AUTOSAVE_MS);
+        const wait = Math.max(AUTOSAVE_MS, tab.savedAt + autosaveDelay(tab.writeMs) - performance.now());
+        tab.timer = window.setTimeout(() => ((tab.timer = 0), this.autosave(tab)), wait);
       }
     });
   }
@@ -449,7 +464,7 @@ export class Tabs {
     }
     if (tab.saving) {
       // One write at a time, or a new note could claim two filenames.
-      tab.timer = window.setTimeout(() => this.autosave(tab), AUTOSAVE_MS);
+      tab.timer = window.setTimeout(() => ((tab.timer = 0), this.autosave(tab)), AUTOSAVE_MS);
       return;
     }
     if (tab.autosave) {
@@ -587,6 +602,7 @@ export class Tabs {
 
   private async write(tab: Tab, path: string, snapshot: boolean, copy = false, fresh = false): Promise<boolean> {
     const rev = tab.rev;
+    const started = performance.now();
     const files = new Map(tab.files);
     const now = Date.now();
     if (snapshot) files.set(`snapshots/${now}.ysnap`, tab.doc.snapshot());
@@ -634,6 +650,8 @@ export class Tabs {
       tab.error = `Couldn't save ${tab.title}: ${e}`;
       return false;
     } finally {
+      tab.savedAt = performance.now();
+      tab.writeMs = tab.savedAt - started;
       tab.saving = false;
     }
     if (copy) return true;

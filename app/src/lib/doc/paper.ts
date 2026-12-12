@@ -99,18 +99,58 @@ export function pageSizeOf(s: Setup, page: { get(k: string): unknown }): [number
 }
 
 /**
- * Page rectangles for pages of their own sizes, stacked top to bottom and centred on one axis
- * so narrow and wide pages line up. Infinite and endless paper are laid out as by `layout`.
+ * How a reader lays pages out on screen: a device preference, never stored in the note (strokes are
+ * page-local, so any arrangement shows the same ink).
+ * - flow: pages run down the screen or across it.
+ * - spread: one page at a time, two side by side with a gap, or two touching like an open book.
  */
-export function layoutPages(s: Setup, sizes: [number, number][], bottom = 0): Rect[] {
+export interface Arrange {
+  flow: "vertical" | "horizontal";
+  spread: "single" | "double" | "book";
+}
+export const DEFAULT_ARRANGE: Arrange = { flow: "vertical", spread: "single" };
+
+/** The pages shown together with page i: itself, or its pair (pages 1-2, 3-4, …). */
+export function spreadOf(i: number, a: Arrange, count: number): number[] {
+  if (a.spread === "single") return [i];
+  const first = i - (i % 2);
+  return first + 1 < count ? [first, first + 1] : [first];
+}
+
+/** The rectangle around several pages. */
+export function union(rects: Rect[]): Rect {
+  const x = Math.min(...rects.map((r) => r.x)), y = Math.min(...rects.map((r) => r.y));
+  return { x, y, w: Math.max(...rects.map((r) => r.x + r.w)) - x, h: Math.max(...rects.map((r) => r.y + r.h)) - y };
+}
+
+/**
+ * Page rectangles for pages of their own sizes, arranged as `a` says: spreads stacked top to bottom
+ * (centred across) or left to right (centred down), so narrow and wide pages line up. Infinite and
+ * endless paper are laid out as by `layout`.
+ */
+export function layoutPages(s: Setup, sizes: [number, number][], bottom = 0, a: Arrange = DEFAULT_ARRANGE): Rect[] {
   if (unbounded(s) || s.paper === "endless") return layout(s, sizes.length, bottom);
-  const widest = Math.max(0, ...sizes.map(([w]) => w));
-  let y = 0;
-  return sizes.map(([w, h]) => {
-    const r = { x: (widest - w) / 2, y, w, h };
-    y += h + GAP;
-    return r;
+  const inner = a.spread === "book" ? 0 : GAP;
+  const between = a.spread === "single" ? GAP : 2 * GAP;
+  const spreads: number[][] = [];
+  for (let i = 0; i < sizes.length; i += a.spread === "single" ? 1 : 2) spreads.push(spreadOf(i, a, sizes.length));
+  // Each spread's size: its pages side by side.
+  const dims = spreads.map((sp) => [sp.reduce((w, i) => w + sizes[i][0], 0) + inner * (sp.length - 1), Math.max(...sp.map((i) => sizes[i][1]))]);
+  const across = Math.max(0, ...dims.map(([w, h]) => (a.flow === "vertical" ? w : h)));
+  const rects: Rect[] = [];
+  let along = 0;
+  spreads.forEach((sp, k) => {
+    const [sw, sh] = dims[k];
+    let x = a.flow === "vertical" ? (across - sw) / 2 : along;
+    const top = a.flow === "vertical" ? along : (across - sh) / 2;
+    for (const i of sp) {
+      const [w, h] = sizes[i];
+      rects[i] = { x, y: top + (sh - h) / 2, w, h };
+      x += w + inner;
+    }
+    along += (a.flow === "vertical" ? sh : sw) + between;
   });
+  return rects;
 }
 
 /** Index of the page containing (x, y), or -1 over the gap between pages. */

@@ -5,7 +5,18 @@
    * New note, as a split button: the main part makes the default kind; the arrow, a long press
    * or Alt+Down offers Pages or Canvas.
    */
-  let { kind, onnew, compact = false }: { kind: Kind; onnew: (kind: Kind) => void; compact?: boolean } = $props();
+  let {
+    kind,
+    onnew,
+    compact = false,
+    extras = [],
+  }: {
+    kind: Kind;
+    onnew: (kind: Kind) => void;
+    compact?: boolean;
+    /** More ways to start a note (Import, Join), under the kinds: label, hint, action. */
+    extras?: [string, string, () => void][];
+  } = $props();
 
   const HOLD_MS = 500;
   let open = $state(false);
@@ -68,6 +79,13 @@
       {#each OPTIONS as [k, label, hint] (k)}
         <button role="menuitem" data-kind={k} onclick={() => pick(k)}>
           <span>{label}{k === kind ? " (default)" : ""}</span>
+          <small>{hint}</small>
+        </button>
+      {/each}
+      {#if extras.length}<hr />{/if}
+      {#each extras as [label, hint, run] (label)}
+        <button role="menuitem" onclick={() => ((open = false), run())}>
+          <span>{label}</span>
           <small>{hint}</small>
         </button>
       {/each}
@@ -143,6 +161,11 @@
     border: 1px solid var(--rule);
     border-radius: 8px;
     box-shadow: 0 6px 20px rgb(var(--shade-rgb) / 0.18);
+  }
+  .menu hr {
+    margin: 4px 8px;
+    border: 0;
+    border-top: 1px solid var(--rule);
   }
   .menu button {
     display: flex;
