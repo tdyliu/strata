@@ -683,3 +683,109 @@ test("revision browser: scrub to first tick shows the old page, Restore applies 
   expect(await strokes(page)).toBe(3);
   expect(errors).toEqual([]);
 });
+
+test("a resting palm changes nothing; fingers still work once the pen is away", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const r = await page.evaluate(async () => {
+    type View = { x: number; y: number; scale: number };
+    const engine = (window as unknown as { __strata: { view: View; lassoing: unknown; page: { strokes: unknown[] }; set(p: object): void } }).__strata;
+    const c = document.querySelector("[data-testid=canvas]") as HTMLCanvasElement;
+    c.setPointerCapture = () => {};
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const ev = (type: string, kind: string, id: number, x: number, y: number, size = 30, buttons = 1) =>
+      c.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: id, pointerType: kind, pressure: 0.5, width: size, height: size, buttons, button: type === "pointermove" ? -1 : 0, bubbles: true }));
+    const look = () => JSON.stringify([engine.view, engine.page.strokes.length, !!engine.lassoing]);
+    const hover = () => ev("pointermove", "pen", 1, 500, 300, 1, 0);
+    const away = async () => {
+      ev("pointerleave", "pen", 1, 500, 300, 1, 0);
+      await wait(350);
+    };
+    const land = (id: number, x = 600) => ev("pointerdown", "touch", id, x, 450);
+    const drift = (id: number, grow = 0, x = 600) => {
+      for (let i = 1; i <= 5; i++) ev("pointermove", "touch", id, x + i * 5, 450 + i * 5, 30 + i * grow);
+    };
+    const lift = (id: number) => ev("pointerup", "touch", id, 625, 475, 30, 0);
+
+    ev("pointerdown", "pen", 1, 400, 250);
+    for (let i = 1; i <= 10; i++) ev("pointermove", "pen", 1, 400 + i * 10, 250);
+    ev("pointerup", "pen", 1, 500, 250, 1, 0);
+    const start = look();
+    const out: Record<string, boolean> = {};
+
+    land(5); land(6, 660); drift(6, 0, 660);
+    out.drift = look() === start;
+    lift(5); lift(6);
+    land(5); land(6, 660); await wait(60); lift(5); lift(6);
+    out.brush = look() === start; // not a two-finger undo
+    land(5);
+    for (let i = 0; i < 14; i++) { hover(); await wait(50); }
+    out.rest = look() === start; // not a finger hold
+    lift(5);
+
+    await away();
+    land(5); land(6, 660);
+    ev("pointermove", "touch", 5, 608, 458); ev("pointermove", "touch", 6, 670, 460);
+    out.settle = look() === start; // rolls a little as it comes to rest
+    ev("pointercancel", "touch", 5, 608, 458); ev("pointercancel", "touch", 6, 670, 460);
+
+    // The palm got there first and moved the page: it goes back however the palm is found out.
+    const found: Record<string, () => void> = {
+      penDown: () => ev("pointerdown", "pen", 1, 400, 900),
+      penHover: hover,
+      systemCancel: () => ev("pointercancel", "touch", 5, 625, 475),
+    };
+    for (const [how, f] of Object.entries(found)) {
+      await away();
+      land(5); drift(5);
+      const panned = look() !== start;
+      f();
+      out[how] = panned && look() === start;
+      ev("pointercancel", "pen", 1, 400, 900, 1, 0);
+      lift(5);
+    }
+
+    await away();
+    const before = JSON.stringify(engine.view);
+    land(5); drift(5, 10);
+    out.grew = JSON.stringify(engine.view) === before;
+    lift(5);
+
+    land(5); drift(5);
+    out.fingerPans = JSON.stringify(engine.view) !== before;
+    lift(5);
+    land(5); land(6, 660); await wait(60); lift(5); lift(6);
+    out.tapUndoes = engine.page.strokes.length === 0;
+    return out;
+  });
+  expect(r).toEqual({ drift: true, brush: true, rest: true, settle: true, penDown: true, penHover: true, systemCancel: true, grew: true, fingerPans: true, tapUndoes: true });
+});
+
+test("a fast pen doesn't redraw for every event; a screen with one touch size still pans", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  const r = await page.evaluate(async () => {
+    const engine = (window as unknown as { __strata: { view: object; render(): void; penSeen: boolean; page: { strokes: { points: number[] }[] } } }).__strata;
+    const c = document.querySelector("[data-testid=canvas]") as HTMLCanvasElement;
+    c.setPointerCapture = () => {};
+    const ev = (type: string, kind: string, x: number, y: number, size: number, buttons = 1) =>
+      c.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 3, pointerType: kind, pressure: 0.5, width: size, height: size, buttons, button: type === "pointermove" ? -1 : 0, bubbles: true }));
+    let renders = 0;
+    const render = engine.render.bind(engine);
+    engine.render = () => (renders++, render());
+    const t0 = performance.now();
+    ev("pointerdown", "pen", 400, 250, 1);
+    for (let i = 1; i <= 400; i++) ev("pointermove", "pen", 400 + i / 2, 250, 1);
+    const ms = performance.now() - t0;
+    const during = renders;
+    ev("pointerup", "pen", 600, 250, 1, 0);
+    ev("pointerleave", "pen", 600, 250, 1, 0);
+    await new Promise((r) => setTimeout(r, 350));
+    const before = JSON.stringify(engine.view);
+    ev("pointerdown", "touch", 600, 400, 50);
+    for (let i = 1; i <= 5; i++) ev("pointermove", "touch", 600, 400 + i * 10, 50);
+    ev("pointerup", "touch", 600, 450, 50, 0);
+    return { throttled: during <= ms / 7 + 2, strokes: engine.page.strokes.length, panned: JSON.stringify(engine.view) !== before };
+  });
+  expect(r).toEqual({ throttled: true, strokes: 1, panned: true });
+});

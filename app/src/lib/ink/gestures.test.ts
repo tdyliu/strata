@@ -41,21 +41,64 @@ describe("TouchTracker", () => {
     const c = track();
     c.t.down(1, 100, 100, 0);
     c.t.down(2, 200, 100, 10);
-    c.t.move(2, 215, 100, 50);
+    c.t.move(2, 220, 100, 50);
     c.t.up(1, 100);
     c.t.up(2, 110);
     expect(c.kinds()).not.toContain("tap");
     expect(c.kinds()).toContain("pinch-start");
   });
 
+  it("a screen that reports one size for every touch has fingers, not palms", () => {
+    const a = track(); // a Galaxy Book5 Pro 360 says 50 x 50 for a fingertip
+    a.t.down(1, 100, 100, 0, 50, 50);
+    a.t.down(2, 200, 100, 20, 50, 50);
+    expect(a.t.count).toBe(2);
+    a.t.up(1, 120);
+    a.t.up(2, 130);
+    expect(a.out).toContainEqual({ kind: "tap", fingers: 2 });
+  });
+
   it("a palm-sized touch cancels and never taps", () => {
     const a = track();
-    a.t.down(1, 100, 100, 0);
+    a.t.down(1, 100, 100, 0, 30, 30);
     a.t.down(2, 200, 100, 10, 60, 60);
     expect(a.t.isPalm(2)).toBe(true);
     a.t.up(1, 100);
     a.t.up(2, 110);
     expect(a.kinds()).not.toContain("tap");
+  });
+
+  it("touches near the pen are palms: while it draws or hovers, and just after it leaves", () => {
+    const a = track();
+    a.t.pen(1000);
+    a.t.down(1, 100, 100, 2500); // still hovering, if quiet
+    expect(a.t.isPalm(1)).toBe(true);
+    a.t.up(1, 2600);
+    a.t.pen(3000, false);
+    a.t.down(2, 100, 100, 3200);
+    a.t.down(3, 200, 100, 3210);
+    a.t.up(2, 3280);
+    a.t.up(3, 3290);
+    expect(a.out).toEqual([]);
+    a.t.down(4, 100, 100, 3300);
+    expect(a.t.isPalm(4)).toBe(false);
+  });
+
+  it("a pen whose leave event never came stops blocking fingers", () => {
+    const a = track();
+    a.t.pen(0);
+    a.t.down(1, 100, 100, 2100);
+    expect(a.t.isPalm(1)).toBe(false);
+  });
+
+  it("a touch that grows into a palm stops counting; a flat thumb doesn't", () => {
+    const a = track();
+    a.t.down(1, 100, 100, 0, 30, 30);
+    a.t.move(1, 105, 100, 50, 46, 46);
+    expect(a.t.isPalm(1)).toBe(false);
+    a.t.move(1, 110, 100, 80, 80, 60);
+    expect(a.t.isPalm(1)).toBe(true);
+    expect(a.t.count).toBe(0);
   });
 
   it("two-finger hold starts a scrub; horizontal drag steps", () => {
@@ -97,7 +140,7 @@ describe("TouchTracker", () => {
     const a = track();
     a.t.down(1, 100, 100, 0);
     a.t.down(2, 200, 100, 10);
-    a.t.penDown();
+    a.t.rejectAll();
     a.t.up(1, 100);
     a.t.up(2, 110);
     expect(a.kinds()).toContain("cancel");

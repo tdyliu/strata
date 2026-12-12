@@ -101,6 +101,8 @@ export class Renderer implements ItemBackend {
   private backdrop = DESK;
   private stream!: Buf;
   private layer!: Target;
+  /** The whole picture, put on a desynchronized canvas in one draw (see `present`). */
+  private whole?: Target;
   private scratch!: Target;
   /** Translucent layers draw here before compositing; created on first use. */
   private group?: Target;
@@ -174,7 +176,7 @@ export class Renderer implements ItemBackend {
     this.stream = gpu.vertices(new Float32Array(STAMP_STRIDE), undefined, true);
     this.layer = gpu.target(this.cw, this.ch, true);
     this.scratch = gpu.target(this.cw, this.ch, false);
-    this.group = this.sel = this.back = undefined;
+    this.group = this.sel = this.back = this.whole = undefined;
     this.job = undefined; // a restore drops any rebuild in flight
     this.ov = undefined;
     this.ovJob = undefined;
@@ -194,8 +196,8 @@ export class Renderer implements ItemBackend {
     this.h = this.ch = h;
     this.dpr = dpr;
     this.cancelRebuild();
-    for (const t of [this.layer, this.scratch, this.group, this.sel, this.back]) if (t) gpu.free(t);
-    this.group = this.sel = this.back = undefined;
+    for (const t of [this.layer, this.scratch, this.group, this.sel, this.back, this.whole]) if (t) gpu.free(t);
+    this.group = this.sel = this.back = this.whole = undefined;
     this.layer = gpu.target(w, h, true);
     this.scratch = gpu.target(w, h, false);
     this.setView(this.view);
@@ -534,12 +536,15 @@ export class Renderer implements ItemBackend {
   present(active: DrawItem[], selXf: Float32Array | null = null) {
     const L = LAYOUTS.blit;
     const u = this.u.blit;
+    // A desynchronized canvas can reach the screen mid-draw: after the layer, before the ink, so live ink
+    // blinked out for a frame now and then. Compose off screen, and no such moment exists.
+    let dst = this.gpu.desynchronized ? (this.whole ??= this.gpu.target(this.cw, this.ch, false)) : null;
     const blit = (tex: Target, m: Float32Array, w: number, h: number, outside: number[], blend: typeof OVER | null) => {
       L.set(u, "uM", m);
       L.set(u, "uSize", [w, h]);
       L.set(u, "uH", this.h);
       L.set(u, "uOutside", outside);
-      this.gpu.draw({ dst: null, viewport: this.vp, pipeline: "blit", blend, scissor: null, uniforms: u, textures: [tex], vertices: 3 });
+      this.gpu.draw({ dst, viewport: this.vp, pipeline: "blit", blend, scissor: null, uniforms: u, textures: [tex], vertices: 3 });
     };
     const bd = [...this.backdrop, 1];
     // While the layer is stale (resampled after a move, or rebuilding), the overview fills in around it.
@@ -548,7 +553,11 @@ export class Renderer implements ItemBackend {
     blit(this.layer, mul3(this.layerMat, this.inv), this.w, this.h, under ? CLEAR : bd, under ? OVER : null);
     // Moving a selection: show its cached picture under the drag transform (world space).
     if (selXf && this.sel) blit(this.sel, mul3(this.selMat, mul3(inv3(selXf), this.inv)), this.w, this.h, CLEAR, OVER);
-    for (const it of active) if (it.count) this.draw(null, it, false);
+    for (const it of active) if (it.count) this.draw(dst, it, false);
+    if (dst) {
+      dst = null;
+      blit(this.whole!, IDENT3, this.w, this.h, bd, null);
+    }
     this.gpu.flush();
   }
 

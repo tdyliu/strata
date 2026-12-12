@@ -9,7 +9,7 @@ import { DEFAULT_PRESSURE, compile, type PressureSpec } from "./pressure";
 import * as Y from "yjs";
 import { LOCAL, NoteDoc, fromY, toY, useBrush, type YStroke } from "../doc/note";
 import { LatencyMeter } from "./latency";
-import { TouchTracker, type GestureEvent } from "./gestures";
+import { NAV_SLOP, TouchTracker, type GestureEvent } from "./gestures";
 import { holdDetector, recognize, shapePoints, transformShape, type ShapeSpec } from "./shapes";
 import {
   IDENT, apply, applyPoints, compose, cornersOf, handleAt, invert, itemsBox, lassoPick, lassoPickItems, rotateAbout, scaleAbout, selectionBox, translate, uniformScale,
@@ -206,6 +206,10 @@ interface Erasing {
 
 const ERASER_RADIUS = 10; // CSS px
 const SETTLE_MS = 120;
+/** Live ink presents straight from pen events, but no sooner than this after the last present. */
+const PRESENT_MS = 7;
+/** A palm's touch moved the page: put it back if it landed within this of being found out. */
+const PALM_UNDO_MS = 1000;
 /** Screen space kept around a page when fitting it: room for the tool rail and tab strip. */
 const FIT_X = 76;
 const FIT_TOP = 56;
@@ -313,12 +317,13 @@ export class InkEngine {
   private erasing: Erasing | null = null;
   private touches = new Map<number, Vec>();
   private gesture: { ids: [number, number]; wa: Vec; wb: Vec } | null = null;
-  private panning: { pointerId: number; last: Vec } | null = null;
+  private panning: { pointerId: number; last: Vec; waiting?: boolean } | null = null;
   private space = false;
   private rect = new DOMRect();
   private pendingInput = -1;
   private frame = 0;
   private lastFrame = 0;
+  private presentedAt = -Infinity;
   /** Frame rate cap for panning and zooming; 0 = as fast as the display refreshes. */
   maxFps = 0;
   /** The pen's eraser tool means its side button (Android: MainActivity re-issues S Pen button presses so). */
@@ -381,6 +386,7 @@ export class InkEngine {
   private tickTimer = 0;
   /** View when the first finger of this touch run landed; a tap puts it back. */
   private touchView: View = IDENTITY;
+  private touchAt = 0;
   private scrub: number | null = null;
   /** Draw-and-hold delay before a stroke snaps to a shape; 0 turns snapping off. */
   holdMs = 500;
@@ -800,6 +806,7 @@ export class InkEngine {
     f("pointermove", this.onMove, opts);
     f("pointerup", this.onUp, opts);
     f("pointercancel", this.onCancel, opts);
+    f("pointerleave", this.onLeave);
     f("wheel", this.onWheel, opts);
     f("contextmenu", prevent);
   }
@@ -1099,6 +1106,7 @@ export class InkEngine {
       this.renderer.drawSelection(pg ? pg.strokes.filter((x) => ids.has(x.id)).map((x) => this.item(x, pg)) : [], objects);
       this.selDirty = false;
     }
+    this.presentedAt = performance.now();
     this.renderer.present(this.active ? [...this.overlay, this.active.shown] : this.overlay, this.selWorldXf());
     if (this.pendingInput >= 0) {
       this.latency.add(performance.now() - this.pendingInput);
@@ -1173,15 +1181,18 @@ export class InkEngine {
     e.preventDefault();
     const p = this.local(e);
     if (e.pointerType === "touch") {
-      if (this.touches.size === 0) this.touchView = this.view;
       this.tracker.down(e.pointerId, p[0], p[1], e.timeStamp, e.width, e.height);
+      if (this.tracker.isPalm(e.pointerId)) return; // a palm, or any touch while the pen is near: ignored for its whole life
+      if (this.touches.size === 0) {
+        this.touchView = this.view;
+        this.touchAt = e.timeStamp;
+      }
       if (!this.tickTimer) this.tickTimer = window.setInterval(() => this.tracker.tick(performance.now()), 50);
-      if (this.tracker.isPalm(e.pointerId)) return; // a palm: ignored for its whole life
       this.touches.set(e.pointerId, p);
       if (this.touches.size === 2 && !this.erasing && this.active?.pointerType !== "pen") {
         this.active = null; // a finger stroke becomes a pinch: drop it
         this.panning = null;
-        this.startGesture();
+        if (this.tracker.pinching) this.startGesture(); // a finger put back mid-pinch; a new pinch waits for travel
         this.changed();
         this.schedule();
         return;
@@ -1189,17 +1200,14 @@ export class InkEngine {
       if (this.touches.size > 1 || this.active || this.erasing || this.gesture) return;
       if (this.fingerMode === "navigate" || (this.fingerMode === "auto" && this.penSeen)) {
         if (this.touchSelection(e, p)) return;
-        this.panning = { pointerId: e.pointerId, last: p }; // one finger pans once a pen is in play
+        this.panning = { pointerId: e.pointerId, last: p, waiting: true }; // one finger pans once a pen is in play
         return;
       }
     } else if (e.pointerType === "pen") {
       if (!this.penSeen) this.onPenSeen?.();
       this.penSeen = true;
-      this.tracker.penDown();
-      // A palm landed first: whatever it started (stroke, pan, pinch) yields to the pen.
-      if (this.active?.pointerType === "touch") this.active = null;
-      if (this.panning && this.touches.has(this.panning.pointerId)) this.panning = null;
-      this.gesture = null;
+      this.tracker.pen(e.timeStamp);
+      this.dropTouches(e.timeStamp); // a palm landed first: whatever it started yields to the pen
     }
     if (this.shapeEdit && e.pointerType !== "touch") this.editShape(null);
     if (this.sel && this.tool !== "lasso" && e.pointerType !== "touch") this.select(null);
@@ -1273,6 +1281,34 @@ export class InkEngine {
       this.panning = { pointerId: e.pointerId, last: p }; // off the page: drag the stack instead
     }
     this.changed();
+  };
+
+  /**
+   * The touches down turned out to be a palm: end what they started, and put the page back if they
+   * only just landed (after a longer pan, jumping back would be the surprise).
+   */
+  private dropTouches(t: number) {
+    if (!this.touches.size) return;
+    this.tracker.rejectAll();
+    const mine = (o: { pointerId: number } | null) => !!o && this.touches.has(o.pointerId);
+    if (mine(this.active)) this.active = null;
+    if (mine(this.panning)) this.panning = null;
+    if (mine(this.lassoing)) this.lassoing = null;
+    if (mine(this.boxing)) this.boxing = null;
+    if (mine(this.stickyTap)) this.stickyTap = null;
+    if (this.erasing && mine(this.erasing)) {
+      this.commitCuts(this.erasing);
+      this.erasing = null;
+    }
+    this.gesture = null;
+    this.touches.clear();
+    if (this.view !== this.touchView && t - this.touchAt < PALM_UNDO_MS) this.setView(this.touchView);
+    this.changed();
+    this.schedule();
+  }
+
+  private onLeave = (e: PointerEvent) => {
+    if (e.pointerType === "pen") this.tracker.pen(e.timeStamp, false);
   };
 
   /** Starts a stroke on the page under the pointer; false over the gap between pages. */
@@ -1365,10 +1401,14 @@ export class InkEngine {
 
   private onMove = (e: PointerEvent) => {
     if (this.onLive) queueMicrotask(() => this.emitLive(e));
-    if (e.pointerType === "touch" && this.touches.has(e.pointerId)) {
+    if (e.pointerType === "pen") {
+      this.tracker.pen(e.timeStamp);
+      this.dropTouches(e.timeStamp); // the pen came into range over a resting palm
+    } else if (e.pointerType === "touch" && this.touches.has(e.pointerId)) {
       const lp = this.local(e);
       this.touches.set(e.pointerId, lp);
-      this.tracker.move(e.pointerId, lp[0], lp[1], e.timeStamp);
+      this.tracker.move(e.pointerId, lp[0], lp[1], e.timeStamp, e.width, e.height);
+      if (this.tracker.isPalm(e.pointerId)) return this.dropTouches(e.timeStamp); // it grew into a palm
       if (this.scrub !== null) return; // a scrub owns the fingers: no pinch
       if (this.gesture) {
         const [ia, ib] = this.gesture.ids;
@@ -1380,6 +1420,11 @@ export class InkEngine {
     }
     if (this.panning?.pointerId === e.pointerId) {
       const p = this.local(e);
+      if (this.panning.waiting) {
+        if (Math.hypot(p[0] - this.panning.last[0], p[1] - this.panning.last[1]) < NAV_SLOP) return;
+        this.panning = { pointerId: e.pointerId, last: p }; // from here, so the page doesn't jump
+        return;
+      }
       this.setView(pan(this.view, p[0] - this.panning.last[0], p[1] - this.panning.last[1]));
       this.panning.last = p;
       return;
@@ -1422,7 +1467,8 @@ export class InkEngine {
     }
     if (this.pendingInput < 0) this.pendingInput = e.timeStamp;
     // A desynchronized canvas can present straight from the event handler, skipping a frame of compositor wait.
-    if (this.renderer.desynchronized) this.render();
+    // Not for every event: a 480 Hz pen would queue more full-canvas presents than the GPU clears, and the ink falls behind.
+    if (this.renderer.desynchronized && performance.now() - this.presentedAt >= PRESENT_MS) this.render();
     else this.schedule();
   };
 
@@ -1857,6 +1903,8 @@ export class InkEngine {
   }
 
   private onCancel = (e: PointerEvent) => {
+    // The system took a touch back: it saw a palm, or the pen landing (Android cancels touches before the pen-down arrives).
+    if (e.pointerType === "touch" && this.touches.has(e.pointerId) && this.selDrag?.pointerId !== e.pointerId) this.dropTouches(e.timeStamp);
     this.touchUp(e);
     this.touches.delete(e.pointerId);
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
@@ -1891,6 +1939,12 @@ export class InkEngine {
         this.setView(this.touchView);
         if (g.fingers === 2) this.undo();
         else this.redo();
+        break;
+      case "pinch-start":
+        if (this.touches.size === 2 && !this.erasing && this.active?.pointerType !== "pen") {
+          this.panning = null;
+          this.startGesture();
+        }
         break;
       case "scrub-start":
         this.gesture = this.panning = null;

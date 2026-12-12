@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Ink no longer blinks out for a moment while you write.
+- Ink keeps up with fast pens: a pen sending hundreds of updates a second no longer floods the graphics chip.
+- Fingers pan and zoom again on touchscreens that report the same size for every touch.
+- Better palm rejection: touches are ignored while the pen draws or hovers and for a moment after, a palm settling on the page no longer pans or zooms it, a touch that spreads into a palm stops counting, and the page goes back if a palm moved it just before the pen landed.
 - New app icon: three ink strokes stacked like layers. On Android it fits any icon shape and supports themed icons.
 - Sync with OneDrive: sign in through your browser in Settings > Sync. Strata can only open its own folder there (Apps/Strata).
 - Folders and notes synced on one device appear on the others by themselves. Single notes can sync on their own, from the note's menu.
