@@ -23,13 +23,18 @@ const OPEN_EVENT: &str = "open-paths";
 fn system_accent() -> String {
     #[cfg(windows)]
     {
-        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+        use winreg::{RegKey, enums::HKEY_CURRENT_USER};
         // Stored as 0xAABBGGRR.
         if let Ok(v) = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey(r"Software\Microsoft\Windows\DWM")
             .and_then(|k| k.get_value::<u32, _>("AccentColor"))
         {
-            return format!("#{:02X}{:02X}{:02X}", v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF);
+            return format!(
+                "#{:02X}{:02X}{:02X}",
+                v & 0xFF,
+                (v >> 8) & 0xFF,
+                (v >> 16) & 0xFF
+            );
         }
     }
     String::new()
