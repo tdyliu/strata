@@ -1,33 +1,40 @@
 /**
- * One Euro filter (Casiez, Roussel, Vogel 2012): a low-pass whose cutoff rises
- * with speed, so slow strokes are steadied and fast strokes barely lag.
- * Units: value in CSS px, time in ms.
+ * One Euro filter (Casiez, Roussel, Vogel 2012) on 2D points: a low-pass whose cutoff rises with
+ * speed, so a resting pen is steadied and a moving one barely lags. Units: CSS px and ms.
+ *
+ * Both axes share one cutoff from the pen's overall speed. Filtering each axis on its own speed
+ * flattened handwriting: on an "m" the vertical speed averages out to zero while the pen moves
+ * sideways, so the humps were cut at the resting cutoff and kept about a fifth of their height.
+ * The defaults keep ~85-90% of a small, fast hump at 120 Hz input.
  */
 export class OneEuro {
   private x = 0;
-  private dx = 0;
+  private y = 0;
+  private speed = 0;
   private t = 0;
   private primed = false;
 
   constructor(
-    readonly minCutoff = 2,
-    readonly beta = 0.03,
-    readonly dCutoff = 1,
+    readonly minCutoff = 20,
+    readonly beta = 0.2,
+    readonly dCutoff = 4,
   ) {}
 
-  filter(value: number, tMs: number): number {
+  filter(x: number, y: number, tMs: number): [number, number] {
     if (!this.primed) {
       this.primed = true;
-      this.x = value;
+      this.x = x;
+      this.y = y;
       this.t = tMs;
-      return value;
+      return [x, y];
     }
     const dt = Math.max((tMs - this.t) / 1000, 1e-3);
     this.t = tMs;
-    this.dx += alpha(this.dCutoff, dt) * ((value - this.x) / dt - this.dx);
-    const cutoff = this.minCutoff + this.beta * Math.abs(this.dx);
-    this.x += alpha(cutoff, dt) * (value - this.x);
-    return this.x;
+    this.speed += alpha(this.dCutoff, dt) * (Math.hypot(x - this.x, y - this.y) / dt - this.speed);
+    const a = alpha(this.minCutoff + this.beta * this.speed, dt);
+    this.x += a * (x - this.x);
+    this.y += a * (y - this.y);
+    return [this.x, this.y];
   }
 
   clone(): OneEuro {

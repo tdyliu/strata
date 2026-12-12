@@ -578,8 +578,23 @@ pub fn run() {
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let _ = app.deep_link().register_all();
+                // The window starts hidden (no white native frame on a dark launch); on_page_load shows it.
+                // Fallback in case the page never finishes loading.
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    if let Some(w) = h.get_webview_window("main") {
+                        let _ = w.show();
+                    }
+                });
             }
             Ok(())
+        })
+        .on_page_load(|webview, payload| {
+            // app.html's inline script has painted the theme background by now.
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                let _ = webview.window().show();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             format_info,

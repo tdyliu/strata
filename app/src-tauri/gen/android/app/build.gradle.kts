@@ -18,7 +18,10 @@ android {
     compileSdk = 37
     namespace = "app.strata.notes"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "false"
+        // Shared notes on the same Wi-Fi meet through a ws:// relay on the hosting device (any LAN IP, so no
+        // per-domain network security config can list it). Only signaling crosses it; note data goes over
+        // WebRTC, which is always encrypted.
+        manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "app.strata.notes"
         minSdk = 24
         targetSdk = 37

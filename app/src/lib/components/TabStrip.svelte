@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fit } from "./fit";
   import NewNoteButton from "./NewNoteButton.svelte";
   import { native, titleFromPath } from "$lib/doc/io";
   import type { Tabs } from "$lib/doc/tabs.svelte";
@@ -35,6 +36,11 @@
     drag = null;
   }
 </script>
+
+<svelte:window
+  onpointerdown={(e) => showRecent && !(e.target as Element).closest?.(".open") && (showRecent = false)}
+  onkeydown={(e) => showRecent && e.key === "Escape" && (showRecent = false)}
+/>
 
 <div class="bar" role="toolbar" aria-label="Notes">
   <button class="icon home" aria-label="Library" title="Library" onclick={onhome}>
@@ -79,7 +85,7 @@
         </svg>
       </button>
       {#if showRecent}
-        <div class="menu" role="menu">
+        <div class="menu" role="menu" use:fit>
           <button role="menuitem" onclick={() => ((showRecent = false), tabs.openWithDialog())}>Browse…</button>
           {#if tabs.recent.length}
             <p>Recent</p>
@@ -103,18 +109,38 @@
 {/if}
 
 <style>
+  /* One connected group: library, open notes, save state, new, open. */
   .bar {
     position: fixed;
     top: max(12px, env(safe-area-inset-top));
     left: max(12px, env(safe-area-inset-left));
-    right: calc(max(12px, env(safe-area-inset-right)) + 104px); /* clear of undo/redo */
+    max-width: calc(var(--vw, 100vw) - 2 * max(12px, env(safe-area-inset-left)) - 280px); /* clear of the right group */
     display: flex;
     align-items: center;
-    gap: 2px;
-    pointer-events: none;
+    gap: 4px;
+    padding: 0 4px; /* as tall as the page button: 44 + hairlines */
+    border-radius: 16px;
+    background: var(--film);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--rule);
+    box-shadow: var(--shadow);
   }
-  .bar > :global(*) {
-    pointer-events: auto;
+  /* Children are plain controls inside the group, not tiles of their own. */
+  .bar :global(.icon),
+  .bar :global(.split .main),
+  .bar :global(.split .arrow) {
+    background: transparent;
+    backdrop-filter: none;
+    border-radius: 12px;
+    transition: background-color var(--t-fast) var(--ease);
+  }
+  /* New and its options read as one control. */
+  .bar :global(.split .arrow) {
+    min-width: 28px;
+  }
+  .bar :global(.icon:hover),
+  .bar :global(.split button:hover) {
+    background: rgb(var(--shade-rgb) / 0.06);
   }
   .tabs {
     display: flex;
@@ -122,22 +148,37 @@
     min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
-    padding: 3px;
-    border-radius: 22px;
-    background: var(--film);
-    backdrop-filter: blur(14px);
-    border: 1px solid var(--rule);
+    padding: 0 4px;
+    border-inline: 1px solid var(--rule);
   }
   .tab {
+    position: relative;
     display: flex;
     align-items: center;
     flex: none;
     max-width: 200px;
-    border-radius: 18px;
+    border-radius: 12px;
+    transition: background-color var(--t-fast) var(--ease);
   }
   .tab[aria-selected="true"] {
     background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--rule);
+  }
+  /* The ledge: the active note sits on a short strata line. */
+  .tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 14px;
+    right: 32px;
+    bottom: 3px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--strata);
+    animation: ledge-x var(--t-enter) var(--ease);
+  }
+  @keyframes ledge-x {
+    from {
+      scale: 0 1;
+    }
   }
   .name {
     min-width: 0;
@@ -192,15 +233,13 @@
     place-items: center;
     border: 0;
     border-radius: 12px;
-    background: var(--film);
-    backdrop-filter: blur(14px);
   }
   .open {
     position: relative;
   }
   .menu {
     position: absolute;
-    top: 50px;
+    top: 52px;
     left: 0;
     min-width: 220px;
     max-width: 320px;

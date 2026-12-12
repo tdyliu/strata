@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fit } from "./fit";
   type Kind = "pages" | "canvas";
   /**
    * New note, as a split button: the main part makes the default kind; the arrow, a long press
@@ -63,7 +64,7 @@
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
   </button>
   {#if open}
-    <div class="menu" role="menu" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys}>
+    <div class="menu" role="menu" use:fit tabindex="-1" bind:this={menuEl} onkeydown={menuKeys}>
       {#each OPTIONS as [k, label, hint] (k)}
         <button role="menuitem" data-kind={k} onclick={() => pick(k)}>
           <span>{label}{k === kind ? " (default)" : ""}</span>

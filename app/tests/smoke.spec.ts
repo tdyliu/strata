@@ -30,7 +30,9 @@ test("draw, undo, redo", async ({ page }) => {
   await page.mouse.up();
   expect(await strokes(page)).toBe(0);
 
-  await page.getByRole("button", { name: "Pressure response" }).click();
+  // Pressure lives in Settings, under Input.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Input" }).click();
   await page.getByRole("button", { name: "Custom" }).click();
   await expect(page.getByRole("button", { name: /^Point at/ })).toHaveCount(5);
   await page.getByRole("button", { name: /^Point at/ }).first().focus();
@@ -54,7 +56,7 @@ test("tabs keep separate documents", async ({ page }) => {
   await draw(400);
   await expect(page.getByRole("tab").first().getByLabel("unsaved changes")).toBeVisible();
 
-  await page.getByRole("button", { name: "New note" }).click();
+  await page.getByRole("button", { name: "New note", exact: true }).click();
   await expect(page.getByRole("tab")).toHaveCount(2);
   await expect(page.getByRole("tab", { name: /Untitled 2/ })).toHaveAttribute("aria-selected", "true");
   expect(await strokes(page)).toBe(0);
@@ -82,12 +84,12 @@ test("tabs keep separate documents", async ({ page }) => {
   expect(await strokes(page)).toBe(1);
 
   // An empty untitled note closes without asking.
-  await page.getByRole("button", { name: "New note" }).click();
+  await page.getByRole("button", { name: "New note", exact: true }).click();
   await page.getByRole("button", { name: "Close Untitled 2" }).click();
   await expect(page.getByRole("tab")).toHaveCount(1);
 
   // A note with only a text box in it is not empty: closing asks.
-  await page.getByRole("button", { name: "New note" }).click();
+  await page.getByRole("button", { name: "New note", exact: true }).click();
   await page.evaluate(() => (window as unknown as { __strata: { addTextBox(t: string): void } }).__strata.addTextBox("Keep me"));
   await page.getByRole("button", { name: "Close Untitled 2" }).click();
   await expect(dialog).toBeVisible();
@@ -130,9 +132,9 @@ test("pages: add, set up, reorder and delete", async ({ page }) => {
 /** Reads one device pixel of what was just presented (the drawing buffer is only valid right after render). */
 const pixel = (page: import("@playwright/test").Page, x: number, y: number) =>
   page.evaluate(([x, y]) => {
-    const e = (window as unknown as { __strata: { render(): void; renderer: { gl: WebGL2RenderingContext } } }).__strata;
+    const e = (window as unknown as { __strata: { render(): void; renderer: { gpu: { gl: WebGL2RenderingContext } } } }).__strata;
     e.render();
-    const gl = e.renderer.gl;
+    const gl = e.renderer.gpu.gl;
     const d = devicePixelRatio;
     const px = new Uint8Array(4);
     gl.readPixels(Math.round(x * d), gl.drawingBufferHeight - Math.round(y * d), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
@@ -472,9 +474,9 @@ test("objects draw under ink", async ({ page }) => {
   });
   const rgb = (x: number, y: number) =>
     page.evaluate(([x, y]) => {
-      const e = (window as unknown as { __strata: { render(): void; renderer: { gl: WebGL2RenderingContext } } }).__strata;
+      const e = (window as unknown as { __strata: { render(): void; renderer: { gpu: { gl: WebGL2RenderingContext } } } }).__strata;
       e.render();
-      const gl = e.renderer.gl;
+      const gl = e.renderer.gpu.gl;
       const px = new Uint8Array(4);
       gl.readPixels(Math.round(x * devicePixelRatio), gl.drawingBufferHeight - Math.round(y * devicePixelRatio), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
       return [px[0], px[1], px[2]];

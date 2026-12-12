@@ -3,7 +3,7 @@
  * Object per room (hibernating between messages). Invite codes live in a single `CodesDO`. Stores no notes.
  */
 import { DurableObject } from "cloudflare:workers";
-import { onClose, onMessage, type Code, type Sock, type Store, type TurnEnv } from "./room";
+import { claimable, onClose, onMessage, type Code, type Sock, type Store, type TurnEnv } from "./room";
 
 interface Env extends TurnEnv {
   ROOMS: DurableObjectNamespace<RoomDO>;
@@ -11,8 +11,11 @@ interface Env extends TurnEnv {
 }
 
 export class CodesDO extends DurableObject<Env> {
-  async put(k: string, v: Code) {
+  /** Durable Objects run one call at a time, so this check-then-write is atomic. */
+  async claim(k: string, v: Code) {
+    if (!claimable(await this.ctx.storage.get<Code>(k), v)) return false;
     await this.ctx.storage.put(k, v);
+    return true;
   }
   async get(k: string) {
     return this.ctx.storage.get<Code>(k);
@@ -34,7 +37,7 @@ export class RoomDO extends DurableObject<Env> {
 
   private codes(): Store {
     const s = this.env.CODES.get(this.env.CODES.idFromName("codes"));
-    return { put: (k, v) => s.put(k, v), get: (k) => s.get(k), del: (k) => s.del(k), list: () => s.list() };
+    return { claim: (k, v) => s.claim(k, v), get: (k) => s.get(k), del: (k) => s.del(k), list: () => s.list() };
   }
 
   private all = () => this.ctx.getWebSockets() as unknown as Sock[];

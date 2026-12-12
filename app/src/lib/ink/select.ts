@@ -125,7 +125,7 @@ interface Placed {
   rot: number;
 }
 
-const cornersOf = (it: Omit<Placed, "id">): [number, number][] => {
+export const cornersOf = (it: Omit<Placed, "id">): [number, number][] => {
   const a = (it.rot * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), hw = it.w / 2, hh = it.h / 2;
   return [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([dx, dy]) => [it.x + dx * c - dy * s, it.y + dx * s + dy * c]);
 };

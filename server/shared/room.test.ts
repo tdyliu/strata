@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Codes, ROOM_LIMIT, Room, type ServerMsg } from "./protocol";
+import { Codes, MAX_CODES, ROOM_LIMIT, Room, type ServerMsg } from "./protocol";
 
 function sink() {
   const got: ServerMsg[] = [];
@@ -64,5 +64,21 @@ describe("Codes", () => {
     const c = new Codes();
     c.put("ABCD2345", "tok", "o", 0);
     expect(c.get("ABCD2345", 24 * 3600_000 + 1)).toBeNull();
+  });
+
+  it("refuses another owner's live code, allows its owner to refresh it", () => {
+    const c = new Codes();
+    expect(c.put("ABCD2345", "tok", "o", 0)).toBe(true);
+    expect(c.put("ABCD2345", "evil", "x", 1)).toBe(false);
+    expect(c.get("ABCD2345", 2)).toBe("tok");
+    expect(c.put("ABCD2345", "tok2", "o", 3)).toBe(true);
+    expect(c.put("ABCD2345", "late", "x", 3 + 24 * 3600_000 + 1)).toBe(true);
+  });
+
+  it("caps codes per owner", () => {
+    const c = new Codes();
+    for (let i = 0; i < MAX_CODES; i++) expect(c.put(`C${i}`, "t", "o")).toBe(true);
+    expect(c.put("ONEMORE", "t", "o")).toBe(false);
+    expect(c.put("C0", "t2", "o")).toBe(true);
   });
 });

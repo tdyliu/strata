@@ -20,14 +20,15 @@
     onedit?: (id: string) => void;
   } = $props();
 
-  const MAX_QUICK = 6;
+  const MAX_QUICK = 12;
   // Open on the set that holds the active brush.
   let tab = $state(untrack(() => lib.sets.find((s) => s.brushes.some((b) => b.id === lib.active))?.id ?? lib.sets[0]?.id));
   const set = $derived(lib.sets.find((s) => s.id === tab) ?? lib.sets[0]);
-  const quick = $derived(lib.quick.includes(lib.active));
+  const full = $derived(lib.quick.length >= MAX_QUICK);
 
-  function toggleQuick() {
-    lib.quick = quick ? lib.quick.filter((q) => q !== lib.active) : [...lib.quick, lib.active];
+  /** Pinned brushes are the toolbar's quick slots. */
+  function togglePin(id: string) {
+    lib.quick = lib.quick.includes(id) ? lib.quick.filter((q) => q !== id) : [...lib.quick, id];
     lib.save();
   }
 
@@ -50,10 +51,21 @@
 
   <ul class="case">
     {#each set?.brushes ?? [] as b (b.id)}
+      {@const pinned = lib.quick.includes(b.id)}
       <li>
         <button class="brush" aria-pressed={b.id === lib.active} aria-label={b.def.name} onclick={() => (lib.active = b.id)}>
           <BrushSample def={b.def} {color} {size} {pressure} width={84} />
           <span>{b.def.name}</span>
+        </button>
+        <button
+          class="pin"
+          aria-pressed={pinned}
+          aria-label="{pinned ? 'Unpin' : 'Pin'} {b.def.name} {pinned ? 'from' : 'to'} the toolbar"
+          title={!pinned && full ? `The toolbar holds ${MAX_QUICK}: unpin one first` : pinned ? "Unpin from the toolbar" : "Pin to the toolbar"}
+          disabled={!pinned && full}
+          onclick={() => togglePin(b.id)}
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5Zm3 10v6" /></svg>
         </button>
       </li>
     {/each}
@@ -64,13 +76,6 @@
       <button onclick={() => onedit(lib.active)}>Edit</button>
     {/if}
     <button onclick={() => (lib.active = lib.duplicate(lib.active))}>Duplicate</button>
-    <button
-      onclick={toggleQuick}
-      disabled={!quick && lib.quick.length >= MAX_QUICK}
-      title={!quick && lib.quick.length >= MAX_QUICK ? "Quick slots are full: remove one first" : undefined}
-    >
-      {quick ? "Remove from quick slots" : "Add to quick slots"}
-    </button>
   </div>
 </div>
 
@@ -151,6 +156,32 @@
   .brush[aria-pressed="true"] {
     background: var(--surface);
     box-shadow: inset 0 0 0 2px var(--strata);
+  }
+  li {
+    display: grid;
+    grid-template-columns: 1fr 44px;
+    align-items: center;
+  }
+  .pin {
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    color: var(--slate);
+  }
+  .pin[aria-pressed="true"] {
+    color: var(--strata);
+  }
+  .pin svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .pin[aria-pressed="true"] svg {
+    fill: currentColor;
   }
 
   .actions {

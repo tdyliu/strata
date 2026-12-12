@@ -275,7 +275,11 @@ mod tests {
         assert!(deflated);
         assert!(got.doc.len() < d.doc.len());
         let mut out = Vec::new();
-        std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(&got.doc[..]), &mut out).unwrap();
+        std::io::Read::read_to_end(
+            &mut flate2::read::DeflateDecoder::new(&got.doc[..]),
+            &mut out,
+        )
+        .unwrap();
         assert_eq!(out, d.doc);
         assert_eq!(got.files, d.files);
         assert_eq!(got.manifest.title, d.manifest.title);

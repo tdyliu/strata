@@ -11,7 +11,7 @@ export interface CollabPrefs {
 }
 
 /** The hosted signaling Worker (set at deploy, Task 10). */
-export const DEFAULT_SIGNALING = "wss://strata-signal.workers.dev/ws"; // replace with the deployed URL
+export const DEFAULT_SIGNALING = "wss://strata-signal.tliu-411-05.workers.dev/ws";
 
 /** Where the browser guest page is served (GitHub Pages, Task 13). */
 export const PAGES_BASE = "https://tdyliu.github.io/strata";
@@ -40,5 +40,7 @@ export function saveCollabPrefs(p: CollabPrefs) {
 
 /** The signaling URLs to try, in order. */
 export function signalingUrls(p: CollabPrefs): string[] {
-  return p.signaling.trim() ? [p.signaling.trim()] : [DEFAULT_SIGNALING];
+  const own = p.signaling.trim();
+  // Only a ws:// or wss:// address counts: a stray letter in the field shouldn't cut every link off.
+  return /^wss?:\/\/[^/\s]+/i.test(own) ? [own] : [DEFAULT_SIGNALING];
 }

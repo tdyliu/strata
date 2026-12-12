@@ -60,7 +60,14 @@ export function hslToRgb([h, s, l]: HSL): RGB {
   return [f(0) * 255, f(8) * 255, f(4) * 255].map(Math.round) as RGB;
 }
 
-const builtIn = new Map<string, Palette>([["ink", { id: "ink", name: "Ink", colors: INKS.map(([h]) => h) }]]);
+const builtIn = new Map<string, Palette>([
+  ["ink", { id: "ink", name: "Ink", colors: INKS.map(([h]) => h) }],
+  ["vivid", { id: "vivid", name: "Vivid", colors: ["#E53935", "#FB8C00", "#FDD835", "#43A047", "#00ACC1", "#1E88E5", "#5E35B1", "#D81B60"] }],
+  ["pastel", { id: "pastel", name: "Pastel", colors: ["#F4A6A6", "#F8C99B", "#F6E7A1", "#B8DDB0", "#A7D8DE", "#A9C4EB", "#C3B1E1", "#EDB4CF"] }],
+  ["highlight", { id: "highlight", name: "Highlighters", colors: ["#FFF176", "#A5F2A0", "#7FE3F0", "#FFAFCF", "#FFC77D", "#C9B3FF"] }],
+  ["earth", { id: "earth", name: "Earth", colors: ["#5D4037", "#8D6E63", "#A1887F", "#6B8E23", "#556B2F", "#B5651D", "#C2B280", "#708090"] }],
+  ["grey", { id: "grey", name: "Greys", colors: ["#000000", "#333333", "#555555", "#777777", "#999999", "#BBBBBB", "#DDDDDD", "#FFFFFF"] }],
+]);
 
 /** Adds a palette for every picker (plugins, later phases). */
 export function registerPalette(p: Palette) {
@@ -78,19 +85,32 @@ const MAX_RECENT = 12;
 export class ColorStore {
   recents: string[] = $state([]);
   user: Palette[] = $state([]);
+  /** The palette the tool wheel's colour ring shows. */
+  wheel: string = $state("ink");
 
   constructor() {
     try {
       const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
       if (Array.isArray(saved.recents)) this.recents = saved.recents.filter((c: unknown) => typeof c === "string").slice(0, MAX_RECENT);
       if (Array.isArray(saved.user)) this.user = saved.user;
+      if (typeof saved.wheel === "string") this.wheel = saved.wheel;
     } catch {
       /* fresh start */
     }
   }
 
   private save() {
-    localStorage.setItem(KEY, JSON.stringify({ recents: this.recents, user: this.user }));
+    localStorage.setItem(KEY, JSON.stringify({ recents: this.recents, user: this.user, wheel: this.wheel }));
+  }
+
+  setWheel(id: string) {
+    this.wheel = id;
+    this.save();
+  }
+
+  /** The wheel's palette, falling back to Ink when it's gone. */
+  wheelPalette(): Palette {
+    return [...palettes(), ...this.user].find((p) => p.id === this.wheel) ?? palettes()[0];
   }
 
   pushRecent(hex: string) {

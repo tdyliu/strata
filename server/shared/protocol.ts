@@ -24,6 +24,8 @@ export type ServerMsg =
 export const ROOM_LIMIT = 16;
 /** Longest a code is kept, even if its owner stays online. */
 export const CODE_TTL = 24 * 3600_000;
+/** Invite codes one connection may hold at once. */
+export const MAX_CODES = 16;
 
 export class Room {
   private peers = new Map<string, (m: ServerMsg) => void>();
@@ -61,8 +63,17 @@ export class Room {
 export class Codes {
   private codes = new Map<string, { token: string; owner: string; at: number }>();
 
-  put(code: string, token: string, owner: string, now = Date.now()) {
+  /** Stores a code unless another owner holds it (and it is still fresh) or the owner is at MAX_CODES. */
+  put(code: string, token: string, owner: string, now = Date.now()): boolean {
+    const c = this.codes.get(code);
+    if (c && c.owner !== owner && now - c.at <= CODE_TTL) return false;
+    if (c?.owner !== owner) {
+      let n = 0;
+      for (const x of this.codes.values()) if (x.owner === owner) n++;
+      if (n >= MAX_CODES) return false;
+    }
     this.codes.set(code, { token, owner, at: now });
+    return true;
   }
 
   get(code: string, now = Date.now()): string | null {

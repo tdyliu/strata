@@ -16,6 +16,11 @@
   });
 </script>
 
+<svelte:window
+  onpointerdown={(e) => open && !(e.target as Element).closest?.(".status") && (open = false)}
+  onkeydown={(e) => open && e.key === "Escape" && (open = false)}
+/>
+
 <div class="status">
   <button
     class="icon"
@@ -82,9 +87,7 @@
     backdrop-filter: blur(14px);
     color: var(--slate);
   }
-  .icon[data-state="saved"] {
-    color: var(--strata);
-  }
+  /* Saved is the normal state: it stays quiet. Only trouble takes colour. */
   .icon[data-state="error"] {
     color: var(--danger);
   }

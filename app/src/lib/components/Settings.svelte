@@ -1,9 +1,18 @@
+<script module lang="ts">
+  type Tab = "look" | "pen" | "perf" | "notes" | "sync";
+  /** Settings reopen on the tab last used. */
+  let lastTab: Tab = "look";
+  const TABS: [Tab, string, boolean][] = [["look", "Look", false], ["pen", "Input", false], ["perf", "Performance", false], ["notes", "Notes", true], ["sync", "Sync", true]];
+</script>
+
 <script lang="ts">
-  import { ANDROID, RAIL_MAX, RAIL_MIN, RAIL_SCALE, UI_MAX, UI_MIN, endPreview, holdZoom, liveSizes, previewSize, type LibraryStore } from "$lib/doc/library.svelte";
-  import { measureRefresh } from "$lib/ink/fps";
+  import { ANDROID, RAIL_MAX, RAIL_MIN, RAIL_SCALE, RAIL_WIDE, RAIL_WIDE_SCALE, UI_MAX, UI_MIN, endPreview, holdZoom, liveSizes, previewSize, type LibraryStore } from "$lib/doc/library.svelte";
+  import { evenCap, evenCaps, measureRefresh } from "$lib/ink/fps";
   import { NOTES_MOVED, native, notesDirGet, notesDirSet } from "$lib/doc/io";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import CollabSettings from "./CollabSettings.svelte";
+  import PressureControl from "./PressureControl.svelte";
+  import type { PressureSpec } from "$lib/ink/pressure";
   import SyncSettings from "./SyncSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
   import { shades } from "$lib/theme/tokens";
@@ -23,6 +32,7 @@
     onshortcuts,
     onwelcome,
     hold = true,
+    pressure,
   }: {
     store: LibraryStore;
     onshortcuts?: () => void;
@@ -30,11 +40,14 @@
     onwelcome?: () => void;
     /** Keep this panel at its saved size while the interface size is previewed (off when the container does it). */
     hold?: boolean;
+    /** Pressure response, when a note is open (the curve applies to its engine). */
+    pressure?: { spec: PressureSpec; onchange: (spec: PressureSpec) => void; listen: (fn: ((p: number) => void) | null) => void };
   } = $props();
 
+  let tab = $state<Tab>(lastTab);
   let displayHz = $state(0);
   measureRefresh().then((hz) => (displayHz = hz));
-  const caps = $derived([120, 90, 60, 30].filter((r) => !displayHz || r < displayHz));
+  const caps = $derived(evenCaps(displayHz || 60));
 
   const ui = $derived(liveSizes.ui ?? store.prefs.uiScale ?? 1);
   const rail = $derived(liveSizes.rail ?? store.prefs.rail.scale ?? RAIL_SCALE);
@@ -71,6 +84,12 @@
 </script>
 
 <div class="settings" style:zoom={hold ? holdZoom(store.prefs.uiScale ?? 1) : 1}>
+    <div class="tabs" role="tablist" aria-label="Settings">
+      {#each TABS.filter((t) => native || !t[2]) as [id, label] (id)}
+        <button role="tab" aria-selected={tab === id} onclick={() => (tab = lastTab = id)}>{label}</button>
+      {/each}
+    </div>
+    {#if tab === "look"}
     <h3 class="section">Appearance</h3>
     <fieldset>
       <legend>Theme</legend>
@@ -108,21 +127,30 @@
       </label>
     </fieldset>
     <fieldset>
-      <legend>Toolbar size</legend>
-      <label class="range">
-        <input
-          type="range"
-          aria-label="Toolbar size"
-          min={RAIL_MIN}
-          max={RAIL_MAX}
-          step="0.05"
-          value={rail}
-          oninput={(e) => previewSize("rail", +e.currentTarget.value)}
-          onchange={(e) => commit("rail", +e.currentTarget.value)}
-        />
-        <output>{pct(rail)}</output>
-      </label>
+      <legend>While drawing, controls</legend>
+      {#each [["drawing", "Fade"], ["near", "Fade only near the pen"], ["never", "Stay as they are"]] as const as [v, label] (v)}
+        <label><input type="radio" name="dim" checked={store.prefs.dim === v} onchange={() => store.setPref("dim", v)} />{label}</label>
+      {/each}
+    </fieldset>
+    <fieldset>
+      <legend>Toolbar</legend>
+      <label><input type="checkbox" checked={!store.prefs.railHidden} onchange={(e) => store.setPref("railHidden", !e.currentTarget.checked)} />Show the toolbar</label>
+      {#if !store.prefs.railHidden}<label><input type="checkbox" checked={store.prefs.railAuto} onchange={(e) => store.setPref("railAuto", e.currentTarget.checked)} />Fold the toolbar away when not in use</label>
+        <p class="aside">It shows just the current brush. Tap the arrow to open it; it folds again 4 seconds later or when you start writing.</p>{/if}
+      {#if store.prefs.railHidden}<p class="aside">Change tools from the tool wheel: pen side button, right-click, the Tab key, or keep a small wheel in the corner (under Input).</p>{/if}
+    </fieldset>
+    <fieldset>
+      <legend>Toolbar width</legend>
+      <label><input type="radio" name="rail-width" checked={rail < RAIL_WIDE} onchange={() => commit("rail", RAIL_SCALE)} />Standard: 6 brushes, 6 colours</label>
+      <label><input type="radio" name="rail-width" checked={rail >= RAIL_WIDE} onchange={() => commit("rail", RAIL_WIDE_SCALE)} />Wide: up to 12 brushes, 12 colours from the wheel's palette</label>
       <p class="aside">Or drag the tab on the toolbar's edge.</p>
+    </fieldset>
+    {/if}
+    {#if tab === "perf"}
+    <fieldset>
+      <legend>Strokes</legend>
+      <label><input type="checkbox" checked={store.prefs.smoothInk} onchange={(e) => store.setPref("smoothInk", e.currentTarget.checked)} />Smooth fast curves</label>
+      <p class="aside">Draws a curve between pen samples, so quick arcs stay round. Turn off if drawing lags on a slower device.</p>
     </fieldset>
     <fieldset>
       <legend>Brush images</legend>
@@ -133,7 +161,7 @@
       <legend>Frame rate when panning and zooming</legend>
       <label><input type="radio" name="fps" checked={!store.prefs.fps} onchange={() => store.setPref("fps", 0)} />Highest your display allows{displayHz ? ` (${displayHz} Hz)` : ""}</label>
       {#each caps as r (r)}
-        <label><input type="radio" name="fps" checked={store.prefs.fps === r} onchange={() => store.setPref("fps", r)} />{r} fps (saves battery)</label>
+        <label><input type="radio" name="fps" checked={!!store.prefs.fps && displayHz > 0 && Math.round(evenCap(store.prefs.fps, displayHz)) === r} onchange={() => store.setPref("fps", r)} />{r} fps (saves battery)</label>
       {/each}
       <label><input type="checkbox" checked={store.prefs.overview} onchange={(e) => store.setPref("overview", e.currentTarget.checked)} />Rough preview while moving (uses up to 8 MB of graphics memory)</label>
     </fieldset>
@@ -147,7 +175,14 @@
         Automatic uses WebGPU only where it draws the same as WebGL2 and shows pen ink as soon.
       </p>
     </fieldset>
-    <h3 class="section">Input</h3>
+    {/if}
+    {#if tab === "pen"}
+    {#if pressure}
+      <fieldset>
+        <legend>Pen pressure</legend>
+        <PressureControl inline spec={pressure.spec} onchange={pressure.onchange} listen={pressure.listen} />
+      </fieldset>
+    {/if}
     <fieldset>
       <legend>Pen side button</legend>
       {#each [["erase-cut", "Erase, cutting where it passes"], ["erase-whole", "Erase whole strokes"], ["lasso", "Lasso"], ["none", "Nothing"]] as const as [v, label] (v)}
@@ -155,8 +190,13 @@
       {/each}
     </fieldset>
     <fieldset>
+      <legend>Pen pointer</legend>
+      <button class="quiet" onclick={() => store.setPref("toured", false)} disabled={!store.prefs.toured}>Show the tour on the next note</button>
+      <label><input type="checkbox" checked={store.prefs.penRing} onchange={(e) => store.setPref("penRing", e.currentTarget.checked)} />Show the brush size under a hovering pen</label>
+    </fieldset>
+    <fieldset>
       <legend>Fingers on the canvas</legend>
-      <label><input type="radio" name="finger" checked={store.prefs.finger === "auto"} onchange={() => store.setPref("finger", "auto")} />Draw until a pen is used, then navigate</label>
+      <label><input type="radio" name="finger" checked={store.prefs.finger === "auto"} onchange={() => store.setPref("finger", "auto")} />Draw until a pen is used on this device, then navigate</label>
       <label><input type="radio" name="finger" checked={store.prefs.finger === "draw"} onchange={() => store.setPref("finger", "draw")} />Always draw</label>
       <label><input type="radio" name="finger" checked={store.prefs.finger === "navigate"} onchange={() => store.setPref("finger", "navigate")} />Only navigate</label>
     </fieldset>
@@ -168,8 +208,13 @@
       <label><input type="checkbox" checked={store.prefs.shapesEditable} onchange={(e) => store.setPref("shapesEditable", e.currentTarget.checked)} />Shapes stay editable (select one to get its handles back)</label>
     </fieldset>
     <fieldset>
+      <legend>Finger held still on the page</legend>
+      {#each [["lasso", "Starts a lasso (drag to select)"], ["wheel", "Opens the tool wheel"], ["none", "Nothing"]] as const as [v, label] (v)}
+        <label><input type="radio" name="finger-hold" checked={store.prefs.fingerHold === v} onchange={() => store.setPref("fingerHold", v)} />{label}</label>
+      {/each}
+    </fieldset>
+    <fieldset>
       <legend>Tool wheel opens with</legend>
-      <label><input type="checkbox" checked={store.prefs.wheelHold} onchange={(e) => store.setPref("wheelHold", e.currentTarget.checked)} />Press and hold a finger</label>
       <label><input type="checkbox" checked={store.prefs.wheelRightClick} onchange={(e) => store.setPref("wheelRightClick", e.currentTarget.checked)} />Right-click</label>
       {#if ANDROID || store.prefs.hoverButtonSeen}
         <label><input type="checkbox" checked={store.prefs.wheelPenHover} onchange={(e) => store.setPref("wheelPenHover", e.currentTarget.checked)} />Pen side button, pressed while hovering</label>
@@ -177,7 +222,8 @@
       <label><input type="checkbox" checked={store.prefs.wheelPinned} onchange={(e) => store.setPref("wheelPinned", e.currentTarget.checked)} />Keep a small wheel in the corner</label>
       <p class="aside">The Tab key opens it too (change it under Keyboard shortcuts).</p>
     </fieldset>
-    {#if native}
+    {/if}
+    {#if tab === "notes" && native}
       <h3 class="section">Storage</h3>
       {#if !ANDROID}
       <fieldset>
@@ -209,7 +255,7 @@
         <label><input type="checkbox" checked={store.prefs.reopenPlace} onchange={(e) => store.setPref("reopenPlace", e.currentTarget.checked)} />Open notes where you left off</label>
       </fieldset>
     {/if}
-    {#if native}
+    {#if tab === "sync" && native}
       <h3 class="section">Collaboration</h3>
       <CollabSettings />
       <h3 class="section">Sync</h3>
@@ -230,12 +276,58 @@
     display: grid;
     gap: 6px;
   }
+  .tabs {
+    position: sticky;
+    top: var(--sticky-top, 0); /* under the sheet's own sticky title */
+    z-index: 1;
+    display: flex;
+    gap: 2px;
+    padding: 4px 0 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: var(--paper);
+  }
+  .tabs button {
+    position: relative;
+    flex: none;
+    min-height: 40px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--slate);
+    font: inherit;
+    transition: background-color var(--t-fast) var(--ease);
+  }
+  .tabs button:hover {
+    background: rgb(var(--shade-rgb) / 0.06);
+  }
+  .tabs button[aria-selected="true"] {
+    color: var(--graphite);
+    background: var(--surface);
+  }
+  .tabs button[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--strata);
+  }
+  /* The tab names the group: the first heading under it needs no rule. */
+  .tabs + .section {
+    margin-top: 0;
+    padding-top: 4px;
+    border-top: 0;
+  }
   .section {
     margin: 8px 6px 0;
     padding-top: 8px;
     border-top: 1px solid var(--rule);
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
   }
   .path {
     overflow-wrap: anywhere;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { onClose, onMessage, type Sock, type Store } from "./room";
+import { claimable, onClose, onMessage, type Sock, type Store } from "./room";
 
 class FakeSock implements Sock {
   got: Record<string, unknown>[] = [];
@@ -26,7 +26,7 @@ function room(n: number) {
 
 const codes = (): Store & { map: Map<string, unknown> } => {
   const map = new Map<string, unknown>();
-  return { map, put: async (k, v) => void map.set(k, v), get: async (k) => map.get(k) as never, del: async (k) => void map.delete(k), list: async () => new Map(map) as never };
+  return { map, claim: async (k, v) => claimable(map.get(k) as never, v) && !!map.set(k, v), get: async (k) => map.get(k) as never, del: async (k) => void map.delete(k), list: async () => new Map(map) as never };
 };
 
 const env = {};
@@ -74,6 +74,18 @@ describe("worker room", () => {
 
     await onMessage(g, JSON.stringify({ t: "code-get", code: "ABCD2345" }), all, c, env);
     expect(g.got.at(-1)).toEqual({ t: "code", code: "ABCD2345", token: null });
+  });
+
+  it("another socket cannot overwrite a live code", async () => {
+    const { socks, all } = room(3);
+    const c = codes();
+    const [o, x, g] = socks;
+    await onMessage(o, JSON.stringify({ t: "join", room: "r", peer: "o" }), all, c, env);
+    await onMessage(x, JSON.stringify({ t: "join", room: "r", peer: "x" }), all, c, env);
+    await onMessage(o, JSON.stringify({ t: "code-put", code: "ABCD2345", token: "tok" }), all, c, env);
+    await onMessage(x, JSON.stringify({ t: "code-put", code: "ABCD2345", token: "evil" }), all, c, env);
+    await onMessage(g, JSON.stringify({ t: "code-get", code: "ABCD2345" }), all, c, env);
+    expect(g.got.at(-1)).toEqual({ t: "code", code: "ABCD2345", token: "tok" });
   });
 
   it("tells the others when a socket closes", async () => {

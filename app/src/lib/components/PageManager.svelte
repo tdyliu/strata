@@ -336,7 +336,7 @@
             {/each}
           </div>
           {#if ondarkpages}
-            <label class="check"><input type="checkbox" checked={darkPages} onchange={(e) => ondarkpages(e.currentTarget.checked)} />Adjust for dark theme</label>
+            <label class="option"><input type="checkbox" checked={darkPages} onchange={(e) => ondarkpages(e.currentTarget.checked)} />Adjust for dark theme</label>
             <p class="hint">In dark theme, None pages turn dark and their ink turns light. Other papers stay as they are.</p>
           {/if}
         </fieldset>
@@ -413,7 +413,7 @@
   }
   header nav button[aria-pressed="true"] {
     color: var(--graphite);
-    font-weight: 600;
+    font-weight: 500;
     box-shadow: inset 0 -2px 0 var(--strata);
   }
   button {
@@ -489,7 +489,7 @@
   }
   .current .num {
     color: var(--graphite);
-    font-weight: 600;
+    font-weight: 500;
   }
   .thumb[aria-pressed="true"] {
     outline: 3px solid var(--strata);
@@ -521,8 +521,8 @@
   }
   .check {
     position: absolute;
-    top: -6px;
-    right: -6px;
+    top: 4px; /* inside the tile: the scrolling list clipped a circle hanging over the edge */
+    right: 4px;
     width: 32px;
     height: 32px;
     display: grid;
@@ -604,7 +604,7 @@
   .seg button[aria-pressed="true"] {
     border-color: var(--strata);
     box-shadow: inset 0 0 0 1px var(--strata);
-    font-weight: 600;
+    font-weight: 500;
   }
   .custom {
     display: flex;
@@ -672,7 +672,7 @@
     border-radius: 50%;
     display: block;
   }
-  .check {
+  .option {
     display: flex;
     align-items: center;
     gap: 8px;

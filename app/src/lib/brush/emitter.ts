@@ -40,6 +40,11 @@ export function isRibbon(def: BrushDef): boolean {
 }
 
 /** Turns raw input points into stamps: stabilizer → spacing → dynamics → jitter/scatter → taper. */
+/** Device setting: curve between pen samples, so a fast arc isn't drawn as a polygon. Costs a few more stamps. */
+export const emitterOptions = { smooth: true };
+/** Longest straight piece a smoothed segment is cut into, in px. */
+const SMOOTH_STEP = 1.5;
+
 export class StampEmitter {
   /** Stamps are capsule nodes (see isRibbon). */
   readonly ribbon: boolean;
@@ -89,8 +94,33 @@ export class StampEmitter {
     this.rng.skip(skip * RNG_PER_STAMP);
   }
 
+  // The two inputs before the last, for the curve's tangent.
+  private prev: number[] | null = null;
+
   add(x: number, y: number, p: number, tiltX: number, tiltY: number, t: number): void {
     if (this.finished) return;
+    const [x1, y1, p1, tx1, ty1, t1] = this.raw, b = this.prev;
+    const d = Math.hypot(x - x1, y - y1);
+    const n = emitterOptions.smooth && b && this.started ? Math.min(Math.floor(d / SMOOTH_STEP), 16) : 0;
+    if (b && n > 1) {
+      // Hermite from the last input to this one: the tangent there is centred (it knows both
+      // neighbours), the tangent here looks back. Nothing waits for the next sample, so no lag.
+      const m1x = (x - b[0]) / 2, m1y = (y - b[1]) / 2, m2x = x - x1, m2y = y - y1;
+      for (let i = 1; i < n; i++) {
+        const u = i / n, u2 = u * u, u3 = u2 * u;
+        const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = 3 * u2 - 2 * u3, h11 = u3 - u2;
+        this.addPoint(
+          h00 * x1 + h10 * m1x + h01 * x + h11 * m2x,
+          h00 * y1 + h10 * m1y + h01 * y + h11 * m2y,
+          lerp(p1, p, u), lerp(tx1, tiltX, u), lerp(ty1, tiltY, u), lerp(t1, t, u),
+        );
+      }
+    }
+    if (this.started) this.prev = [x1, y1]; // the real input, not the last in-between point
+    this.addPoint(x, y, p, tiltX, tiltY, t);
+  }
+
+  private addPoint(x: number, y: number, p: number, tiltX: number, tiltY: number, t: number): void {
     const [px, py, , , , pt] = this.raw;
     const vel = this.started ? Math.min(1, Math.hypot(x - px, y - py) / Math.max(t - pt, 1) / 2) : 0;
     this.raw = [x, y, p, tiltX, tiltY, t];
@@ -147,6 +177,7 @@ export class StampEmitter {
     c.bbox = this.bbox.slice();
     c.dist = this.dist.slice();
     c.raw = this.raw.slice();
+    c.prev = this.prev?.slice() ?? null;
     c.rng = this.rng.clone();
     return c;
   }

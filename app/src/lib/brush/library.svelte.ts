@@ -40,7 +40,7 @@ const webIO: LibIO = {
 };
 
 const QUICK = ["pencil-hb", "fineliner", "ballpoint", "marker", "highlighter", "eraser"].map((s) => `strata.${s}`);
-const MAX_QUICK = 6;
+const MAX_QUICK = 12;
 const SAVE_MS = 500;
 
 export class BrushLibrary {
@@ -51,6 +51,8 @@ export class BrushLibrary {
   quick: string[] = $state([]);
   /** Built-in ids already offered, so a removed built-in is not re-added and new ones in later versions are. */
   private seen: string[] = [];
+  /** Each brush's own ink, by brush id (a highlighter stays yellow when the pen goes back to black). */
+  colors: Record<string, string> = $state({});
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The library file exists but couldn't be read or parsed: this session never writes over it. */
   readOnly = false;
@@ -79,6 +81,7 @@ export class BrushLibrary {
     }
     const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const sets = parseSets(o.sets);
+    this.colors = o.colors && typeof o.colors === "object" ? Object.fromEntries(Object.entries(o.colors as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string")) : {};
     this.seen = Array.isArray(o.seen) ? o.seen.filter((x): x is string => typeof x === "string") : [];
     const fresh = this.seen.length === 0;
     for (const bs of brushSets()) {
@@ -96,6 +99,13 @@ export class BrushLibrary {
     this.quick = quick.filter((id): id is string => typeof id === "string" && ids.has(id)).slice(0, MAX_QUICK);
     this.active = typeof o.active === "string" && ids.has(o.active) ? o.active : (this.quick[0] ?? [...ids][0] ?? "");
     if (fresh) this.save();
+  }
+
+  /** Remembers the ink a brush was last used with. */
+  setColor(id: string, color: string) {
+    if (!id || this.colors[id] === color) return;
+    this.colors = { ...this.colors, [id]: color };
+    this.save();
   }
 
   find(id: string): LibBrush | undefined {
@@ -202,7 +212,7 @@ export class BrushLibrary {
 
   private write() {
     if (this.readOnly) return;
-    const json = JSON.stringify({ v: 1, sets: $state.snapshot(this.sets), active: this.active, quick: this.quick, seen: this.seen });
+    const json = JSON.stringify({ v: 1, sets: $state.snapshot(this.sets), active: this.active, quick: this.quick, seen: this.seen, colors: this.colors });
     this.pending = this.pending.then(() => this.io.save(json)).catch((e) => console.error("brush library save failed", e));
   }
 

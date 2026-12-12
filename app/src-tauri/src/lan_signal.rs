@@ -14,6 +14,8 @@ use tungstenite::{Message, accept};
 
 pub const ROOM_LIMIT: usize = 16;
 const CODE_TTL: Duration = Duration::from_secs(24 * 3600);
+/// Invite codes one connection may hold at once.
+const MAX_CODES: usize = 16;
 const TICK: Duration = Duration::from_millis(30);
 
 #[derive(Default)]
@@ -129,6 +131,15 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, stop: Arc<AtomicBool>, id:
                         else {
                             continue;
                         };
+                        let held = st.codes.get(code).map(|c| (c.1, c.2.elapsed()));
+                        if matches!(held, Some((o, age)) if o != id && age <= CODE_TTL) {
+                            continue; // another connection's live code
+                        }
+                        if held.is_none_or(|(o, _)| o != id)
+                            && st.codes.values().filter(|c| c.1 == id).count() >= MAX_CODES
+                        {
+                            continue;
+                        }
                         st.codes
                             .insert(code.to_string(), (token.to_string(), id, Instant::now()));
                     }
@@ -298,6 +309,18 @@ mod tests {
         );
         let mut g = client(s.port);
         std::thread::sleep(Duration::from_millis(100));
+        send(&mut g, json!({"t": "code-get", "code": "ABCD2345"}));
+        assert_eq!(
+            recv(&mut g),
+            json!({"t": "code", "code": "ABCD2345", "token": "tok"})
+        );
+        // another connection cannot take over a live code
+        send(&mut g, json!({"t": "join", "room": "r2", "peer": "g"}));
+        recv(&mut g);
+        send(
+            &mut g,
+            json!({"t": "code-put", "code": "ABCD2345", "token": "evil"}),
+        );
         send(&mut g, json!({"t": "code-get", "code": "ABCD2345"}));
         assert_eq!(
             recv(&mut g),

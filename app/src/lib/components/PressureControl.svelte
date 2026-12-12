@@ -17,15 +17,18 @@
     spec,
     onchange,
     listen,
+    inline = false,
   }: {
     spec: PressureSpec;
     onchange: (spec: PressureSpec) => void;
     /** Subscribe to raw pen pressure while the panel is open (null unsubscribes). */
     listen: (fn: ((p: number) => void) | null) => void;
+    /** Laid out in place (in Settings): always open, no toggle button. */
+    inline?: boolean;
   } = $props();
 
   const DEFAULT_K = DEFAULT_PRESSURE.kind === "exp" ? DEFAULT_PRESSURE.k : 2;
-  let open = $state(false);
+  let open = $state(untrack(() => inline));
   let calibrating = $state(false);
   let live: number | null = $state(null);
   /** Remember the simple setting so switching modes back and forth doesn't lose it. */
@@ -76,7 +79,11 @@
   });
 </script>
 
-<div class="pressure">
+<!-- The panel stays open while drawing on the page (the live dot follows the pen); any other tap closes it. -->
+<svelte:window onpointerdown={(e) => open && !inline && !calibrating && !(e.target as Element).closest?.(".pressure, canvas") && (open = false)} />
+
+<div class="pressure" class:inline>
+  {#if !inline}
   <button
     class="tool"
     aria-label="Pressure response"
@@ -90,16 +97,25 @@
       <path d={curvePath(spec, 26, 3, 24)} />
     </svg>
   </button>
+  {/if}
 
   {#if open}
     <section id="pressure-panel" class="panel" aria-label="Pressure response">
-      <h2>Pressure response</h2>
+      {#if !inline}<h2>Pressure response</h2>{/if}
       <div class="modes" role="group" aria-label="Editing mode">
         <button aria-pressed={spec.kind === "exp"} onclick={() => mode("exp")}>Simple</button>
         <button aria-pressed={spec.kind === "points"} onclick={() => mode("points")}>Custom</button>
       </div>
 
-      {#if spec.kind === "exp"}
+      {#if calibrating}
+        <Calibrate
+          oncancel={() => (calibrating = false)}
+          onuse={(points) => {
+            setPoints(points);
+            calibrating = false;
+          }}
+        />
+      {:else if spec.kind === "exp"}
         <svg class="plot" viewBox="0 0 132 132" aria-hidden="true">
           <rect x="0.5" y="0.5" width="131" height="131" rx="8" />
           <path class="linear" d="M8 124L124 8" />
@@ -119,15 +135,10 @@
         />
         <div class="ends" aria-hidden="true"><span>Firmer</span><span>Softer</span></div>
         <p>Softer reaches full width and darkness with a lighter hand. Try it on the page while this stays open.</p>
-        <button class="wide" disabled={spec.k === DEFAULT_K} onclick={() => setK(DEFAULT_K)}>Reset to default</button>
-      {:else if calibrating}
-        <Calibrate
-          oncancel={() => (calibrating = false)}
-          onuse={(points) => {
-            setPoints(points);
-            calibrating = false;
-          }}
-        />
+        <div class="row">
+          <button class="wide" onclick={() => (calibrating = true)}>Set from my writing</button>
+          <button class="wide" disabled={spec.k === DEFAULT_K} onclick={() => setK(DEFAULT_K)}>Reset</button>
+        </div>
       {:else}
         <CurveEditor points={spec.points} {live} onchange={setPoints} />
         <p>Tap empty space to add a point, drag to reshape, double-tap a point to remove it. The dot shows your pen as you draw.</p>
@@ -199,10 +210,27 @@
     border: 1px solid var(--rule);
     box-shadow: var(--shadow);
   }
+  /* In Settings: part of the page, not a floating panel. */
+  .inline {
+    padding-top: 0;
+    border-top: 0;
+    justify-items: stretch;
+  }
+  .inline .panel {
+    position: static;
+    translate: none;
+    width: auto;
+    max-height: none;
+    padding: 4px 6px;
+    background: none;
+    backdrop-filter: none;
+    border: 0;
+    box-shadow: none;
+  }
   h2 {
     margin: 0;
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
   }
   .modes {
     display: flex;
@@ -223,7 +251,7 @@
   .modes button[aria-pressed="true"] {
     background: var(--surface);
     color: var(--graphite);
-    font-weight: 600;
+    font-weight: 500;
   }
   .plot {
     width: 132px;

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Strata",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "identifier": "app.strata.notes",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -14,7 +14,8 @@
       {
         "title": "Strata",
         "width": 1280,
-        "height": 832
+        "height": 832,
+        "visible": false
       }
     ],
     "security": {

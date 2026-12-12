@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile, type PressureSpec } from "../ink/pressure";
 import fixture from "./__fixtures__/legacy-stamps.json";
 import { LEGACY } from "./defaults";
-import { STAMP_STRIDE, emitAll } from "./emitter";
+import { STAMP_STRIDE, emitAll, emitterOptions } from "./emitter";
+
+// The fixture pins the emitter itself; curve smoothing is a device setting layered on top.
+beforeAll(() => void (emitterOptions.smooth = false));
+afterAll(() => void (emitterOptions.smooth = true));
 
 /** v0.3 shader coverage: max over discs of clamp(r - d + 0.5) × alpha. Stamps are [x, y, r, a]. */
 function discCov(st: number[], x: number, y: number): number {

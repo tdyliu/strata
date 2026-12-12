@@ -2,6 +2,12 @@
   import "@fontsource-variable/atkinson-hyperlegible-next";
   import { onMount, tick, untrack } from "svelte";
   import { compareBackends, dropWebGpu, gpuStatus, prepareGpu } from "$lib/ink/gpu/pick";
+  import { emitterOptions } from "$lib/brush/emitter";
+  import Tour from "$lib/components/Tour.svelte";
+  import { fit } from "$lib/components/fit";
+  import BrushIcon from "$lib/components/BrushIcon.svelte";
+  import { brushKind, kindColor } from "$lib/brush/kind";
+  import type { BrushDef } from "$lib/brush/def";
   import BrushSample from "$lib/components/BrushSample.svelte";
   import BrushPicker from "$lib/components/BrushPicker.svelte";
   import LayersPanel from "$lib/components/LayersPanel.svelte";
@@ -11,7 +17,7 @@
   import { clipboardImages, insertImages } from "$lib/items/insert";
   import ShortcutsPanel from "$lib/components/ShortcutsPanel.svelte";
   import { ColorStore, INKS } from "$lib/color.svelte";
-  import { RAIL_MAX, RAIL_MIN, RAIL_SCALE, endPreview, holdZoom, liveSizes, previewSize } from "$lib/doc/library.svelte";
+  import { RAIL_MAX, RAIL_MIN, RAIL_SCALE, RAIL_WIDE, RAIL_WIDE_SCALE, endPreview, holdZoom, liveSizes, previewSize } from "$lib/doc/library.svelte";
   import Welcome from "$lib/components/Welcome.svelte";
   import Settings from "$lib/components/Settings.svelte";
   import ColorPicker from "$lib/components/ColorPicker.svelte";
@@ -21,7 +27,6 @@
   import BrushEditor from "$lib/components/BrushEditor.svelte";
   import { precise } from "$lib/components/precise";
   import { setImageQuality } from "$lib/brush/quality";
-  import PressureControl from "$lib/components/PressureControl.svelte";
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
   import PasswordDialog from "$lib/components/PasswordDialog.svelte";
@@ -48,7 +53,8 @@
   import { startSync } from "$lib/doc/sync.svelte";
   import { Tabs, type Tab } from "$lib/doc/tabs.svelte";
   import { loadCollab } from "$lib/collab/load";
-  import { loadCollabPrefs, PAGES_BASE } from "$lib/collab/settings";
+  import { loadCollabPrefs, PAGES_BASE, signalingUrls } from "$lib/collab/settings";
+  import JoinDialog from "$lib/components/JoinDialog.svelte";
   import { deviceLabel } from "$lib/doc/manifest";
   import type { CollabStore } from "$lib/collab";
   import ShareSheet from "$lib/components/ShareSheet.svelte";
@@ -62,6 +68,7 @@
   import { InkEngine, brushTool, type EngineState } from "$lib/ink/engine";
   import { places } from "$lib/doc/places";
   import { theme } from "$lib/theme/apply.svelte";
+  import { flipInk, hsl } from "$lib/ink/flip";
 
   const PRESSURE_KEY = "strata.pressure";
 
@@ -88,7 +95,9 @@
 
   let canvas = $state<HTMLCanvasElement>()!; // replaced when the drawing backend changes
   let engine: InkEngine | undefined = $state();
-  let s: EngineState | undefined = $state();
+  // raw: the engine hands over a fresh object each change. A deep $state would wrap its nested objects
+  // (pressure, view, layers) in new proxies every time, so everything reading them reran every frame.
+  let s: EngineState | undefined = $state.raw();
   let showSignature = $state(false);
   /** Some page shows a PDF: offer text selection, signing and redaction. */
   const hasPdf = $derived((void s?.pages, !!engine?.pages.some((p) => readBg(p.y)?.kind === "pdf")));
@@ -178,6 +187,27 @@
     g.onDoc = (d) => tabs.replaceDoc(t, d);
   }
 
+  let joinAsk = $state(false);
+  /** The Join box: a link (web or strata://) carries the invite; a code is looked up on the signaling service. */
+  async function joinFrom(text: string): Promise<string | null> {
+    const t = text.trim();
+    const m = await loadCollab();
+    if (!m) return "Collaboration is turned off. Turn it on in Settings, under Sync.";
+    const hash = t.indexOf("join#");
+    let token = hash >= 0 ? t.slice(hash + 5) : null;
+    if (!token) {
+      const code = t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (code.length !== 8) return "That isn't a link or an 8-character code.";
+      const c = new m.SignalClient(signalingUrls(loadCollabPrefs()));
+      token = await c.getCode(code, 6000);
+      c.close();
+      if (!token)
+        return "No note is shared with that code right now. Codes work while the note is open on the sharing device, and need the signaling server set in Settings, under Sync. A link works without it on the same Wi-Fi.";
+    }
+    await joinLink(token);
+    return null;
+  }
+
   /** `strata://join#<invite>`: the shared note opens in a guest tab next to the user's own. */
   async function joinLink(token: string) {
     const m = await loadCollab();
@@ -231,6 +261,61 @@
   /** The floating tool wheel's centre, in window pixels. */
   let wheel = $state<{ x: number; y: number; keyboard?: boolean } | null>(null);
   let lastPointer: { x: number; y: number } | null = null;
+  /** A brush's own ink: the one it was last used with, else its kind's (highlighters start yellow), else the current ink. */
+  const slotColor = (b: { id: string; base: string | null; def: BrushDef }) => brushes.colors[b.id] ?? kindColor(brushKind(b.def, b.base ?? undefined)) ?? s?.color ?? "#22282A";
+  // Each brush keeps its colour: picking a brush brings its ink back, and changing the ink is remembered for that brush.
+  const inkNow = $derived(s?.color);
+  const ready = $derived(!!s); // once the engine is up: its first ink must not overwrite the brush's
+  $effect(() => {
+    const id = brushes.active;
+    if (!ready) return;
+    const b = untrack(() => brushes.find(id));
+    if (!b || !engine) return;
+    const c = untrack(() => slotColor(b));
+    if (c !== untrack(() => s?.color)) engine.set({ color: c });
+  });
+  $effect(() => {
+    const c = inkNow;
+    if (c && ready) untrack(() => brushes.setColor(brushes.active, c));
+  });
+  /** What one finger does right now (Automatic draws until a pen has been used on this device). */
+  const fingersDraw = $derived(library.prefs.finger === "draw" || (library.prefs.finger === "auto" && !library.prefs.penSeen));
+  /** "near": while drawing, only the controls the pen comes close to fade. */
+  let chromeEl: HTMLDivElement | undefined = $state();
+  const NEAR = 120; // px from a group's edge
+  $effect(() => {
+    if (!s?.drawing || library.prefs.dim !== "near" || !chromeEl) return;
+    const groups = [...chromeEl.children] as HTMLElement[];
+    const rects = groups.map((g) => g.getBoundingClientRect());
+    const move = (e: PointerEvent) => {
+      groups.forEach((g, i) => {
+        const r = rects[i];
+        const dx = Math.max(r.left - e.clientX, 0, e.clientX - r.right);
+        const dy = Math.max(r.top - e.clientY, 0, e.clientY - r.bottom);
+        g.classList.toggle("near", Math.hypot(dx, dy) < NEAR);
+      });
+    };
+    window.addEventListener("pointermove", move, true);
+    return () => {
+      window.removeEventListener("pointermove", move, true);
+      groups.forEach((g) => g.classList.remove("near"));
+    };
+  });
+  /** A pen is hovering over the page (the ring's position is set straight on its element). */
+  let penIn = $state(false);
+  let ringEl: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    emitterOptions.smooth = library.prefs.smoothInk;
+  });
+  const penRing = $derived(library.prefs.penRing && !!s && brushTool(s.tool) && s.tool !== "eraser" && !s.drawing);
+  /** Moves the ring from the event itself: no reactive update, no layout, and to where the pen is headed. */
+  function placeRing(e: PointerEvent) {
+    if (e.pointerType !== "pen") return;
+    if (e.buttons !== 0) return void (penIn = false);
+    const p = e.getPredictedEvents?.().at(-1) ?? e;
+    if (ringEl) ringEl.style.transform = `translate(${p.clientX}px, ${p.clientY}px) translate(-50%, -50%)`;
+    if (!penIn) penIn = true;
+  }
   const openWheel = (x: number, y: number, keyboard = false) => {
     showBrushes = showLayers = showColors = showInsert = false;
     wheel = { x, y, keyboard };
@@ -240,6 +325,20 @@
   /** Interface size for every control (not the ink), and the toolbar's own size on top. */
   const uiScale = $derived(liveSizes.ui ?? library.prefs.uiScale ?? 1);
   const railScale = $derived(liveSizes.rail ?? library.prefs.rail.scale ?? RAIL_SCALE);
+  /** Auto-hide: the toolbar folds to its current brush, opens on a tap, and folds again 4 s after it was last touched or when writing starts. */
+  let railPeek = $state(false);
+  let peekTimer = 0;
+  const railFolded = $derived(rail.collapsed || (library.prefs.railAuto && !railPeek));
+  function peek() {
+    railPeek = true;
+    clearTimeout(peekTimer);
+    peekTimer = window.setTimeout(() => (railPeek = false), 4000);
+  }
+  $effect(() => {
+    if (s?.drawing) untrack(() => (railPeek = false));
+  });
+  /** A wide toolbar adds a column: more pinned brushes and a full palette of colours. */
+  const railWide = $derived(railScale >= RAIL_WIDE);
   const clampRail = (v: number) => Math.round(Math.min(RAIL_MAX, Math.max(RAIL_MIN, v)) * 100) / 100;
 
   /** Drag the tab on the rail's outer edge: away from the window edge grows it, towards shrinks it. */
@@ -257,7 +356,7 @@
       previewSize("rail", sizeAt(ev));
     };
     const up = (ev: PointerEvent) => {
-      const v = sizeAt(ev);
+      const v = sizeAt(ev) >= RAIL_WIDE ? RAIL_WIDE_SCALE : RAIL_SCALE; // two widths, standard and wide
       if (v !== start) setRail({ scale: v });
       endPreview("rail");
       el.removeEventListener("pointermove", move);
@@ -272,7 +371,7 @@
     const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
     if (!d) return;
     e.preventDefault();
-    setRail({ scale: clampRail(railScale + d * 0.05) });
+    setRail({ scale: d > 0 ? RAIL_WIDE_SCALE : RAIL_SCALE });
   }
   const setRail = (patch: Partial<typeof rail>) => library.setPref("rail", { ...rail, ...patch });
   /** The pinned wheel sits in the corner away from the rail. */
@@ -308,10 +407,18 @@
   let editing = $state<string | null>(null);
   /** The rail: quick slots, plus the active brush when it is not one of them, so it stays one tap from the picker. */
   const slots = $derived(
-    (brushes.quick.includes(brushes.active) ? brushes.quick : [...brushes.quick, brushes.active])
+    ((q) => (q.includes(brushes.active) ? q : [...q, brushes.active]))(brushes.quick.slice(0, railWide ? 12 : 6))
       .map((id) => brushes.find(id))
       .filter((b) => b !== undefined),
   );
+  /** The size dot shows the ink as the page does, and flips its lightness where it would vanish against the toolbar. */
+  /** Ink as the page shows it: dark pages flip dark ink to light. */
+  const onPage = (c: string) => (theme.dark && library.prefs.darkPages ? flipInk(c) : c);
+  const dotInk = $derived.by(() => {
+    const c = s ? (theme.dark && library.prefs.darkPages ? flipInk(s.color) : s.color) : "#000000";
+    const l = hsl(c)[2];
+    return (theme.dark ? l < 0.45 : l > 0.8) ? flipInk(c) : c;
+  });
   const sizeRange = $derived(brushes.def?.size ?? { min: 1, max: 40, default: 4 });
   const clampSize = (v: number) => Math.min(sizeRange.max, Math.max(sizeRange.min, v));
 
@@ -371,7 +478,7 @@
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
     syncCacheCap();
-    engine?.set({ penButton: library.prefs.penButton, maxFps: library.prefs.fps, overview: library.prefs.overview, fingerMode: library.prefs.finger, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
+    engine?.set({ penButton: library.prefs.penButton, maxFps: library.prefs.fps, overview: library.prefs.overview, fingerMode: library.prefs.finger, fingerHold: library.prefs.fingerHold, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
   });
   // Pen-down on the page closes the picker.
   $effect(() => {
@@ -505,6 +612,7 @@
       { id: "next-page", label: "Next page", keys: ["PageDown"], when: canvas, run: () => engine!.goToPage(engine!.state.page + 1) },
       { id: "prev-page", label: "Previous page", keys: ["PageUp"], when: canvas, run: () => engine!.goToPage(engine!.state.page - 1) },
       { id: "new-note", label: "New note", keys: ["Ctrl+N"], run: () => (tabs.newNote(), (showLibrary = false)) },
+      { id: "join", label: "Join a shared note…", keys: [], run: () => (joinAsk = true) },
       {
         id: "new-note-other",
         label: library.prefs.newKind === "canvas" ? "New Pages note" : "New Canvas note",
@@ -563,6 +671,10 @@
         window.dispatchEvent(new CustomEvent("strata-gpu"));
         void swapCanvas();
       };
+      // "Draw until a pen is used": a pen seen once on this device counts from then on, so a note
+      // opened later doesn't take a finger as ink before the pen touches it again.
+      engine.penSeen = library.prefs.penSeen;
+      engine.onPenSeen = () => library.setPref("penSeen", true);
       engine.allow = (t) => can(t === "eraser" ? "eraser" : brushTool(t) ? "pen" : (t as ToolId));
       if (solo) {
         attachGuest(solo, "Shared note");
@@ -586,7 +698,7 @@
     if (engine) {
       engine.onHold = (x, y) => {
         const r = canvas.getBoundingClientRect();
-        if (library.prefs.wheelHold) openWheel(x + r.left, y + r.top);
+        openWheel(x + r.left, y + r.top); // only when the finger-hold setting is "wheel"
       };
     }
     const onContext = (e: MouseEvent) => {
@@ -597,18 +709,40 @@
     const onHover = (e: PointerEvent) => {
       lastPointer = { x: e.clientX, y: e.clientY };
       if (e.pointerType !== "pen") return;
+      if (!rawHover) placeRing(e);
+      if (!library.prefs.penSeen) {
+        library.setPref("penSeen", true); // a hovering pen counts too
+        if (engine) engine.penSeen = true;
+      }
       if (hoverPress(penButtons, e)) {
         if (!library.prefs.hoverButtonSeen) library.setPref("hoverButtonSeen", true);
-        if (library.prefs.wheelPenHover) openWheel(e.clientX, e.clientY);
+        if (wheel) wheel = null; // a second press closes it
+        else if (library.prefs.wheelPenHover) openWheel(e.clientX, e.clientY);
       }
       penButtons = e.buttons;
     };
+    const offPen = () => (penIn = false);
+    // Android: MainActivity reports the S Pen's side button pressed while hovering (the page can't see it).
+    const onPenButton = (e: Event) => {
+      const { x, y } = (e as CustomEvent<{ x: number; y: number }>).detail;
+      if (wheel) wheel = null; // a second click closes it
+      else if (library.prefs.wheelPenHover) openWheel(x, y);
+    };
+    window.addEventListener("strata-pen-button", onPenButton);
+    // pointerrawupdate arrives as the input does, ahead of the frame-aligned pointermove.
+    const rawHover = "onpointerrawupdate" in window;
     attachCanvas = (c) => {
       c.addEventListener("contextmenu", onContext);
       c.addEventListener("pointermove", onHover);
+      if (rawHover) c.addEventListener("pointerrawupdate" as "pointermove", placeRing);
+      c.addEventListener("pointerdown", offPen);
+      c.addEventListener("pointerleave", offPen);
       return () => {
         c.removeEventListener("contextmenu", onContext);
         c.removeEventListener("pointermove", onHover);
+        if (rawHover) c.removeEventListener("pointerrawupdate" as "pointermove", placeRing);
+        c.removeEventListener("pointerdown", offPen);
+        c.removeEventListener("pointerleave", offPen);
       };
     };
     detachCanvas = attachCanvas(canvas);
@@ -640,6 +774,7 @@
       unregister();
       detachCanvas();
       window.removeEventListener("strata-intent", takeIntents);
+      window.removeEventListener("strata-pen-button", onPenButton);
       unlisten?.then((f) => f());
       unclose?.then((f) => f());
       stopUpdates?.();
@@ -660,15 +795,21 @@
     data-testid="canvas"
     ondragover={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}
     ondrop={onDrop}
+    class:pen-hover={penRing && penIn}
+    class:behind={showLibrary}
   ></canvas>
 {/key}
+{#if penRing && s}
+  <!-- The hovering pen shows the brush's full-pressure width at this zoom. -->
+  <div class="pen-ring" bind:this={ringEl} hidden={!penIn} style:--d="{Math.max(s.size * s.view.scale, 3)}px"></div>
+{/if}
 {#if presence && engine && s}
   <div class="cursors">
     <CollabCursors {presence} {engine} view={s.view} />
   </div>
 {/if}
 
-<div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>
+<div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={RAIL_SCALE} style:--rail-extra={railWide ? "52px" : "0px"}>
 <CloseDialog {tabs} />
 <PasswordDialog {tabs} />
 <PdfSaveDialog ask={tabs.pdfAsk} />
@@ -694,6 +835,14 @@
   <ShortcutsPanel onclose={() => (showShortcuts = false)} />
 {/if}
 
+{#if s && tabs.active && !showLibrary && !library.prefs.toured && !navigator.webdriver}
+  <Tour ondone={() => library.setPref("toured", true)} />
+{/if}
+
+{#if joinAsk}
+  <JoinDialog onjoin={joinFrom} onclose={() => (joinAsk = false)} />
+{/if}
+
 {#if showLibrary}
   <Library
     store={library}
@@ -701,6 +850,7 @@
     onopen={openNotes}
     onnew={(folder, kind) => ((showLibrary = false), tabs.newNote(folder, kind))}
     onback={tabs.list.length ? () => (showLibrary = false) : undefined}
+    onjoin={solo ? undefined : () => (joinAsk = true)}
     onshortcuts={() => (showShortcuts = true)}
   />
 {/if}
@@ -721,7 +871,7 @@
 {/if}
 
 {#if s && engine}
-  <div class="chrome" class:drawing={s.drawing}>
+  <div class="chrome dim-{library.prefs.dim}" class:drawing={s.drawing} bind:this={chromeEl}>
     {#if !solo}<TabStrip {tabs} onhome={home} />{/if}
     {#if guest}
       <div class="guest" role="status">
@@ -736,15 +886,15 @@
         {#if guest.invite?.save && guest.state === "live"}<button onclick={saveGuestCopy}>Save a copy</button>{/if}
       </div>
     {/if}
-    <nav class="rail" class:collapsed={rail.collapsed} data-edge={rail.edge} aria-label="Tools">
-      {#if rail.collapsed}
+    <nav class="rail" class:wide={railWide} class:collapsed={railFolded} hidden={library.prefs.railHidden} data-edge={rail.edge} aria-label="Tools" onpointerdown={() => railPeek && peek()}>
+      {#if railFolded}
         {@const b = brushes.find(brushes.active)}
         {#if b && can("pen")}
           <button class="tool" aria-pressed={brushTool(s.tool)} aria-label={b.def.name} title={b.def.name} onclick={() => tapSlot(b.id)}>
-            <BrushSample def={b.def} color={s.color} size={s.size} pressure={s.pressure} />
+            <BrushIcon kind={brushKind(b.def, b.base ?? undefined)} color={onPage(s.color)} active={brushTool(s.tool)} />
           </button>
         {/if}
-        <button class="tool chev" aria-label="Expand the toolbar" title="Expand the toolbar" onclick={() => setRail({ collapsed: false })}>
+        <button class="tool chev" aria-label="Expand the toolbar" title="Expand the toolbar" onclick={() => (library.prefs.railAuto ? peek() : setRail({ collapsed: false }))}>
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         </button>
       {:else}
@@ -758,7 +908,7 @@
             title={brushes.active === b.id ? `${b.def.name}: tap again for all brushes` : b.def.name}
             onclick={() => tapSlot(b.id)}
           >
-            <BrushSample def={b.def} color={s.color} size={s.size} pressure={s.pressure} />
+            <BrushIcon kind={brushKind(b.def, b.base ?? undefined)} color={onPage(brushes.active === b.id ? s.color : slotColor(b))} active={brushes.active === b.id && brushTool(s.tool)} />
           </button>
         {/each}
         {#if can("lasso")}
@@ -827,7 +977,19 @@
       </div>
 
       <div class="swatches" role="group" aria-label="Ink colour">
-        {#each INKS as [hex, name] (hex)}
+        <button
+          class="swatch more current"
+          style:--ink={s.color}
+          aria-pressed={!INKS.some(([h]) => h === s?.color)}
+          aria-expanded={showColors}
+          aria-label="Current ink, more colours"
+          title="Current ink: tap for more colours"
+          onclick={() => {
+            showColors = !showColors;
+            showBrushes = showLayers = false;
+          }}
+        ></button>
+        {#each railWide ? [...INKS, ...colors.wheelPalette().colors.filter((c) => !INKS.some(([h]) => h === c)).slice(0, 6).map((c) => [c, c] as const)] : INKS as [hex, name] (hex)}
           <button
             class="swatch"
             style:--ink={hex}
@@ -837,22 +999,15 @@
             onclick={() => engine?.set({ color: hex })}
           ></button>
         {/each}
-        <button
-          class="swatch more"
-          style:--ink={s.color}
-          aria-pressed={!INKS.some(([h]) => h === s?.color)}
-          aria-expanded={showColors}
-          aria-label="More colours"
-          title="More colours"
-          onclick={() => {
-            showColors = !showColors;
-            showBrushes = showLayers = false;
-          }}
-        ></button>
       </div>
 
       <div class="sliders">
-        <span class="dot" style:--d="{Math.min(s.size, 28)}px" style:--ink={s.color} style:opacity={s.opacity}></span>
+        <span
+          class="dot"
+          style:--d="{Math.min((s.size * s.view.scale) / (uiScale * RAIL_SCALE), 28)}px"
+          style:--ink={dotInk}
+          style:--a={s.opacity}
+        ></span>
         <input
           type="range"
           use:precise
@@ -862,6 +1017,7 @@
           value={s.size}
           aria-label="Brush size"
           title="Size"
+          style:--p="{((s.size - sizeRange.min) / (sizeRange.max - sizeRange.min || 1)) * 100}%"
           oninput={(e) => engine?.set({ size: +e.currentTarget.value })}
         />
         <input
@@ -874,8 +1030,11 @@
           aria-label="Opacity"
           aria-valuetext="{Math.round(s.opacity * 100)}%"
           title="Opacity {Math.round(s.opacity * 100)}%"
+          style:--p="{((Math.round(s.opacity * 100) - 5) / 95) * 100}%"
           oninput={(e) => engine?.set({ opacity: +e.currentTarget.value / 100 })}
         />
+        <svg class="glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="5" cy="11" r="2" /><circle cx="10.5" cy="6.5" r="3.5" /></svg>
+        <svg class="glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="5.5" class="ring" /><path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" class="half" /></svg>
       </div>
 
       <button
@@ -897,7 +1056,6 @@
         {#if s.layers.length > 1}<span class="badge" aria-hidden="true">{s.layers.length}</span>{/if}
       </button>
 
-      <PressureControl spec={s.pressure} onchange={setPressure} listen={(fn) => engine && (engine.onPressure = fn)} />
 
       <div class="ends">
         <button
@@ -905,14 +1063,14 @@
           aria-label="Collapse the toolbar"
           title="Tap to collapse, drag to dock on another edge"
           onpointerdown={gripDown}
-          onclick={() => !gripMoved && setRail({ collapsed: true })}
+          onclick={() => !gripMoved && (library.prefs.railAuto ? (railPeek = false) : setRail({ collapsed: true }))}
         >
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" /></svg>
         </button>
       </div>
       {/if}
     </nav>
-    {#if !rail.collapsed}
+    {#if !railFolded && !library.prefs.railHidden}
       <div
         class="rail-size"
         data-edge={rail.edge}
@@ -932,7 +1090,7 @@
     <div class="history" role="group" aria-label="History">
       {#if collab && collab.mode === "host" && tabs.active?.kind === "note"}
         <button class="tool" aria-label="Share" title="Share" aria-expanded={sharing} onclick={() => (sharing = true)}>
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="8" cy="9" r="3" /><path d="M3 19a5 5 0 0 1 10 0" /><path d="M16 8v6M13 11h6" /></svg>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 6a3 3 0 1 1 0 6 3 3 0 1 1 0-6Z" /><path d="M3 19a5 5 0 0 1 10 0" /><path d="M16 8v6M13 11h6" /></svg>
         </button>
       {/if}
       {#if !solo}
@@ -943,9 +1101,22 @@
         aria-expanded={showSettings}
         onclick={() => (showSettings = !showSettings)}
       >
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><path d="M16 5a2 2 0 1 1 0 4 2 2 0 1 1 0-4ZM10 15a2 2 0 1 1 0 4 2 2 0 1 1 0-4Z" /></svg>
       </button>
       {/if}
+      <button
+        class="tool"
+        aria-label="Fingers draw"
+        aria-pressed={fingersDraw}
+        title={fingersDraw ? "Fingers draw: tap so they pan and zoom" : "Fingers pan and zoom: tap so they draw"}
+        onclick={() => library.setPref("finger", fingersDraw ? "navigate" : "draw")}
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5H11a5 5 0 0 1-4-2l-2.6-3.6a1.4 1.4 0 0 1 2.2-1.8L9 15" />
+          {#if fingersDraw}<path d="M2 4.5c1.5-1.5 2.5 1.5 4 0" />{/if}
+        </svg>
+      </button>
+      <span class="sep" aria-hidden="true"></span>
       <button class="tool" aria-label="Undo" title="Undo{hint('undo')}" disabled={!s.canUndo} onclick={() => engine?.undo()}>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
       </button>
@@ -959,7 +1130,7 @@
         <PresenceBar store={collab} tab={tabs.active} />
       </div>
     {/if}
-    <div class="corner">
+    <div class="corner" class:joined={!s.fitted}>
       {#if s.scrub !== null}
         <output class="view" aria-live="polite">
           {s.scrub < 0 ? `Undo ${-s.scrub}` : s.scrub > 0 ? `Redo ${s.scrub}` : "Drag left to undo, right to redo"}
@@ -1000,7 +1171,7 @@
   {#if showSignature}<SignaturePad {engine} color={s.color} onclose={() => (showSignature = false)} />{/if}
 {/if}
 
-<div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={railScale}>
+<div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={RAIL_SCALE} style:--rail-extra={railWide ? "52px" : "0px"}>
 {#if s && engine}
 
   {#if showBrushes && s}
@@ -1030,6 +1201,8 @@
         zoom={uiScale}
         corner={pinCorner}
         {sizeRange}
+        ink={dotInk}
+        {onPage}
         oneraser={toggleEraser}
         onmore={() => {
           wheel = null;
@@ -1046,6 +1219,7 @@
     <!-- Settings open over the note, opposite the toolbar, so changes show on the page as they're made. -->
     <div
       class="settings-sheet"
+      use:fit
       class:left={rail.edge === "right"}
       style:zoom={holdZoom(library.prefs.uiScale ?? 1)}
       role="dialog"
@@ -1059,7 +1233,7 @@
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </header>
-      <Settings store={library} hold={false} onshortcuts={() => ((showSettings = false), (showShortcuts = true))} onwelcome={() => ((showSettings = false), (showLibrary = true), library.setPref("welcomed", false))} />
+      <Settings store={library} hold={false} pressure={s ? { spec: s.pressure, onchange: setPressure, listen: (fn) => engine && (engine.onPressure = fn) } : undefined} onshortcuts={() => ((showSettings = false), (showShortcuts = true))} onwelcome={() => ((showSettings = false), (showLibrary = true), library.setPref("welcomed", false))} />
     </div>
   {/if}
   {#if showLayers && s}
@@ -1110,6 +1284,21 @@
 
 
 <style>
+  /* The note comes up out of the library, and sinks back when the library opens. */
+  .ink {
+    transition:
+      transform 260ms var(--ease),
+      opacity 200ms var(--ease);
+  }
+  .ink.behind {
+    transform: scale(0.97);
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ink {
+      transition: none;
+    }
+  }
   :global(:root) {
     --paper: #f6f7f4;
     --graphite: #22282a;
@@ -1124,6 +1313,10 @@
     --shade-rgb: 34 40 42;
     --strata-rgb: 31 110 120;
     --shadow: 0 6px 24px rgb(var(--shade-rgb) / 0.12);
+    /* Motion: one curve, two durations (feedback, things that enter). */
+    --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+    --t-fast: 150ms;
+    --t-enter: 220ms;
     font-family: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
     font-size: 15px;
     color: var(--graphite);
@@ -1148,10 +1341,64 @@
     touch-action: none;
   }
 
+  .ink.pen-hover {
+    cursor: none;
+  }
+  .pen-ring {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: var(--d);
+    height: var(--d);
+    will-change: transform; /* its own layer: moving it never repaints the page */
+    border-radius: 50%;
+    pointer-events: none;
+    /* Dark and light rings together read on any paper. */
+    border: 1px solid rgb(0 0 0 / 0.55);
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
+  }
+
+  /* Menus and panels open from where they are: a short fade and 4 px rise. */
+  :global([role="menu"]),
+  :global([role="dialog"]:not(.wheel)),
+  :global(.settings-sheet) {
+    animation: chrome-rise var(--t-enter) var(--ease);
+  }
+  @keyframes -global-chrome-rise {
+    from {
+      opacity: 0;
+      translate: 0 4px;
+    }
+  }
+  /* A press settles the control slightly. */
+  :global(button:active:not(:disabled)) {
+    scale: 0.96;
+  }
+  :global(button) {
+    transition: scale 100ms var(--ease);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global([role="menu"]),
+    :global([role="dialog"]),
+    :global(.settings-sheet) {
+      animation: none;
+    }
+    :global(button:active:not(:disabled)) {
+      scale: none;
+    }
+  }
+
   .chrome {
     transition: opacity 200ms;
   }
-  .chrome.drawing {
+  .chrome.dim-drawing.drawing {
+    opacity: 0.25;
+    transition-duration: 120ms;
+  }
+  .chrome > :global(*) {
+    transition: opacity 200ms;
+  }
+  .chrome.dim-near.drawing > :global(.near) {
     opacity: 0.25;
     transition-duration: 120ms;
   }
@@ -1178,14 +1425,14 @@
     flex-direction: column;
     gap: 10px;
     padding: 6px;
-    border-radius: 22px;
+    border-radius: 18px; /* tools 12 + padding 6 */
     background: var(--film);
     backdrop-filter: blur(14px);
     border: 1px solid var(--rule);
     box-shadow: var(--shadow);
     touch-action: none;
     /* Short windows: the rail scrolls rather than running off the screen. */
-    max-height: calc(var(--vh) - 136px / var(--rail)); /* clear of the tab strip and the page counter */
+    max-height: calc(var(--vh) - 184px / var(--rail)); /* clear of the top groups and the page counter */
     overflow-y: auto;
     scrollbar-width: none;
   }
@@ -1209,6 +1456,28 @@
     flex-direction: column;
     gap: 2px;
   }
+  /* Wide: tools in two columns, colours in three. */
+  .rail.wide .group {
+    display: grid;
+    grid-template-columns: repeat(2, 48px);
+    gap: 2px;
+  }
+  .rail.wide .swatches {
+    grid-template-columns: repeat(3, 22px);
+    gap: 8px;
+  }
+  .rail.wide .sliders {
+    grid-template-columns: 24px 24px;
+    gap: 6px 24px;
+  }
+  .rail.wide:is([data-edge="top"], [data-edge="bottom"]) .group {
+    grid-template-columns: none;
+    grid-template-rows: repeat(2, 44px);
+    grid-auto-flow: column;
+  }
+  .rail.wide:is([data-edge="top"], [data-edge="bottom"]) .swatches {
+    grid-template-rows: repeat(3, 22px);
+  }
   .settings-sheet {
     position: fixed;
     top: calc(max(12px, env(safe-area-inset-top)) + 60px);
@@ -1226,6 +1495,9 @@
   .settings-sheet.left {
     right: auto;
     left: max(12px, env(safe-area-inset-left));
+  }
+  .settings-sheet {
+    --sticky-top: 48px; /* the header's height, less the 4 px it rides up */
   }
   .settings-sheet header {
     position: sticky;
@@ -1247,6 +1519,20 @@
     top: max(12px, env(safe-area-inset-top));
     right: max(12px, env(safe-area-inset-right));
     flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 0 4px; /* as tall as the page button: 44 + hairlines */
+    border-radius: 16px;
+    background: var(--film);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--rule);
+    box-shadow: var(--shadow);
+  }
+  .sep {
+    width: 1px;
+    height: 24px;
+    margin: 0 2px;
+    background: var(--rule);
   }
 
   button {
@@ -1271,12 +1557,62 @@
   }
   .history .tool {
     width: 44px;
-    background: var(--film);
-    backdrop-filter: blur(14px);
+  }
+  .tool {
+    position: relative;
+    transition:
+      background-color var(--t-fast) var(--ease),
+      scale 100ms var(--ease);
+  }
+  .tool:hover:not(:disabled) {
+    background: rgb(var(--shade-rgb) / 0.06);
   }
   .tool[aria-pressed="true"] {
     background: var(--surface);
-    box-shadow: inset 0 0 0 2px var(--strata);
+  }
+  /* The ledge: the active tool rests on a short strata line along the rail's outer side. */
+  .rail .tool[aria-pressed="true"]::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--strata);
+    animation: ledge-y var(--t-enter) var(--ease);
+  }
+  :global(html[data-rail="right"]) .rail .tool[aria-pressed="true"]::before {
+    left: auto;
+    right: 2px;
+  }
+  :global(html[data-rail="top"]) .rail .tool[aria-pressed="true"]::before,
+  :global(html[data-rail="bottom"]) .rail .tool[aria-pressed="true"]::before {
+    top: auto;
+    bottom: 2px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    height: 3px;
+    animation-name: ledge-x;
+  }
+  :global(html[data-rail="top"]) .rail .tool[aria-pressed="true"]::before {
+    bottom: auto;
+    top: 2px;
+  }
+  @keyframes ledge-y {
+    from {
+      scale: 1 0;
+    }
+  }
+  @keyframes ledge-x {
+    from {
+      scale: 0 1;
+    }
+  }
+  /* In the top group a pressed toggle is just a surface step. */
+  .history .tool[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1px var(--rule);
   }
   .layers {
     position: relative;
@@ -1363,6 +1699,17 @@
   .swatch.more {
     background: conic-gradient(#e04040, #e0c040, #40c060, #40a0e0, #8050d0, #e04040);
   }
+  /* The ink in use leads the group, larger than the presets under it. */
+  .swatch.current {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: 34px;
+    height: 34px;
+    margin-bottom: 4px;
+  }
+  .swatch.current::before {
+    inset: 4px;
+  }
   .swatch.more::before {
     content: "";
     position: absolute;
@@ -1397,14 +1744,66 @@
     min-height: 2px;
     border-radius: 50%;
     background: var(--ink);
+    opacity: var(--a);
   }
+  /* Ink that would vanish against the toolbar sits on a backing of the opposite lightness. */
   .sliders input {
     writing-mode: vertical-lr;
     direction: rtl;
     height: 96px;
     width: 24px;
     margin: 0;
-    accent-color: var(--strata);
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+  /* A 6 px track that fills from the bottom, and a paper knob ringed in strata (as on the tool wheel). */
+  .sliders input::-webkit-slider-runnable-track {
+    width: 6px;
+    border-radius: 3px;
+    background: linear-gradient(to top, var(--strata) var(--p, 0%), var(--rule) var(--p, 0%));
+  }
+  .sliders input::-webkit-slider-thumb {
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-left: -6px;
+    border-radius: 50%;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 2px var(--strata), 0 1px 3px rgb(var(--shade-rgb) / 0.2);
+  }
+  .sliders input::-moz-range-track {
+    width: 6px;
+    border-radius: 3px;
+    background: var(--rule);
+  }
+  .sliders input::-moz-range-progress {
+    width: 6px;
+    border-radius: 3px;
+    background: var(--strata);
+  }
+  .sliders input::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 2px var(--strata);
+  }
+  .glyph {
+    color: var(--slate);
+  }
+  .glyph circle {
+    fill: currentColor;
+  }
+  .glyph .ring {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.3;
+  }
+  .glyph .half {
+    fill: currentColor;
+    stroke: none;
   }
   .ends {
     display: flex;
@@ -1475,11 +1874,31 @@
     width: 100px;
     height: 22px;
   }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .sliders input::-webkit-slider-runnable-track {
+    width: auto;
+    height: 6px;
+    background: linear-gradient(to right, var(--strata) var(--p, 0%), var(--rule) var(--p, 0%));
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .sliders input::-webkit-slider-thumb {
+    margin: -6px 0 0;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .glyph {
+    display: none;
+  }
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .swatch.current {
+    grid-column: auto;
+    grid-row: 1 / -1;
+    align-self: center;
+    margin: 0 4px 0 0;
+  }
   .rail:is([data-edge="top"], [data-edge="bottom"]) .chev svg {
     rotate: 90deg;
   }
   .rail[data-edge="right"] .chev svg {
     rotate: 180deg;
+  }
+  .rail[hidden] {
+    display: none;
   }
   .rail.collapsed {
     gap: 2px;
@@ -1491,7 +1910,7 @@
     width: 20px;
     height: 44px;
     translate: -50% -50%;
-    left: calc((max(12px, env(safe-area-inset-left)) + 62px) * var(--rail));
+    left: calc((max(12px, env(safe-area-inset-left)) + 62px + var(--rail-extra)) * var(--rail));
     top: 50%;
     cursor: ew-resize;
     touch-action: none;
@@ -1513,7 +1932,7 @@
   }
   .rail-size[data-edge="right"] {
     left: auto;
-    right: calc((max(12px, env(safe-area-inset-right)) + 62px) * var(--rail));
+    right: calc((max(12px, env(safe-area-inset-right)) + 62px + var(--rail-extra)) * var(--rail));
     translate: 50% -50%;
   }
   .rail-size:is([data-edge="top"], [data-edge="bottom"]) {
@@ -1526,17 +1945,17 @@
     inset: 7px 10px;
   }
   .rail-size[data-edge="top"] {
-    top: calc(max(12px, env(safe-area-inset-top)) + 52px + 68px * var(--rail));
+    top: calc(max(12px, env(safe-area-inset-top)) + 52px + (68px + var(--rail-extra)) * var(--rail));
   }
   .rail-size[data-edge="bottom"] {
     top: auto;
-    bottom: calc((max(12px, env(safe-area-inset-bottom)) + 68px) * var(--rail));
+    bottom: calc((max(12px, env(safe-area-inset-bottom)) + 68px + var(--rail-extra)) * var(--rail));
     translate: -50% 50%;
   }
 
   /* Where panels that open beside the rail go, per edge (the rail's offsets grow with its size). */
   .ui {
-    --beside-left: calc((max(12px, env(safe-area-inset-left)) + 62px) * var(--rail) + 8px);
+    --beside-left: calc((max(12px, env(safe-area-inset-left)) + 62px + var(--rail-extra)) * var(--rail) + 8px);
     --beside-right: auto;
     --beside-top: 50%;
     --beside-bottom: auto;
@@ -1545,11 +1964,11 @@
   }
   :global(html[data-rail="right"]) .ui {
     --beside-left: auto;
-    --beside-right: calc((max(12px, env(safe-area-inset-right)) + 62px) * var(--rail) + 8px);
+    --beside-right: calc((max(12px, env(safe-area-inset-right)) + 62px + var(--rail-extra)) * var(--rail) + 8px);
   }
   :global(html[data-rail="top"]) .ui {
     --beside-left: 50%;
-    --beside-top: calc(max(12px, env(safe-area-inset-top)) + 52px + 76px * var(--rail));
+    --beside-top: calc(max(12px, env(safe-area-inset-top)) + 52px + (76px + var(--rail-extra)) * var(--rail));
     --beside-shift: -50% 0;
     --beside-max: calc(var(--vh) - 150px - 76px * var(--rail));
   }
@@ -1606,6 +2025,28 @@
     display: flex;
     gap: 8px;
   }
+  /* Zoom and pages read as one group: a single surface, split by a hairline. */
+  /* A toolbar docked at the bottom owns that edge: zoom and pages sit above it. */
+  :global(html[data-rail="bottom"]) .corner {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + (76px + var(--rail-extra)) * var(--rail));
+  }
+  .corner.joined {
+    gap: 0;
+    border-radius: 16px;
+    border: 1px solid var(--rule);
+    background: var(--film);
+    backdrop-filter: blur(14px);
+    box-shadow: var(--shadow);
+  }
+  .corner.joined .view {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+  }
+  .corner.joined .view + .view {
+    border-left: 1px solid var(--rule);
+  }
   .view {
     min-height: 44px;
     padding: 0 14px;
@@ -1613,9 +2054,10 @@
     gap: 10px;
     align-items: center;
     border: 1px solid var(--rule);
-    border-radius: 22px;
+    border-radius: 16px;
     background: var(--film);
     backdrop-filter: blur(14px);
+    box-shadow: var(--shadow);
     font-variant-numeric: tabular-nums;
   }
   .sr {

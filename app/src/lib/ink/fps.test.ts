@@ -29,3 +29,23 @@ describe("frame rate cap", () => {
     expect(snapRate(33.4)).toBe(30);
   });
 });
+
+describe("evenCap", () => {
+  it("rounds a cap to a whole divisor of the display rate", async () => {
+    const { evenCap, evenCaps } = await import("./fps");
+    expect(evenCap(90, 120)).toBe(120);
+    expect(evenCap(60, 120)).toBe(60);
+    expect(evenCap(45, 120)).toBe(40);
+    expect(evenCap(0, 120)).toBe(0);
+    expect(evenCap(90, 0)).toBe(90);
+    expect(evenCaps(120)).toEqual([60, 40, 30]);
+    expect(evenCaps(60)).toEqual([30]);
+  });
+
+  it("a 90 cap on 120 Hz draws every frame (no 8/16 ms judder)", () => {
+    let last = 0;
+    let drawn = 0;
+    for (let t = 1000 / 120; t < 1000; t += 1000 / 120) if (frameDue(t, last, 90, 120)) (last = t, drawn++);
+    expect(drawn).toBeGreaterThanOrEqual(118);
+  });
+});

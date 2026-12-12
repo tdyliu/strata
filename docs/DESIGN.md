@@ -112,4 +112,18 @@ Scale (1.25 ratio, 15 px base): 12 / 15 / 19 / 23 / 29. Weights 400 and 600. Sen
 
 ## Motion
 
-Only in response to the pen: chrome fade on pen-down (120 ms) and pen-up (200 ms). `prefers-reduced-motion` removes the fade (opacity jumps).
+- Chrome fades on pen-down (120 ms) and pen-up (200 ms).
+- One curve, `--ease: cubic-bezier(0.2, 0.7, 0.2, 1)`, and two durations: `--t-fast` 150 ms for feedback (hover, surface steps) and `--t-enter` 220 ms for things that appear.
+- Menus, dialogs and the settings sheet fade in and rise 4 px. Buttons settle to 96% while pressed. Library cards settle in once, 30 ms apart (at most 8 steps).
+- `prefers-reduced-motion` removes all of it (opacity jumps, no scale).
+
+## Note screen redesign (December 2026)
+
+Character: exact, unhurried, a little mineral. World: drafting film, graphite, cut rock strata.
+
+- **Groups, not tiles.** The top left is one `--film` group (library, tabs, save state, new, open; radius 16, padding 4, controls inside are transparent with radius 12). The top right is one group: share, settings, fingers, a hairline, then undo and redo. Zoom and page count join into one group when both show.
+- **The ledge is the signature.** The active thing rests on a short `--strata` line that grows in over `--t-enter`: under the active note tab, the library place and the settings tab; along the rail's outer side for the active tool (it follows the docked edge). It replaces the inset ring. Nothing else uses it.
+- **Brush slots are drawn at each brush's own default size**, so fineliner, marker and highlighter read apart; the active slot shows the live size. Same on the tool wheel.
+- **Colour and size on the rail.** The current ink leads as a 34 px chip (tap for all colours) above the six presets. Size and opacity are 6 px tracks that fill in `--strata` with an 18 px paper knob, a size glyph and an opacity glyph under them.
+- **Saved is quiet.** The save state is `--slate`; only errors take colour.
+- Settings are split into tabs: Look, Pen and touch, Notes, Sync. They reopen on the tab last used.

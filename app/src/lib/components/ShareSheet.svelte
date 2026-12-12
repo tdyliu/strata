@@ -55,7 +55,7 @@
         expires: ms === null ? null : Date.now() + ms,
         save,
       });
-      await copy(made.link, "link");
+      await copy(made.appLink, "link"); // opens Strata directly: no browser, no web page needed
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -112,11 +112,12 @@
 
   {#if made}
     <div class="made">
-      <div class="qr" aria-label="QR code of the link">{@html renderSVG(made.link, { border: 1 })}</div>
+      <div class="qr" aria-label="QR code of the link">{@html renderSVG(made.appLink, { border: 1 })}</div>
       <div>
+        <p class="hint">On the other device, open the link, or paste it under Join in the library. It works while this note is open here.</p>
         <p class="code" aria-label="Invite code">{made.code.slice(0, 4)} {made.code.slice(4)}</p>
-        <p class="hint">Or enter this code in Strata. It works while this note is open here.</p>
-        <button onclick={() => copy(made!.appLink, "app")}>{copied === "app" ? "Copied" : "Copy app link"}</button>
+        <p class="hint">The code and the browser link need Strata's online service.</p>
+        <button onclick={() => copy(made!.link, "web")}>{copied === "web" ? "Copied" : "Copy browser link"}</button>
       </div>
     </div>
   {/if}

@@ -1,8 +1,12 @@
 <script lang="ts">
   import type { BrushLibrary } from "$lib/brush/library.svelte";
-  import type { ColorStore } from "$lib/color.svelte";
+  import { hexToRgb, hslToRgb, palettes, rgbToHex, rgbToHsl, type ColorStore } from "$lib/color.svelte";
   import { brushTool, type EngineState, type InkEngine } from "$lib/ink/engine";
   import BrushSample from "./BrushSample.svelte";
+  import BrushIcon from "./BrushIcon.svelte";
+  import { brushKind, kindColor } from "$lib/brush/kind";
+  import { scale } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
   import { arcValue, segmentAt, segmentCentre } from "./wheel";
 
   let {
@@ -17,6 +21,8 @@
     zoom = 1,
     corner = "bottom-right",
     sizeRange,
+    ink,
+    onPage = (c: string) => c,
     oneraser,
     onmore,
     onclose,
@@ -35,6 +41,10 @@
     zoom?: number;
     corner?: "bottom-right" | "bottom-left" | "top-right";
     sizeRange: { min: number; max: number };
+    /** The ink as the size dot shows it (readable on the toolbar). */
+    ink: string;
+    /** Ink as the page shows it. */
+    onPage?: (c: string) => string;
     oneraser: () => void;
     onmore: () => void;
     onclose: () => void;
@@ -50,6 +60,14 @@
   let root: HTMLDivElement;
   let hot = $state<number | null>(null);
   let armed = false;
+  /** Tools (brushes, size, opacity) or colours (hue ring, palette, shades). */
+  let mode = $state<"tools" | "colors">("tools");
+  /** Brush previews keep this size while a slider is dragged: redrawing seven of them per step made it stutter. */
+  let frozen = $state<number | null>(null);
+  /** The slider being dragged: a live dot shows its size or opacity over the heart. */
+  let dragging = $state<"size" | "opacity" | null>(null);
+  const reduced = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const previewSize = $derived(frozen ?? s.size);
 
   // CSS lengths here are in the interface's scaled units; x and y are window pixels.
   const left = $derived(Math.min(Math.max(8, x / zoom - C), innerWidth / zoom - D - 8));
@@ -72,6 +90,7 @@
     else if (r.brush) {
       engine.set({ tool: "pen" });
       brushes.active = r.brush.id;
+      return; // stays open: size, opacity and colour usually come next
     } else return;
     if (!pinned) onclose();
   }
@@ -88,21 +107,44 @@
 
   function setArc(which: "size" | "opacity", t: number) {
     t = Math.min(1, Math.max(0, t));
-    if (which === "size") engine.set({ size: Math.round((sizeRange.min + t * (sizeRange.max - sizeRange.min)) * 2) / 2 });
-    else engine.set({ opacity: 0.05 + t * 0.95 });
+    if (which === "size") {
+      const v = sizeRange.min + t * (sizeRange.max - sizeRange.min);
+      const k = v < 10 ? 10 : 2; // finer steps for fine pens
+      engine.set({ size: Math.round(v * k) / k });
+    } else engine.set({ opacity: 0.05 + t * 0.95 });
+  }
+  /** Off the arc's ends: the nearer end, so a drag past the end pins there instead of stopping short. */
+  function nearestEnd(dx: number, dy: number, arc: readonly [number, number]) {
+    const a = Math.atan2(dy, dx);
+    const gap = (b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+    return gap(arc[0]) <= gap(arc[1]) ? 0 : 1;
   }
   function arcDown(e: PointerEvent, which: "size" | "opacity") {
     const el = e.currentTarget as SVGElement;
     el.setPointerCapture?.(e.pointerId);
     const arc = which === "size" ? SIZE_ARC : OPACITY_ARC;
-    const at = (ev: PointerEvent) => {
+    frozen = s.size;
+    dragging = which;
+    let last: PointerEvent | null = e, raf = 0;
+    const apply = () => {
+      raf = 0;
+      if (!last) return;
       const r = root.getBoundingClientRect();
       const k = r.width / D; // pinned wheels are scaled
-      const t = arcValue((ev.clientX - r.left) / k - C, (ev.clientY - r.top) / k - C, arc[0], arc[1]);
-      if (t !== null) setArc(which, t);
+      const dx = (last.clientX - r.left) / k - C, dy = (last.clientY - r.top) / k - C;
+      setArc(which, arcValue(dx, dy, arc[0], arc[1]) ?? nearestEnd(dx, dy, arc));
     };
-    at(e);
+    // One update per frame, from the newest position.
+    const at = (ev: PointerEvent) => {
+      last = ev;
+      raf ||= requestAnimationFrame(apply);
+    };
+    apply();
     const up = () => {
+      cancelAnimationFrame(raf);
+      apply();
+      frozen = null;
+      dragging = null;
       el.removeEventListener("pointermove", at);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
@@ -121,6 +163,46 @@
   // Recent colours along the bottom, left to right, then "more".
   const recent = $derived(colors.recents.slice(0, 5));
   const chipAngle = (i: number, n: number) => (3 * PI) / 4 - 0.16 - (i * (PI / 2 - 0.32)) / Math.max(1, n - 1);
+
+  // ---- colour mode ----
+  const HUES = 36;
+  const HUE_R = (OUTER + BAND) / 2 + 4;
+  const cur = $derived(rgbToHsl(hexToRgb(s.color) ?? [0, 0, 0]));
+  /** Saturation and lightness a hue pick keeps (greys and near-black/white get a usable colour). */
+  const keep = $derived(cur[1] < 15 || cur[2] < 12 || cur[2] > 92 ? [80, 48] : [cur[1], cur[2]]);
+  const pal = $derived(colors.wheelPalette());
+  const allPalettes = $derived([...palettes(), ...colors.user].filter((p) => p.colors.length));
+  const shades = $derived([20, 35, 50, 65, 80].map((l) => rgbToHex(hslToRgb([cur[0], cur[1] < 15 ? 0 : Math.max(cur[1], 40), l]))));
+  const hueAt = $derived(polar(-PI / 2 + (cur[0] * PI) / 180, HUE_R));
+  function pick(hex: string) {
+    engine.set({ color: hex });
+  }
+  function hueDown(e: PointerEvent) {
+    const el = e.currentTarget as SVGElement;
+    el.setPointerCapture?.(e.pointerId);
+    const at = (ev: PointerEvent) => {
+      const r = root.getBoundingClientRect();
+      const k = r.width / D;
+      const a = Math.atan2((ev.clientY - r.top) / k - C, (ev.clientX - r.left) / k - C);
+      const hue = (((a + PI / 2) * 180) / PI + 360) % 360; // red at the top, clockwise
+      pick(rgbToHex(hslToRgb([hue, keep[0], keep[1]])));
+    };
+    at(e);
+    const up = () => {
+      el.removeEventListener("pointermove", at);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      colors.pushRecent(s.color);
+    };
+    el.addEventListener("pointermove", at);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
+  function nextPalette() {
+    const i = allPalettes.findIndex((p) => p.id === pal.id);
+    colors.setWheel(allPalettes[(i + 1) % allPalettes.length].id);
+  }
+  const hueSeg = (i: number) => arcPath(-PI / 2 + (i * 2 * PI) / HUES - 0.01, -PI / 2 + ((i + 1) * 2 * PI) / HUES + 0.01, HUE_R);
 
   function hover(e: PointerEvent) {
     const r = root.getBoundingClientRect();
@@ -160,11 +242,38 @@
   style:left={pinned ? undefined : `${left}px`}
   style:top={pinned ? undefined : `${top}px`}
   role={pinned ? "toolbar" : "dialog"}
+  out:scale|global={{ start: 0.9, opacity: 0, duration: reduced || pinned ? 0 : 140, easing: cubicOut }}
   tabindex="-1"
   aria-label="Tool wheel"
   onpointermove={hover}
   onpointerleave={() => (hot = null)}
 >
+  {#if mode === "colors"}
+  <svg class="face" viewBox="0 0 {D} {D}" width={D} height={D}>
+    <circle class="disc" cx={C} cy={C} r={C - 1} />
+    {#each Array.from({ length: HUES }, (_, i) => i) as i (i)}
+      <path class="hue" d={hueSeg(i)} style:stroke="hsl({(i + 0.5) * (360 / HUES)} {keep[0]}% {keep[1]}%)" />
+    {/each}
+    <circle class="hue-knob" cx={hueAt[0]} cy={hueAt[1]} r="9" style:fill={s.color} />
+    <path class="hit hue-hit" d={arcPath(-PI / 2, (3 * PI) / 2 - 0.001, HUE_R)} role="slider" tabindex="0" aria-label="Hue" aria-valuemin="0" aria-valuemax="360" aria-valuenow={Math.round(cur[0])} onpointerdown={hueDown}><title>Hue</title></path>
+  </svg>
+  {#each pal.colors.slice(0, 8) as c, i (c + i)}
+    {@const [px, py] = segmentCentre(i, Math.min(8, pal.colors.length), (INNER + OUTER) / 2 - 4)}
+    <button class="chip big" style:left="{C + px}px" style:top="{C + py}px" style:--ink={c} aria-pressed={c.toUpperCase() === s.color.toUpperCase()} aria-label="Colour {c}" onclick={() => (pick(c), colors.pushRecent(c))}></button>
+  {/each}
+  <button class="centre swatch" style:--ink={s.color} aria-label="Back to tools" title="Back to tools" onclick={() => (mode = "tools")}>
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+  </button>
+  <button class="pal" style:left="{C}px" style:top="{C - BAND - 2}px" onclick={nextPalette} title="Next palette">{pal.name} ›</button>
+  {#each [...shades, "more"] as c, i (c + i)}
+    {@const [px, py] = polar(chipAngle(i, shades.length + 1), BAND + 4)}
+    {#if c === "more"}
+      <button class="chip more" style:left="{px}px" style:top="{py}px" style:--ink={s.color} aria-label="All colour options" onclick={onmore}></button>
+    {:else}
+      <button class="chip" style:left="{px}px" style:top="{py}px" style:--ink={c} aria-label="Shade {c}" onclick={() => pick(c)}></button>
+    {/if}
+  {/each}
+  {:else}
   <svg class="face" viewBox="0 0 {D} {D}" width={D} height={D}>
     <circle class="disc" cx={C} cy={C} r={C - 1} />
     {#each ring as r, i (r.key)}
@@ -205,7 +314,8 @@
       onclick={() => choose(i)}
     >
       {#if r.brush}
-        <BrushSample def={r.brush.def} color={s.color} size={s.size} pressure={s.pressure} width={40} />
+        {@const kind = brushKind(r.brush.def, r.brush.base ?? undefined)}
+        <BrushIcon {kind} color={onPage(brushes.active === r.brush.id ? s.color : (brushes.colors[r.brush.id] ?? kindColor(kind) ?? s.color))} active={r.on} />
       {:else if r.key === "eraser"}
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 19 3.7 13.7a1.5 1.5 0 0 1 0-2.1l7.6-7.6a1.5 1.5 0 0 1 2.1 0l5.3 5.3a1.5 1.5 0 0 1 0 2.1L11 19Zm-2.5-8.5 7 7M9 19h11" /></svg>
       {:else if r.key === "lasso"}
@@ -225,10 +335,14 @@
       onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (armed = true)}
       onclick={() => armed && onclose()}
     >
-      <BrushSample def={brushes.def} color={s.color} size={s.size} pressure={s.pressure} width={56} />
+      <BrushSample def={brushes.def} color={s.color} size={previewSize} pressure={s.pressure} width={56} />
     </button>
   {/if}
 
+  {#if dragging}
+    <!-- Full-pressure width at the page's zoom, and the opacity, as they change. -->
+    <span class="live" style:--d="{Math.min(Math.max(s.size * s.view.scale, 2), 64)}px" style:--ink={ink} style:--a={s.opacity} aria-hidden="true"></span>
+  {/if}
   <button class="mini" style:left="{polar(-PI / 2 - 0.32, BAND)[0]}px" style:top="{polar(-PI / 2 - 0.32, BAND)[1]}px" aria-label="Undo" disabled={!s.canUndo} onclick={() => engine.undo()}>
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
   </button>
@@ -239,11 +353,12 @@
   {#each [...recent, "more"] as c, i (c)}
     {@const [px, py] = polar(chipAngle(i, recent.length + 1), BAND)}
     {#if c === "more"}
-      <button class="chip more" style:left="{px}px" style:top="{py}px" style:--ink={s.color} aria-label="More colours" onclick={onmore}></button>
+      <button class="chip more" style:left="{px}px" style:top="{py}px" style:--ink={s.color} aria-label="Colours" onclick={() => (mode = "colors")}></button>
     {:else}
       <button class="chip" style:left="{px}px" style:top="{py}px" style:--ink={c} aria-pressed={c === s.color} aria-label="Colour {c}" onclick={() => engine.set({ color: c })}></button>
     {/if}
   {/each}
+  {/if}
 </div>
 
 <style>
@@ -410,6 +525,58 @@
     stroke-width: 1.7;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  .live {
+    position: absolute;
+    left: 124px;
+    top: 124px;
+    width: 72px;
+    height: 72px;
+    translate: -50% -50%;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--rule);
+    pointer-events: none;
+  }
+  .live::before {
+    content: "";
+    width: var(--d);
+    height: var(--d);
+    border-radius: 50%;
+    background: var(--ink);
+    opacity: var(--a);
+  }
+  .face path.hue {
+    stroke-width: 18;
+    stroke-linecap: butt;
+  }
+  .face path.hue-hit {
+    stroke-width: 30;
+  }
+  .hue-knob {
+    stroke: var(--paper);
+    stroke-width: 3;
+  }
+  .chip.big {
+    width: 30px;
+    height: 30px;
+  }
+  .centre.swatch {
+    background: var(--ink);
+    color: var(--paper);
+    box-shadow: 0 0 0 3px var(--paper), 0 0 0 4px var(--rule);
+  }
+  .pal {
+    position: absolute;
+    translate: -50% -50%;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--rule);
+    white-space: nowrap;
   }
   .face path.wedge {
     stroke: none;

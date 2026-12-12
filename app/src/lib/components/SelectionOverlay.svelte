@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fit } from "./fit";
   import type { BrushDef } from "$lib/brush/def";
   import type { EngineState, InkEngine } from "$lib/ink/engine";
   import { handlePoints } from "$lib/ink/select";
@@ -32,6 +33,9 @@
 {#if s.lasso || frame}
   <svg class="overlay" class:drawing={s.drawing} aria-hidden="true">
     {#if s.lasso}
+      {#each s.lassoHits ?? [] as line, i (i)}
+        <polyline class="held" points={line.map(([x, y]) => `${x},${y}`).join(" ")} />
+      {/each}
       <polyline class="lasso" points={lassoPath} />
     {/if}
     {#if frame}
@@ -77,7 +81,7 @@
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m12 4 8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4" /></svg>
         </button>
         {#if layerMenu}
-          <div class="menu" role="menu">
+          <div class="menu" role="menu" use:fit>
             {#each [...s.layers].reverse() as l (l.id)}
               <button role="menuitem" disabled={l.locked} onclick={() => ((layerMenu = false), engine.selectionAction({ kind: "layer", layer: l.id }))}>{l.name}</button>
             {/each}
@@ -111,6 +115,14 @@
     stroke-dasharray: 6 5;
   }
   .lasso {
+    stroke-linejoin: round;
+  }
+  /* What the loop holds so far: a soft marker over each stroke and object. */
+  .held {
+    fill: none;
+    stroke: rgb(var(--strata-rgb) / 0.35);
+    stroke-width: 8;
+    stroke-linecap: round;
     stroke-linejoin: round;
   }
   .box {

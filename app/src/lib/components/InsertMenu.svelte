@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fit } from "./fit";
   import { STICKY_COLORS } from "$lib/items/builtins";
 
   let {
@@ -18,7 +19,7 @@
 
 <svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
 
-<div class="panel" role="menu" aria-label="Insert">
+<div class="panel" role="menu" aria-label="Insert" use:fit>
   <button role="menuitem" class="row" disabled={!onimages} onclick={() => picker.click()}>
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m4 17 5-5 4 4 2.5-2.5L20 17" /></svg>
     <span>Image</span>

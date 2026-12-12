@@ -1,4 +1,16 @@
 <script lang="ts">
+  import { fit } from "./fit";
+  import { cubicOut } from "svelte/easing";
+
+  /** Opening a note: the shelf falls back and fades, as if the note came up to you. Closing: it settles back in. */
+  function shelf(_: Element, { dir }: { dir: number }) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return { duration: 0 };
+    return {
+      duration: dir > 0 ? 220 : 260,
+      easing: cubicOut,
+      css: (t: number) => `opacity:${t};transform:scale(${1 + (1 - t) * 0.04 * dir})`,
+    };
+  }
   import { native, type LibFolder, type LibNote } from "$lib/doc/io";
   import { uiZoom } from "./zoom";
   import Settings from "./Settings.svelte";
@@ -19,6 +31,7 @@
     onnew,
     onback,
     onshortcuts,
+    onjoin,
   }: {
     store: LibraryStore;
     tabs: Tabs;
@@ -28,6 +41,8 @@
     /** Back to the open notes; absent when none are open. */
     onback?: () => void;
     onshortcuts?: () => void;
+    /** Opens the Join box (absent in the browser guest page). */
+    onjoin?: () => void;
   } = $props();
 
   type Menu = { x: number; y: number; note?: LibNote; folder?: LibFolder };
@@ -39,6 +54,7 @@
   let selecting = $state(false);
   let selected: string[] = $state([]);
   let showMore = $state(false);
+  let showSort = $state(false);
 
   const SORTS: [Sort, string][] = [
     ["modified", "Last edited"],
@@ -71,24 +87,72 @@
   }
 
   /** Long press on touch opens the item menu, as right-click does with a mouse. */
+  /** Hold a card: a menu. Hold and move (or drag with a mouse): carry it onto a folder, a crumb or the back button. */
   function press(node: HTMLElement, target: () => Omit<Menu, "x" | "y">) {
-    let timer = 0;
-    const down = (e: PointerEvent) => {
-      if (e.pointerType === "mouse") return;
-      timer = window.setTimeout(() => {
-        const r = node.getBoundingClientRect();
-        const z = uiZoom();
-        menu = { x: Math.min(r.left + 24 * z, innerWidth - 216 * z), y: Math.min(r.top + 24 * z, innerHeight - 300 * z), ...target() };
-        suppressClick = true;
-      }, 500);
+    let timer = 0, held = false, sx = 0, sy = 0, id = -1;
+    const end = () => {
+      clearTimeout(timer);
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", cancel);
     };
-    const cancel = () => clearTimeout(timer);
+    const cancel = () => {
+      end();
+      held = false;
+      drag = null;
+    };
+    const down = (e: PointerEvent) => {
+      if (e.button > 0) return;
+      held = false;
+      [sx, sy, id] = [e.clientX, e.clientY, e.pointerId];
+      if (e.pointerType !== "mouse")
+        timer = window.setTimeout(() => {
+          held = true;
+          const r = node.getBoundingClientRect();
+          const z = uiZoom();
+          menu = { x: Math.min(r.left + 24 * z, innerWidth - 216 * z), y: Math.min(r.top + 24 * z, innerHeight - 300 * z), ...target() };
+          suppressClick = true;
+        }, 450);
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up);
+      addEventListener("pointercancel", cancel);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== id) return;
+      if (!drag) {
+        if (Math.hypot(e.clientX - sx, e.clientY - sy) < 8) return;
+        if (!held && e.pointerType !== "mouse") return end(); // a scroll, not a drag
+        const t = target();
+        const path = t.note?.path ?? t.folder?.path;
+        if (!path) return end();
+        const paths = selecting && selected.includes(path) ? [...selected] : [path];
+        menu = null;
+        suppressClick = true;
+        drag = { paths, label: paths.length > 1 ? `${paths.length} notes` : (t.note?.title ?? t.folder?.name ?? ""), x: 0, y: 0, over: null };
+      }
+      const z = uiZoom();
+      const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-drop]");
+      const over = el?.dataset.drop ?? null;
+      drag = { ...drag, x: e.clientX / z, y: e.clientY / z, over: over !== null && !drag.paths.includes(over) ? over : null };
+    };
+    const up = () => {
+      const d = drag;
+      cancel();
+      if (d?.over != null) void moveTo(d.over, d.paths);
+    };
+    // Once held, a moving finger carries the card instead of scrolling the page.
+    const noScroll = (e: TouchEvent) => held && e.cancelable && e.preventDefault();
     node.addEventListener("pointerdown", down);
-    node.addEventListener("pointerup", cancel);
-    node.addEventListener("pointercancel", cancel);
-    node.addEventListener("pointermove", cancel);
-    return { destroy: () => cancel() };
+    node.addEventListener("touchmove", noScroll, { passive: false });
+    return {
+      destroy: () => {
+        end();
+        node.removeEventListener("pointerdown", down);
+        node.removeEventListener("touchmove", noScroll);
+      },
+    };
   }
+  let drag: { paths: string[]; label: string; x: number; y: number; over: string | null } | null = $state(null);
   let suppressClick = false;
 
   function activate(e: MouseEvent, n: LibNote) {
@@ -150,8 +214,7 @@
     endSelect();
   }
 
-  async function moveTo(dest: string) {
-    const paths = picking ?? [];
+  async function moveTo(dest: string, paths = picking ?? []) {
     picking = null;
     tabs.retarget(await store.move(paths, dest));
     endSelect();
@@ -182,18 +245,18 @@
   onpointerdown={(e) => {
     const t = e.target as Element;
     if (menu && !t.closest(".menu")) menu = null;
-    if (showMore && !t.closest(".more")) showMore = false;
+    if ((showMore || showSort) && !t.closest(".more")) showMore = showSort = false;
   }}
   onkeydown={(e) => {
     if (e.key !== "Escape" || ask) return;
-    if (menu || showMore || picking) e.preventDefault();
+    if (menu || showMore || showSort || picking) e.preventDefault();
     menu = null;
-    showMore = false;
+    showMore = showSort = false;
     picking = null;
   }}
 />
 
-<section class="library" aria-label="Library">
+<section class="library" aria-label="Library" in:shelf|global={{ dir: -1 }} out:shelf|global={{ dir: 1 }}>
   <header class="top">
     {#if onback}
       <button class="icon" aria-label="Back to open notes" title="Back to open notes" onclick={onback}>
@@ -211,11 +274,12 @@
     </label>
     <UpdatePill {tabs} />
     <div class="more">
-      <button class="icon" aria-label="Library options" aria-expanded={showMore} onclick={() => (showMore = !showMore)}>
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
+      <button class="icon" aria-label="Sort and view" title="Sort and view" aria-expanded={showSort} onclick={() => ((showSort = !showSort), (showMore = false))}>
+        <!-- lines shortening down a column, with a downward arrow: "ordered by" -->
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 6h10M4 12h7M4 18h4M18 5v14m-3-3 3 3 3-3" /></svg>
       </button>
-      {#if showMore}
-        <div class="menu wide" role="group" aria-label="Library options">
+      {#if showSort}
+        <div class="menu wide" role="group" aria-label="Sort and view" use:fit>
           <fieldset>
             <legend>Sort by</legend>
             {#each SORTS as [id, label] (id)}
@@ -227,6 +291,15 @@
             <label><input type="radio" name="view" checked={store.prefs.view === "grid"} onchange={() => store.setPref("view", "grid")} />Pages</label>
             <label><input type="radio" name="view" checked={store.prefs.view === "list"} onchange={() => store.setPref("view", "list")} />List</label>
           </fieldset>
+        </div>
+      {/if}
+    </div>
+    <div class="more">
+      <button class="icon" aria-label="Library options" aria-expanded={showMore} onclick={() => ((showMore = !showMore), (showSort = false))}>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
+      </button>
+      {#if showMore}
+        <div class="menu wide" role="group" aria-label="Library options" use:fit>
           {#if native}
             <fieldset>
               <legend>Sync</legend>
@@ -238,9 +311,6 @@
                 />Sync the notes in this folder</label
               >
             </fieldset>
-          {/if}
-          {#if native}
-            <button class="menu-item" onclick={() => ((showMore = false), void tabs.openWithDialog())}>Import…</button>
           {/if}
           <Settings {store} onshortcuts={onshortcuts && (() => ((showMore = false), onshortcuts!()))} onwelcome={() => ((showMore = false), store.setPref("welcomed", false))} />
         </div>
@@ -290,10 +360,23 @@
         {#if store.place === "folder" && !searching && store.crumbs.length > 1}
           <nav class="crumbs" aria-label="Folder path">
             {#each store.crumbs.slice(0, -1) as c (c.path)}
-              <button onclick={() => (store.folder = c.path === store.data?.root ? "" : c.path)}>{c.name}</button>
+              <button data-drop={c.path} class:over={drag?.over === c.path} onclick={() => (store.folder = c.path === store.data?.root ? "" : c.path)}>{c.name}</button>
               <span aria-hidden="true">/</span>
             {/each}
           </nav>
+        {/if}
+        {#if store.place === "folder" && !searching && store.crumbs.length > 1}
+          {@const up = store.crumbs.at(-2)!}
+          <button
+            class="icon up"
+            data-drop={up.path}
+            class:over={drag?.over === up.path}
+            aria-label="Back to {up.name}"
+            title="Back to {up.name}"
+            onclick={() => (store.folder = up.path === store.data?.root ? "" : up.path)}
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+          </button>
         {/if}
         <h1>{searching ? "Search results" : heading}</h1>
         <div class="actions">
@@ -303,6 +386,12 @@
           <button class="quiet" aria-pressed={selecting} onclick={() => (selecting ? endSelect() : (selecting = true))}>
             {selecting ? "Done" : "Select"}
           </button>
+          {#if onjoin}
+            <button class="quiet" title="Open a note someone shared with you" onclick={onjoin}>Join</button>
+          {/if}
+          {#if native}
+            <button class="quiet" title="Open PDFs, images or notes from elsewhere" onclick={() => void tabs.openWithDialog()}>Import</button>
+          {/if}
           <NewNoteButton kind={store.prefs.newKind} onnew={(kind) => onnew(store.place === "folder" ? store.here : store.data?.root ?? "", kind)} />
         </div>
       </div>
@@ -325,6 +414,8 @@
             <li>
               <button
                 class="folder"
+                data-drop={f.path}
+                class:over={drag?.over === f.path}
                 style:--tag={f.color ?? "var(--rule)"}
                 onclick={() => (store.folder = f.path)}
                 oncontextmenu={(e) => openMenu(e, { folder: f })}
@@ -350,8 +441,8 @@
         </p>
       {:else}
         <ul class={store.prefs.view === "grid" ? "cards" : "rows"} aria-label="Notes">
-          {#each shown as n (n.path)}
-            <li class:row={store.prefs.view === "list"} class:picked={selected.includes(n.path)}>
+          {#each shown as n, i (n.path)}
+            <li class:row={store.prefs.view === "list"} class:picked={selected.includes(n.path)} style:--i={i}>
               <button
                 class="note"
                 aria-pressed={selecting ? selected.includes(n.path) : undefined}
@@ -403,35 +494,39 @@
   {/if}
 
   {#if menu}
-    <div class="menu" role="menu" style:left="{menu.x / uiZoom()}px" style:top="{menu.y / uiZoom()}px">
+    <div class="menu" role="menu" use:fit style:left="{menu.x / uiZoom()}px" style:top="{menu.y / uiZoom()}px">
       {#if menu.note}
         {@const n = menu.note}
-        <button role="menuitem" onclick={() => ((menu = null), onopen([n.path]))}>Open</button>
+        <button role="menuitem" onclick={() => ((onopen([n.path])), (menu = null))}>Open</button>
         <button role="menuitem" onclick={() => rename(n.path, n.title, true)}>Rename</button>
-        <button role="menuitem" onclick={() => ((menu = null), store.pin(n, !n.pinned))}>{n.pinned ? "Unpin" : "Pin to top"}</button>
+        <button role="menuitem" onclick={() => ((store.pin(n, !n.pinned)), (menu = null))}>{n.pinned ? "Unpin" : "Pin to top"}</button>
         <button role="menuitem" onclick={() => editTags(n)}>Tags…</button>
-        <button role="menuitem" onclick={() => ((menu = null), (picking = [n.path]))}>Move to…</button>
+        <button role="menuitem" onclick={() => (((picking = [n.path])), (menu = null))}>Move to…</button>
         <button role="menuitem" class="danger" onclick={() => remove([n.path], `“${n.title}”`)}>Delete</button>
       {:else if menu.folder}
         {@const f = menu.folder}
         <button role="menuitem" onclick={() => rename(f.path, f.name, false)}>Rename</button>
         <div class="colors" role="group" aria-label="Folder colour">
-          <button class="swatch none" aria-label="No colour" aria-pressed={!f.color} onclick={() => ((menu = null), store.color(f, null))}></button>
+          <button class="swatch none" aria-label="No colour" aria-pressed={!f.color} onclick={() => ((store.color(f, null)), (menu = null))}></button>
           {#each FOLDER_COLORS as [hex, name] (hex)}
-            <button class="swatch" style:--ink={hex} aria-label={name} aria-pressed={f.color === hex} onclick={() => ((menu = null), store.color(f, hex))}></button>
+            <button class="swatch" style:--ink={hex} aria-label={name} aria-pressed={f.color === hex} onclick={() => ((store.color(f, hex)), (menu = null))}></button>
           {/each}
         </div>
-        <button role="menuitem" onclick={() => ((menu = null), (tplFolder = f))}>Default template…</button>
+        <button role="menuitem" onclick={() => (((tplFolder = f)), (menu = null))}>Default template…</button>
         {#if native}
           {@const on = syncStore.folders.includes(f.path)}
-          <button role="menuitem" onclick={() => ((menu = null), void syncStore.setFolder(f.path, !on).catch((err) => (store.error = String(err))))}
+          <button role="menuitem" onclick={() => ((void syncStore.setFolder(f.path, !on).catch((err) => (store.error = String(err)))), (menu = null))}
             >{on ? "Stop syncing" : "Sync this folder"}</button
           >
         {/if}
-        <button role="menuitem" onclick={() => ((menu = null), (picking = [f.path]))}>Move to…</button>
+        <button role="menuitem" onclick={() => (((picking = [f.path])), (menu = null))}>Move to…</button>
         <button role="menuitem" class="danger" onclick={() => remove([f.path], `the folder “${f.name}” and its notes`)}>Delete</button>
       {/if}
     </div>
+  {/if}
+
+  {#if drag}
+    <div class="ghost" style:left="{drag.x}px" style:top="{drag.y}px" aria-hidden="true">{drag.label}</div>
   {/if}
 
   {#if picking}
@@ -498,18 +593,41 @@
     gap: 2px;
   }
   .places button {
+    position: relative;
     min-height: 44px;
     padding: 0 14px;
     border: 0;
     border-radius: 12px;
     background: transparent;
     color: var(--slate);
+    transition:
+      background-color var(--t-fast) var(--ease),
+      color var(--t-fast) var(--ease);
+  }
+  .places button:hover {
+    background: rgb(var(--shade-rgb) / 0.06);
   }
   .places button[aria-pressed="true"] {
     color: var(--graphite);
-    font-weight: 600;
+    font-weight: 500;
     background: var(--film);
-    box-shadow: inset 0 -2px 0 var(--strata);
+  }
+  /* The ledge, as on the note tabs. */
+  .places button[aria-pressed="true"]::after {
+    content: "";
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--strata);
+    animation: ledge-x var(--t-enter) var(--ease);
+  }
+  @keyframes ledge-x {
+    from {
+      scale: 0 1;
+    }
   }
   .search {
     flex: 1;
@@ -521,7 +639,7 @@
     min-height: 44px;
     padding: 0 12px;
     border: 1px solid var(--rule);
-    border-radius: 22px;
+    border-radius: 12px;
     background: var(--surface);
     color: var(--slate);
   }
@@ -595,6 +713,34 @@
     gap: 4px 12px;
     margin-bottom: 16px;
   }
+  .up svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .head .up {
+    margin-left: -8px;
+  }
+  [data-drop].over {
+    outline: 2px solid var(--strata);
+    outline-offset: 2px;
+    background: rgb(var(--strata-rgb) / 0.08);
+  }
+  .ghost {
+    position: fixed;
+    z-index: 30;
+    translate: -50% -130%;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    box-shadow: 0 6px 20px rgb(var(--shade-rgb) / 0.18);
+    font-size: 13px;
+    pointer-events: none;
+    white-space: nowrap;
+  }
   .crumbs {
     flex-basis: 100%;
     display: flex;
@@ -615,8 +761,7 @@
   h1 {
     margin: 0;
     font-size: 29px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
+    font-weight: 500;
   }
   .head .actions {
     margin-left: auto;
@@ -707,7 +852,7 @@
   }
 
   .name {
-    font-weight: 600;
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -791,9 +936,35 @@
     font-size: 12px;
     color: var(--slate);
   }
+  .sheet {
+    transition:
+      border-color var(--t-fast) var(--ease),
+      translate var(--t-fast) var(--ease);
+  }
   .note:hover .sheet,
   .note:focus-visible .sheet {
     border-color: var(--slate);
+    translate: 0 -2px;
+  }
+  /* The one entrance: cards settle in, a few at a time. */
+  .cards > li {
+    animation: settle var(--t-enter) var(--ease) backwards;
+    animation-delay: calc(min(var(--i, 0), 8) * 30ms);
+  }
+  @keyframes settle {
+    from {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cards > li,
+    .places button[aria-pressed="true"]::after {
+      animation: none;
+    }
+    .sheet {
+      transition: none;
+    }
   }
   .picked .sheet,
   .note[aria-pressed="true"] .sheet {
@@ -869,8 +1040,7 @@
     min-width: 260px;
     gap: 8px;
   }
-  .menu button[role="menuitem"],
-  .menu .menu-item {
+  .menu button[role="menuitem"] {
     min-height: 44px;
     padding: 0 12px;
     border: 0;
@@ -878,8 +1048,7 @@
     background: transparent;
     text-align: left;
   }
-  .menu button[role="menuitem"]:hover,
-  .menu .menu-item:hover {
+  .menu button[role="menuitem"]:hover {
     background: var(--film);
   }
   .menu .danger {

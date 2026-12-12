@@ -39,12 +39,27 @@ interface Prefs {
   /** Size of every control and panel (not the ink), 0.8–1.5. */
   uiScale: number;
   /** Ways to open the tool wheel. */
-  wheelHold: boolean;
+  /** A finger held still on the page: lasso, tool wheel, or nothing. */
+  fingerHold: "lasso" | "wheel" | "none";
   wheelRightClick: boolean;
   /** Pressing the pen's side button while hovering (offered on desktop once seen). */
   wheelPenHover: boolean;
   /** Keep a small wheel docked in a corner. */
   wheelPinned: boolean;
+  /** How the controls fade while drawing: all of them, only those the pen nears, or never. */
+  dim: "drawing" | "near" | "never";
+  /** No toolbar at all: tools come from the tool wheel. */
+  railHidden: boolean;
+  /** The toolbar folds itself away when not in use. */
+  railAuto: boolean;
+  /** Show a ring the size of the brush under a hovering pen. */
+  penRing: boolean;
+  /** Curve strokes between pen samples (off on slow devices). */
+  smoothInk: boolean;
+  /** The first-note tour was seen. */
+  toured: boolean;
+  /** A pen has been used on this device (finger "auto" navigates from then on). */
+  penSeen: boolean;
   /** A hovering pen has reported its side button here, so the hover option works on this device. */
   hoverButtonSeen: boolean;
   /** In-app updates: mode, channel, how often to check. */
@@ -67,6 +82,8 @@ interface Prefs {
 export const RAIL_SCALE = 0.85;
 /** Toolbar sizes the resize handle snaps between. */
 export const RAIL_MIN = 0.7, RAIL_MAX = 1.3;
+/** Toolbar "size" is now a width: at or past RAIL_WIDE it shows a second column. */
+export const RAIL_WIDE = 1.05, RAIL_WIDE_SCALE = 1.2;
 /** Interface sizes the settings slider allows. */
 export const UI_MIN = 0.8, UI_MAX = 1.5;
 /** Sizes being dragged in settings or on the toolbar: previewed live, saved on release. */
@@ -100,7 +117,7 @@ export function holdZoom(saved: number): number {
 export const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 function loadPrefs(): Prefs {
-  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, renderer: "auto", reopenPlace: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, wheelHold: true, wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS, theme: "system", darkShade: "dark", darkPages: true, newKind: "pages", sameName: "rename", welcomed: false };
+  const d: Prefs = { sort: "modified", view: "grid", start: "home", imageQuality: "standard", penButton: "erase-cut", fps: 0, overview: true, renderer: "auto", reopenPlace: true, finger: "auto", shapeHold: 500, shapesEditable: true, rail: { edge: "left", collapsed: false, scale: RAIL_SCALE }, uiScale: 1, fingerHold: "lasso", wheelRightClick: true, wheelPenHover: ANDROID, wheelPinned: false, dim: "drawing", railHidden: false, railAuto: false, penRing: true, smoothInk: true, toured: false, penSeen: false, hoverButtonSeen: false, updates: UPDATE_DEFAULTS, theme: "system", darkShade: "dark", darkPages: true, newKind: "pages", sameName: "rename", welcomed: false };
   try {
     const saved = migratePrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}"));
     return { ...d, ...saved, updates: withUpdateDefaults(saved.updates as Partial<UpdatePrefs> | undefined) };

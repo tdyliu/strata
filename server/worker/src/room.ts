@@ -12,7 +12,8 @@ export interface Sock {
 }
 
 export interface Store {
-  put(k: string, v: Code): Promise<void>;
+  /** Stores `v` unless `claimable` refuses; must check and write atomically. */
+  claim(k: string, v: Code): Promise<boolean>;
   get(k: string): Promise<Code | undefined>;
   del(k: string): Promise<void>;
   list(): Promise<Map<string, Code>>;
@@ -28,6 +29,9 @@ export interface TurnEnv {
   TURN_KEY_ID?: string;
   TURN_KEY_TOKEN?: string;
 }
+
+/** A code can be (re)written by its owner, or by anyone once it is missing or expired. */
+export const claimable = (old: Code | undefined, v: Code) => !old || old.owner === v.owner || v.at - old.at > CODE_TTL;
 
 type Att = { room: string; peer: string } | null;
 const send = (s: Sock) => (m: ServerMsg) => s.send(JSON.stringify(m));
@@ -56,7 +60,7 @@ export async function onMessage(ws: Sock, raw: string, all: () => Sock[], codes:
       if (me) rebuild(all).relay(me.peer, m.to, m.data);
       return;
     case "code-put":
-      if (me) await codes.put(m.code, { token: m.token, owner: `${me.room}:${me.peer}`, at: Date.now() });
+      if (me) await codes.claim(m.code, { token: m.token, owner: `${me.room}:${me.peer}`, at: Date.now() });
       return;
     case "code-get": {
       const c = await codes.get(m.code);

@@ -12,7 +12,7 @@ import { LatencyMeter } from "./latency";
 import { TouchTracker, type GestureEvent } from "./gestures";
 import { holdDetector, recognize, shapePoints, transformShape, type ShapeSpec } from "./shapes";
 import {
-  IDENT, apply, applyPoints, compose, handleAt, invert, itemsBox, lassoPick, lassoPickItems, rotateAbout, scaleAbout, selectionBox, translate, uniformScale,
+  IDENT, apply, applyPoints, compose, cornersOf, handleAt, invert, itemsBox, lassoPick, lassoPickItems, rotateAbout, scaleAbout, selectionBox, translate, uniformScale,
   type Affine, type Box, type Handle,
 } from "./select";
 import { Renderer, type DrawItem, type PageDraw } from "./renderer";
@@ -127,6 +127,8 @@ export interface EngineState {
   cropping: { page: number; item: ImageItem } | null;
   /** The lasso being drawn (screen px), and the current selection. */
   lasso: [number, number][] | null;
+  /** Outlines of what the lasso being drawn holds (screen px). */
+  lassoHits: [number, number][][] | null;
   selection: Selection | null;
   /** The selected objects. */
   selectedItems: Item[];
@@ -163,13 +165,12 @@ interface Active {
   pointerId: number;
   pointerType: string;
   t0: number;
-  fx: OneEuro;
-  fy: OneEuro;
+  filter: OneEuro;
   emitter: StampEmitter;
   stroke: Stroke;
   page: PageView;
   off: [number, number];
-  /** What to show this frame: the emitter, or a clone extended with predicted points. */
+  /** What to show this frame: the emitter's stamps so far. */
   shown: DrawItem;
   /** Draw-and-hold: fires once the pen rests. */
   still: { feed(x: number, y: number, t: number): boolean };
@@ -285,8 +286,10 @@ export class InkEngine {
   /** Called with raw pen pressure on every pen sample (e.g. a live marker on the curve editor). */
   onPressure: ((p: number) => void) | null = null;
   private curve: Curve = compile(DEFAULT_PRESSURE);
-  /** Once a pen has touched the canvas, fingers only navigate (palm rejection). */
+  /** Once a pen has touched the canvas, fingers only navigate (palm rejection). The app remembers it across launches. */
   penSeen = false;
+  /** Called the first time this engine sees a pen. */
+  onPenSeen: (() => void) | null = null;
 
   private active: Active | null = null;
   private erasing: Erasing | null = null;
@@ -300,6 +303,8 @@ export class InkEngine {
   private lastFrame = 0;
   /** Frame rate cap for panning and zooming; 0 = as fast as the display refreshes. */
   maxFps = 0;
+  /** The pen's eraser tool means its side button (Android: MainActivity re-issues S Pen button presses so). */
+  eraserIsButton = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
   /** "Rough preview while moving": keep an overview picture under the layer. */
   get overview(): boolean {
     return this.renderer.overview;
@@ -361,6 +366,8 @@ export class InkEngine {
   private scrub: number | null = null;
   /** Draw-and-hold delay before a stroke snaps to a shape; 0 turns snapping off. */
   holdMs = 500;
+  /** What a finger held still does: start a lasso, open the tool wheel (onHold), or nothing. */
+  fingerHold: "lasso" | "wheel" | "none" = "lasso";
   /** Snapped strokes keep their shape, so handles can come back later. */
   shapesEditable = true;
   private shapeEdit: ShapeEdit | null = null;
@@ -374,7 +381,7 @@ export class InkEngine {
   private textures: ItemTextures;
   /** Live copies drawn over the layer every frame. */
   private overlay: DrawItem[] = [];
-  private lassoing: { pointerId: number; page: PageView; pts: number[]; screen: [number, number][] } | null = null;
+  private lassoing: { pointerId: number; page: PageView; pts: number[]; screen: [number, number][]; hits?: [number, number][][]; at?: number } | null = null;
   private sel: Selection | null = null;
   /** The selection's cached picture needs redrawing. */
   private selDirty = false;
@@ -839,6 +846,7 @@ export class InkEngine {
       editing: this.editing,
       cropping: this.cropTarget(),
       lasso: this.lassoing ? this.lassoing.screen : null,
+      lassoHits: this.lassoing?.hits ?? null,
       selection: this.sel,
       selectedItems: this.selectedItems(),
     };
@@ -862,7 +870,7 @@ export class InkEngine {
     return !l?.locked && !l?.hidden;
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "opacity" | "pressure" | "penButton" | "maxFps" | "overview" | "activeLayer" | "fingerMode" | "holdMs" | "shapesEditable">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "opacity" | "pressure" | "penButton" | "maxFps" | "overview" | "activeLayer" | "fingerMode" | "fingerHold" | "holdMs" | "shapesEditable">>) {
     Object.assign(this, patch);
     if (patch.opacity !== undefined) this.opacity = Math.min(1, Math.max(0.05, patch.opacity));
     if (patch.pressure) this.curve = compile(patch.pressure);
@@ -1162,10 +1170,12 @@ export class InkEngine {
       }
       if (this.touches.size > 1 || this.active || this.erasing || this.gesture) return;
       if (this.fingerMode === "navigate" || (this.fingerMode === "auto" && this.penSeen)) {
+        if (this.touchSelection(e, p)) return;
         this.panning = { pointerId: e.pointerId, last: p }; // one finger pans once a pen is in play
         return;
       }
     } else if (e.pointerType === "pen") {
+      if (!this.penSeen) this.onPenSeen?.();
       this.penSeen = true;
       this.tracker.penDown();
       // A palm landed first: whatever it started (stroke, pan, pinch) yields to the pen.
@@ -1180,7 +1190,9 @@ export class InkEngine {
       this.panning = { pointerId: e.pointerId, last: p };
       return;
     }
-    if ((e.button !== 0 && e.button !== 5) || this.active || this.erasing) return;
+    // A pen touching down with its barrel button held reports button 2 (e.g. Android, Samsung S Pen).
+    const barrelDown = e.pointerType === "pen" && e.button === 2;
+    if ((e.button !== 0 && e.button !== 5 && !barrelDown) || this.active || this.erasing) return;
     if (this.allow && !this.allow(this.tool)) {
       this.canvas.setPointerCapture(e.pointerId);
       this.panning = { pointerId: e.pointerId, last: p }; // a tool this person may not use: the pen pans instead
@@ -1222,8 +1234,10 @@ export class InkEngine {
     // Eraser tool, the pen's eraser end (button 5 / buttons 32), or the barrel button held.
     // The pen's own erasers follow the penButton option at a fixed screen size; an eraser brush
     // brings its own mode and size.
-    const end = e.button === 5 || (e.buttons & 32) !== 0;
-    const barrel = !end && e.pointerType === "pen" && (e.buttons & 2) !== 0;
+    const eraserEnd = e.button === 5 || (e.buttons & 32) !== 0;
+    // On Android the S Pen's side button arrives as the eraser tool (see MainActivity.kt).
+    const end = eraserEnd && !this.eraserIsButton;
+    const barrel = !end && e.pointerType === "pen" && ((e.buttons & 2) !== 0 || barrelDown || eraserEnd);
     if (barrel && this.penButton === "lasso" && this.tool !== "lasso") this.tool = "lasso";
     const pen = end || (barrel && (this.penButton === "erase-cut" || this.penButton === "erase-whole"));
     if (this.tool === "lasso" && !pen) {
@@ -1286,8 +1300,7 @@ export class InkEngine {
       pointerId: e.pointerId,
       pointerType: e.pointerType,
       t0: e.timeStamp,
-      fx: new OneEuro(),
-      fy: new OneEuro(),
+      filter: new OneEuro(),
       emitter,
       stroke,
       page,
@@ -1308,8 +1321,7 @@ export class InkEngine {
   /** Smooth one event in screen space, convert to world, feed the stroke. */
   private sample(a: Active, e: PointerEvent, commit: boolean) {
     const [x, y] = this.local(e);
-    const sx = a.fx.filter(x, e.timeStamp);
-    const sy = a.fy.filter(y, e.timeStamp);
+    const [sx, sy] = a.filter.filter(x, y, e.timeStamp);
     const [gx, gy] = toWorld(this.view, sx, sy);
     const wx = gx - a.off[0]; // page-local
     const wy = gy - a.off[1];
@@ -1322,15 +1334,12 @@ export class InkEngine {
     if (commit) a.stroke.points.push(...pt);
   }
 
-  /** Extend a throwaway copy of the stroke with predicted events, for display only. */
-  private showActive(a: Active, e: PointerEvent) {
-    const predicted = e.getPredictedEvents?.() ?? [];
-    let src = a.emitter;
-    if (predicted.length) {
-      const ghost: Active = { ...a, fx: a.fx.clone(), fy: a.fy.clone(), emitter: a.emitter.clone() };
-      for (const pe of predicted) this.sample(ghost, pe, false);
-      src = ghost.emitter;
-    }
+  /**
+   * Show the live stroke as far as the pen has really gone. Predicted events were drawn ahead once,
+   * but on a 120 Hz tablet they overshot the tip and flickered back on every turn of a letter.
+   */
+  private showActive(a: Active, _e: PointerEvent) {
+    const src = a.emitter;
     a.shown.stamps = src.stamps;
     a.shown.count = src.count;
     a.shown.bbox = src.bbox;
@@ -1369,6 +1378,11 @@ export class InkEngine {
         const [wx, wy] = toWorld(this.view, ...q);
         l.pts.push(wx - ox, wy - oy);
         l.screen.push(q);
+      }
+      // What the loop holds so far, outlined while drawing (rechecked at most every 50 ms).
+      if (!l.at || e.timeStamp - l.at > 50) {
+        l.at = e.timeStamp;
+        l.hits = this.lassoOutline(l.page, l.pts);
       }
       this.changed();
       return;
@@ -1511,12 +1525,39 @@ export class InkEngine {
       }
       return this.changed();
     }
-    const ids = lassoPick(l.pts, pg.strokes.filter((x2) => this.editable(pg, x2)));
-    const items = lassoPickItems(
-      l.pts,
-      pg.items.filter((it) => this.pickable(pg, it)).map((it) => ({ id: it.id, x: it.x, y: it.y, rot: it.rot, ...wh(shownSize(it)) })),
-    );
+    const { ids, items } = this.lassoPicks(pg, l.pts);
     this.select(ids.length || items.length ? { page: i, ids, items } : null);
+  }
+
+  private lassoPicks(pg: PageView, pts: number[]) {
+    const placed = pg.items.filter((it) => this.pickable(pg, it)).map((it) => ({ id: it.id, x: it.x, y: it.y, rot: it.rot, ...wh(shownSize(it)) }));
+    const ids = lassoPick(pts, pg.strokes.filter((x2) => this.editable(pg, x2)));
+    const items = lassoPickItems(pts, placed);
+    return { ids, items, placed };
+  }
+
+  /** Screen outlines of what a lasso holds: each stroke's path (thinned) and each object's corners. */
+  private lassoOutline(pg: PageView, pts: number[]): [number, number][][] {
+    if (pts.length < 6) return [];
+    const { ids, items, placed } = this.lassoPicks(pg, pts);
+    const [ox, oy] = origin(pg.rect);
+    const at = (x: number, y: number) => toScreen(this.view, x + ox, y + oy) as [number, number];
+    const want = new Set(ids);
+    const out: [number, number][][] = [];
+    for (const st of pg.strokes) {
+      if (!want.has(st.id)) continue;
+      const n = Math.floor(st.points.length / POINT_STRIDE);
+      const step = Math.max(1, Math.floor(n / 64));
+      const line: [number, number][] = [];
+      for (let k = 0; k < n; k += step) line.push(at(st.points[k * POINT_STRIDE], st.points[k * POINT_STRIDE + 1]));
+      if (n > 1 && (n - 1) % step) line.push(at(st.points[(n - 1) * POINT_STRIDE], st.points[(n - 1) * POINT_STRIDE + 1]));
+      out.push(line);
+    }
+    for (const it of placed) if (items.includes(it.id)) {
+      const c = cornersOf(it).map(([x, y]) => at(x, y));
+      out.push([...c, c[0]]);
+    }
+    return out;
   }
 
   /** Selects strokes on a page (or clears the selection). Selected strokes leave the layer and draw from their own picture. */
@@ -1852,11 +1893,37 @@ export class InkEngine {
         this.changed();
         break;
       case "hold":
-        if (this.active || this.erasing || !this.onHold) return;
+        if (this.active || this.erasing || this.lassoing || this.fingerHold === "none") return;
         this.panning = null;
-        this.onHold(g.x, g.y);
+        if (this.fingerHold === "lasso") this.touchLasso();
+        else this.onHold?.(g.x, g.y);
         break;
     }
+  }
+
+  /** A finger held still on the page starts a lasso there; moving it draws the loop. */
+  private touchLasso() {
+    if (this.touches.size !== 1) return;
+    const [[id, p]] = [...this.touches];
+    const [wx, wy] = toWorld(this.view, ...p);
+    const i = this.pageUnder(wx, wy);
+    if (i < 0) return;
+    const pg = this.pages[i];
+    const [ox, oy] = origin(pg.rect);
+    this.select(null);
+    this.lassoing = { pointerId: id, page: pg, pts: [wx - ox, wy - oy], screen: [p] };
+    this.changed();
+  }
+
+  /** A finger landing on the selection's box or handles moves or reshapes it. */
+  private touchSelection(e: PointerEvent, p: Vec): boolean {
+    const sel = this.sel;
+    const pg = sel && this.pages[sel.page];
+    if (!sel || !pg) return false;
+    const h = handleAt(sel.box, sel.xf, this.view, p[0], p[1], origin(pg.rect));
+    if (!h) return false;
+    this.selDrag = { pointerId: e.pointerId, handle: h, start: toWorld(this.view, ...p), xf0: sel.xf };
+    return true;
   }
 
   private startGesture() {
