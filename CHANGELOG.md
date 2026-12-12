@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- New app icon: three ink strokes stacked like layers. On Android it fits any icon shape and supports themed icons.
 - Sync with OneDrive: sign in through your browser in Settings > Sync. Strata can only open its own folder there (Apps/Strata).
 - Folders and notes synced on one device appear on the others by themselves. Single notes can sync on their own, from the note's menu.
 - Sync now button in the library, or pull the list down.

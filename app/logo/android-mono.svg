@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 96 96">
+  <!-- inside the circle every launcher shape keeps -->
+  <g transform="translate(48 48) scale(.62) translate(-48.5 -52)">
+  <path fill="#fff" d="M14 33C26 19 39 20 50 27S72 34 83 20C78 37 64 43 49 37S28 28 14 33Z"/>
+  <path fill="#fff" d="M13 53C26 37 39 38 50 46S73 53 84 38C79 58 64 65 49 58S28 47 13 53Z"/>
+  <path fill="#fff" d="M14 75C27 57 39 59 50 67S73 74 83 60C78 80 64 87 48 80S28 69 14 75Z"/>
+  </g>
+</svg>

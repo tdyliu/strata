@@ -136,3 +136,7 @@ Character: exact, unhurried, a little mineral. World: drafting film, graphite, c
 - **One main action in the library header.** New note leads; Import and Join live in its menu; New folder and Select are quiet 20 px icons.
 - **Folders are quiet tiles.** A colour tag is an 8 px dot before the name; an empty folder says "Empty".
 - **Note cards fill the row** (`minmax(168px, 1fr)`), so a tablet isn't mostly empty.
+
+## App icon (December 2026)
+
+Three ink strokes stacked like layers, gold `#E0B45C`, pale teal `#8CC0BC` and cream `#F3EFE4` on deep teal `#12393F`. The sources are the SVGs in `app/logo/`. To regenerate, run `pnpm tauri icon logo/icons.json` in `app/`, delete `src-tauri/icons/ios`, and copy `src-tauri/icons/128x128.png` to `static/favicon.png`.
