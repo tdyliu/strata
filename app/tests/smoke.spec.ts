@@ -320,7 +320,7 @@ test("frame rate option caps panning frames; default is uncapped", async ({ page
   const capped = await frames();
   expect(capped).toBeLessThanOrEqual(32);
   // CI renders in software at 20-45 fps, so "uncapped is faster" is only checkable on a machine that outruns the cap.
-  if (free > 45) expect(capped).toBeGreaterThanOrEqual(20);
+  if (free > 45) expect(capped).toBeLessThan(free - 8);
 });
 
 test("pen eraser end cuts by default; the option makes it delete whole strokes", async ({ page }) => {
