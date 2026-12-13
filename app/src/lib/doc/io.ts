@@ -33,6 +33,29 @@ export interface FileData {
 /** Running inside Tauri (not a plain browser tab, e.g. the Playwright smoke test). */
 export const native = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/** The web app: notes live in the browser's private storage (docs/WEB-APP.md). */
+export const web = !native && typeof navigator !== "undefined" && typeof navigator.storage?.getDirectory === "function";
+/** Notes can be saved here: the native apps, or the web app. Sync, updates and the notes folder stay native-only. */
+export const canSave = native || web;
+
+let store: Promise<{ fs: import("../web/fs").Fs; lib: import("../web/library").WebLibrary }> | null = null;
+/** The web app's file system and library, loaded on first use. Tests may swap in their own. */
+export function webStore() {
+  store ??= Promise.all([import("../web/fs"), import("../web/library")]).then(([f, l]) => {
+    const fs = new f.OpfsFs();
+    void navigator.storage.persist?.(); // ask the browser not to clear notes to free space
+    return { fs, lib: new l.WebLibrary(fs) };
+  });
+  return store;
+}
+export const setWebStore = (s: Awaited<ReturnType<typeof webStore>>) => void (store = Promise.resolve(s));
+const RECOVERY = "/recovery";
+/** Web app: picked files waiting to become notes (PDFs until first saved), and export scratch. */
+export const IMPORTS = "/imports";
+export const writeWebFile = async (path: string, bytes: Uint8Array) => (await webStore()).fs.write(path, bytes);
+export const removeWebFile = async (path: string) => (await webStore()).fs.remove(path);
+const KEYS = "/share-keys.json";
+
 /** Same layout as `frame` in src-tauri/src/lib.rs: [u32 LE header length][header JSON][doc][files...]. */
 export function frame(d: FileData, path?: string): Uint8Array {
   const files = [...d.files];
@@ -73,15 +96,26 @@ export async function openFrame(b: Uint8Array): Promise<FileData> {
 }
 
 export async function readNote(path: string): Promise<FileData> {
+  if (!native) {
+    const { fs } = await webStore();
+    const { readStrata } = await import("../web/strata");
+    return readStrata(await fs.read(path));
+  }
   return openFrame(new Uint8Array(await invoke<ArrayBuffer>("open_document", { path })));
 }
 
 export async function writeNote(path: string, d: FileData): Promise<void> {
+  if (!native) {
+    const { fs } = await webStore();
+    const { writeStrata } = await import("../web/strata");
+    return fs.write(path, await writeStrata(d));
+  }
   await invoke("save_document", frame(d, path));
 }
 
 /** Any file's bytes: a PDF, an image. Paths or Android content URIs. */
 export async function readBytes(path: string): Promise<Uint8Array> {
+  if (!native) return (await webStore()).fs.read(path);
   return new Uint8Array(await invoke<ArrayBuffer>("read_bytes", { path }));
 }
 
@@ -109,17 +143,37 @@ export async function writeZip(path: string, entries: [string, Uint8Array, boole
   await invoke("write_zip", out);
 }
 
-export const recoveryDir = () => invoke<string>("recovery_dir");
-export const listRecovery = () => invoke<string[]>("list_recovery");
-export const discardRecovery = (path: string) => invoke<void>("discard_recovery", { path });
+export const recoveryDir = () => (native ? invoke<string>("recovery_dir") : Promise.resolve(RECOVERY));
+export async function listRecovery(): Promise<string[]> {
+  if (native) return invoke<string[]>("list_recovery");
+  const { fs } = await webStore();
+  const found = await fs.list(RECOVERY).catch(() => []);
+  return found.filter((e) => !e.dir && e.name.endsWith(".strata")).map((e) => `${RECOVERY}/${e.name}`).sort();
+}
+export async function discardRecovery(path: string): Promise<void> {
+  if (native) return invoke<void>("discard_recovery", { path });
+  if (!path.startsWith(`${RECOVERY}/`) || path.slice(RECOVERY.length + 1).includes("/")) throw new Error("not a recovery file");
+  await (await webStore()).fs.remove(path);
+}
 /** Tells sync a tab opened (with its Yjs state vector) or closed `path`. Silent outside the app. */
 export const syncSetOpen = (path: string, open: boolean, state?: Uint8Array) =>
   native ? invoke<void>("sync_set_open", { path, open, state: state ? [...state] : null }).catch(() => {}) : Promise.resolve();
 /** Tells sync a tab wrote `path`. */
 export const syncSaved = (path: string) => (native ? invoke<void>("sync_saved", { path }).catch(() => {}) : Promise.resolve());
 /** A note's share keys on this device, which sync shares with this person's other devices. */
-export const shareKeysGet = (docId: string) => invoke<ShareKey[]>("share_keys_get", { docId });
-export const shareKeysAdd = (docId: string, keys: ShareKey[]) => invoke<ShareKey[]>("share_keys_add", { docId, keys });
+async function webKeys(): Promise<Record<string, ShareKey[]>> {
+  const { fs } = await webStore();
+  return fs.read(KEYS).then((b) => JSON.parse(new TextDecoder().decode(b)), () => ({}));
+}
+export const shareKeysGet = async (docId: string) => (native ? invoke<ShareKey[]>("share_keys_get", { docId }) : ((await webKeys())[docId] ?? []));
+export async function shareKeysAdd(docId: string, keys: ShareKey[]): Promise<ShareKey[]> {
+  if (native) return invoke<ShareKey[]>("share_keys_add", { docId, keys });
+  const all = await webKeys();
+  const had = all[docId] ?? [];
+  all[docId] = [...had, ...keys.filter((k) => !had.some((h) => h.pub === k.pub))];
+  await (await webStore()).fs.write(KEYS, new TextEncoder().encode(JSON.stringify(all)));
+  return all[docId];
+}
 export const syncNow = () => (native ? invoke<void>("sync_now").catch(() => {}) : Promise.resolve());
 
 /** What happened when the notes folder moved (mirrors `notes_dir::MoveOutcome`). */
@@ -142,9 +196,12 @@ export function remapPath(p: string, pairs: [string, string][]): string {
 
 /** A free path in the default notes folder (~/Strata on desktop). */
 /** A path for a new note; with `replace`, a note already named `title` goes to the Bin and its name is reused. */
-export const newNotePath = (title: string, folder?: string | null, replace = false) =>
-  invoke<string>("new_note_path", { title, folder: folder || null, replace });
-export const startupPaths = () => invoke<string[]>("startup_paths");
+export const newNotePath = async (title: string, folder?: string | null, replace = false) =>
+  native ? invoke<string>("new_note_path", { title, folder: folder || null, replace }) : (await webStore()).lib.newNotePath(title, folder || null, replace);
+export const startupPaths = () => (native ? invoke<string[]>("startup_paths") : Promise.resolve([]));
+
+/** The folder a path is in. */
+export const folderOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
 
 /** "C:\\notes\\Trip.strata" or a content:// URI -> "Trip". */
 export function titleFromPath(path: string): string {
@@ -191,17 +248,22 @@ export interface Trashed {
   isDir: boolean;
 }
 
+/** Native: the Rust library. Web: the same operations on the browser's storage (web/library.ts). */
+const w = async () => (await webStore()).lib;
 export const lib = {
-  scan: () => invoke<Library>("library_scan"),
-  entry: async (path: string, name: string) => new Uint8Array(await invoke<ArrayBuffer>("library_entry", { path, name })),
-  mkdir: (parent: string, name: string) => invoke<string>("library_mkdir", { parent, name }),
-  rename: (path: string, name: string) => invoke<string>("library_rename", { path, name }),
-  move: (paths: string[], dest: string) => invoke<[string, string][]>("library_move", { paths, dest }),
-  setNote: (path: string, patch: { pinned?: boolean; tags?: string[] }) => invoke<void>("library_set_note", { path, ...patch }),
-  setColor: (path: string, color: string | null) => invoke<void>("library_set_color", { path, color }),
-  setTemplate: (path: string, template: string | null) => invoke<void>("library_set_template", { path, template }),
-  trash: (paths: string[]) => invoke<void>("library_trash", { paths }),
-  bin: () => invoke<Trashed[]>("library_bin"),
-  restore: (ids: string[]) => invoke<string[]>("library_restore", { ids }),
-  purge: (ids: string[]) => invoke<void>("library_purge", { ids }),
+  scan: async () => (native ? invoke<Library>("library_scan") : (await w()).scan()),
+  entry: async (path: string, name: string) =>
+    native ? new Uint8Array(await invoke<ArrayBuffer>("library_entry", { path, name })) : (await w()).entry(path, name),
+  mkdir: async (parent: string, name: string) => (native ? invoke<string>("library_mkdir", { parent, name }) : (await w()).mkdir(parent, name)),
+  rename: async (path: string, name: string) => (native ? invoke<string>("library_rename", { path, name }) : (await w()).rename(path, name)),
+  move: async (paths: string[], dest: string) => (native ? invoke<[string, string][]>("library_move", { paths, dest }) : (await w()).move(paths, dest)),
+  setNote: async (path: string, patch: { pinned?: boolean; tags?: string[] }) =>
+    native ? invoke<void>("library_set_note", { path, ...patch }) : (await w()).setNote(path, patch),
+  setColor: async (path: string, color: string | null) => (native ? invoke<void>("library_set_color", { path, color }) : (await w()).setColor(path, color)),
+  setTemplate: async (path: string, template: string | null) =>
+    native ? invoke<void>("library_set_template", { path, template }) : (await w()).setTemplate(path, template),
+  trash: async (paths: string[]) => (native ? invoke<void>("library_trash", { paths }) : (await w()).trash(paths)),
+  bin: async () => (native ? invoke<Trashed[]>("library_bin") : (await w()).bin()),
+  restore: async (ids: string[]) => (native ? invoke<string[]>("library_restore", { ids }) : (await w()).restore(ids)),
+  purge: async (ids: string[]) => (native ? invoke<void>("library_purge", { ids }) : (await w()).purge(ids)),
 };

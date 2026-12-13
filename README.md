@@ -22,7 +22,7 @@ Pick the file for your device from the [latest release](https://github.com/tdyli
 
 The installers aren't code-signed yet, which is why Windows and macOS ask once.
 
-**iPad and iPhone:** a Home Screen web app is being built ([plan](docs/WEB-APP.md)). The browser version linked above draws today but can't save yet.
+**iPad and iPhone:** open [tdyliu.github.io/strata](https://tdyliu.github.io/strata/) in Safari, then Share, Add to Home Screen. It works offline and keeps notes on the device; sync isn't in the web app yet. [What the web app can and can't do](docs/WEB-APP.md).
 
 ## What it does
 

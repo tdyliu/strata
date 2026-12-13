@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { native } from "$lib/doc/io";
+  import { canSave, native } from "$lib/doc/io";
   import type { Tab, Tabs } from "$lib/doc/tabs.svelte";
 
   let { tabs, tab }: { tabs: Tabs; tab: Tab } = $props();
@@ -8,7 +8,7 @@
   /** Google Docs-style: one glanceable state per note. */
   const status = $derived.by(() => {
     if (tab.error) return { kind: "error", text: "Couldn't save" } as const;
-    if (tab.saving || (native && tab.dirty && tab.autosave)) return { kind: "saving", text: "Saving…" } as const;
+    if (tab.saving || (canSave && tab.dirty && tab.autosave)) return { kind: "saving", text: "Saving…" } as const;
     if (!tab.path) return { kind: "none", text: tab.autosave ? "Not saved yet" : "Not saved yet. Autosave is off" } as const;
     if (tab.dirty) return { kind: "dirty", text: "Unsaved changes" } as const;
     const as = tab.kind === "pdf" ? " as a Strata PDF" : "";
@@ -56,15 +56,15 @@
           type="checkbox"
           role="switch"
           checked={tab.autosave}
-          disabled={!native}
+          disabled={!canSave}
           onchange={(e) => tabs.setAutosave(tab, e.currentTarget.checked)}
         />
       </label>
-      {#if native && (tab.dirty || !tab.path)}
+      {#if canSave && (tab.dirty || !tab.path)}
         <button onclick={() => ((open = false), tabs.save(tab))}>Save now</button>
       {/if}
-      {#if native}
-        <button onclick={() => ((open = false), tabs.save(tab, true))}>Save a copy as…</button>
+      {#if canSave}
+        <button onclick={() => ((open = false), tabs.save(tab, true))}>{native ? "Save a copy as…" : "Save a copy"}</button>
       {/if}
       <button onclick={() => ((open = false), (tabs.exportAsk = true))}>Export…</button>
     </div>

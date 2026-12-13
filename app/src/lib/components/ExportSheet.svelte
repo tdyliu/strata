@@ -1,6 +1,7 @@
 <script lang="ts">
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-  import { native } from "$lib/doc/io";
+  import { canSave, native } from "$lib/doc/io";
+  import { writeZip } from "$lib/web/zip";
   import type { Tab, Tabs } from "$lib/doc/tabs.svelte";
   import { exporters, type Exporter } from "$lib/export/registry";
   import "$lib/export/builtins";
@@ -15,8 +16,8 @@
   }: { tabs: Tabs; tab: Tab; current: number; selection?: number[]; onclose: () => void } = $props();
 
   let dialog: HTMLDialogElement;
-  // The browser build downloads bytes; a .strata copy needs the desktop app.
-  const list = exporters().filter((e) => native || e.id !== "strata.note");
+  // Outside the app files download (or go to the share sheet); a .strata copy needs a place to save the note.
+  const list = exporters().filter((e) => canSave || e.id !== "strata.note");
   let id = $state(list[0].id);
   const ex = $derived(list.find((e) => e.id === id)!);
   const opts: Record<string, Record<string, unknown>> = $state(Object.fromEntries(list.map((e) => [e.id, { ...(e.defaults ?? {}) }])));
@@ -33,8 +34,16 @@
     dialog.showModal();
   });
 
-  /** Browser build: hand the bytes to the browser as downloads. */
-  function download(name: string, bytes: Uint8Array) {
+  /** Web: the share sheet where there is one (iPad, iPhone, Android), else a download. */
+  async function download(name: string, bytes: Uint8Array) {
+    const file = new File([bytes as BlobPart], name);
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        return await navigator.share({ files: [file] });
+      } catch (e) {
+        if ((e as DOMException).name === "AbortError") return;
+      }
+    }
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([bytes as BlobPart]));
     a.download = name;
@@ -55,8 +64,9 @@
       }
       const out = await e.run({ doc: tab.doc, files: tab.files, title: tab.title, pages }, o);
       for (const f of out) {
-        if (!("bytes" in f)) throw new Error("this format needs the desktop app");
-        download(f.name, f.bytes);
+        if ("note" in f) await download(f.name, await tabs.noteBytes(tab));
+        else if ("zip" in f) await download(f.name, await writeZip(f.zip));
+        else await download(f.name, f.bytes);
       }
       onclose();
     } catch (err) {

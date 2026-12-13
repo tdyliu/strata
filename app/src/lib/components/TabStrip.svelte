@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fit } from "./fit";
   import NewNoteButton from "./NewNoteButton.svelte";
-  import { native, titleFromPath } from "$lib/doc/io";
+  import { canSave, titleFromPath } from "$lib/doc/io";
   import type { Tabs } from "$lib/doc/tabs.svelte";
   import SaveStatus from "./SaveStatus.svelte";
   import UpdatePill from "./UpdatePill.svelte";
@@ -71,7 +71,7 @@
   {#if tabs.active}<SaveStatus {tabs} tab={tabs.active} />{/if}
   <UpdatePill {tabs} />
   <NewNoteButton compact kind={tabs.newKind} onnew={(kind) => tabs.newNote(null, kind)} />
-  {#if native}
+  {#if canSave}
     <div class="open">
       <button
         class="icon"

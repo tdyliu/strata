@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Strata runs as a web app at https://tdyliu.github.io/strata/: add it to the Home Screen on an iPad or iPhone (or install it from Chrome or Edge) and it opens offline and keeps notes on the device, with the library, bin, import and export. Sync and the notes folder stay in the installed apps; see docs/WEB-APP.md for what a web app can't do.
 
 ## v0.11.0 — OneDrive sync and live notes between your devices (2026-12-12)
 - A synced note open on two of your devices is live: strokes and cursors show on the other as you draw, without sharing it first. Settings > Collaboration > Live editing between my devices turns it off on a device; notes you shared stay live.

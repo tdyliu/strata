@@ -69,7 +69,11 @@ test("tabs keep separate documents", async ({ page }) => {
   await page.getByRole("button", { name: "Undo" }).click();
   expect(await strokes(page)).toBe(1);
 
-  // Unsaved work asks first. Cancel keeps the tab; "Don't save" closes it.
+  // Unsaved work asks first (with autosave off: the browser build saves notes now). Cancel keeps the tab; "Don't save" closes it.
+  await page.evaluate(() => {
+    const t = (window as unknown as { __strataTabs: { list: unknown[]; setAutosave(t: unknown, on: boolean): void } }).__strataTabs;
+    for (const tab of t.list) t.setAutosave(tab, false);
+  });
   await expect(page.getByRole("button", { name: /^Not saved yet/ })).toBeVisible();
   await page.getByRole("button", { name: "Close Untitled" }).last().click();
   const dialog = page.locator("dialog[open]");

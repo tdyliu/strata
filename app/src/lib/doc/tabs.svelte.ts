@@ -50,6 +50,16 @@ const FILTERS = [{ name: "Strata note", extensions: ["strata"] }];
 /** Built when the picker opens, so importers registered later (plugins) are offered too. */
 const openFilters = () => [{ name: "Notes, PDFs and other apps' notes", extensions: IMPORT_EXTS() }, ...FILTERS, { name: "PDF", extensions: ["pdf"] }];
 
+/** The browser's file picker (web app). Resolves with nothing if it's dismissed. */
+function pickFiles(exts: string[]): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: exts.map((e) => `.${e}`).join(",") });
+    input.onchange = () => resolve([...(input.files ?? [])]);
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+
 /** A PDF by name, or (for content URIs, which have none) by its first bytes. */
 export function isPdf(path: string, head?: Uint8Array): boolean {
   if (/\.pdf$/i.test(path)) return true;
@@ -239,7 +249,7 @@ export class Tabs {
     tab.dirty = true;
     tab.rev++;
     // Waits for a pause in writing, and for the note's pace since its last save.
-    if (io.native) {
+    if (io.canSave) {
       clearTimeout(tab.timer);
       const wait = Math.max(AUTOSAVE_MS, tab.savedAt + autosaveDelay(tab.writeMs) - performance.now());
       tab.timer = window.setTimeout(() => ((tab.timer = 0), this.autosave(tab)), wait);
@@ -349,7 +359,7 @@ export class Tabs {
   /** Notes from before v0.11 hold share keys in the file. A shared one's move to the app, so its links go
    *  on working; true when the file should be written again without them. */
   private async shedKeys(doc: NoteDoc, m: io.Manifest): Promise<boolean> {
-    if (!io.native || !m.docId || !m.shareKeys?.length) return false;
+    if (!io.canSave || !m.docId || !m.shareKeys?.length) return false;
     if (!doc.ydoc.getArray("collab:links").length) return true;
     return io.shareKeysAdd(m.docId, m.shareKeys).then(() => true, () => false);
   }
@@ -429,9 +439,39 @@ export class Tabs {
 
   /** Opens or imports picked files; false when the picker was cancelled. */
   async openWithDialog(): Promise<boolean> {
+    if (!io.native) return this.importPicked(await pickFiles(openFilters().flatMap((f) => f.extensions)));
     const picked = await openDialog({ multiple: true, filters: openFilters() });
     if (picked) await this.openPaths(picked);
     return !!picked;
+  }
+
+  /** Web app: files picked in the browser. Notes go into the library; PDFs and other apps' notes open as new notes. */
+  async importPicked(files: File[]): Promise<boolean> {
+    for (const file of files) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (/\.strata$/i.test(file.name)) {
+        const path = await io.newNotePath(io.titleFromPath(file.name));
+        await io.writeWebFile(path, bytes);
+        await this.openPaths([path]);
+      } else {
+        const path = `${io.IMPORTS}/${Date.now()}-${file.name.replace(/[\\/]/g, "-")}`;
+        await io.writeWebFile(path, bytes);
+        await this.openPaths([path]);
+        if (!isPdf(path, bytes)) void io.removeWebFile(path); // imported notes keep nothing; a PDF stays until saved
+      }
+    }
+    return files.length > 0;
+  }
+
+  /** A `.strata` copy of the tab as bytes (web app export). */
+  async noteBytes(tab: Tab): Promise<Uint8Array> {
+    const tmp = `${io.IMPORTS}/export-${tab.id}.strata`;
+    if (!(await this.writeCopy(tab, tmp))) throw new Error(tab.error || "couldn't write the note");
+    try {
+      return await io.readBytes(tmp);
+    } finally {
+      void io.removeWebFile(tmp);
+    }
   }
 
   /** Notes recovered from a session that ended with unsaved, untitled work. */
@@ -448,11 +488,13 @@ export class Tabs {
 
   /** Writes the tab to its file. A new note goes to the default notes folder; only `as` asks where. */
   async save(tab: Tab, as = false): Promise<boolean> {
-    if (!io.native) return false;
+    if (!io.canSave) return false;
     if (tab.kind === "pdf") return this.savePdf(tab, as);
     let path = tab.path;
     if (!path && !as) path = await io.newNotePath(tab.title, tab.folder, this.mayReplace(tab));
-    if (!path || as) {
+    // The web app has no save dialog: a copy goes beside the note, numbered.
+    if (!io.native && as) path = await io.newNotePath(tab.title, tab.folder ?? (tab.path ? io.folderOf(tab.path) : null));
+    else if (!path || as) {
       path = await saveDialog({ defaultPath: `${tab.title}.strata`, filters: FILTERS });
       if (!path) return false;
     }
@@ -509,6 +551,17 @@ export class Tabs {
    * replace the open file.
    */
   private async savePdf(tab: Tab, as: boolean): Promise<boolean> {
+    // The web app keeps no PDF files of its own: a PDF saves as a note, with the PDF inside it.
+    if (!io.native) {
+      const imported = tab.path;
+      const path = await io.newNotePath(tab.title, tab.folder);
+      if (!(await this.write(tab, path, true))) return false;
+      Object.assign(tab, { kind: "note", path });
+      if (imported?.startsWith(io.IMPORTS)) void io.removeWebFile(imported);
+      this.persist();
+      this.remember(path);
+      return true;
+    }
     if (!as && tab.path) return (await this.redactCheck(tab)) && this.writePdf(tab, tab.path, { mode: "strata", dpi: 300 });
     const path = await saveDialog({ defaultPath: `${tab.title} copy.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }, ...FILTERS] });
     if (!path) return false;
@@ -747,7 +800,7 @@ export class Tabs {
     const empty = !tab.path && tab.doc.pageIds.every((_, i) => tab.doc.strokes(i).length === 0 && tab.doc.items(i).length === 0);
     if (!tab.dirty || empty) return true;
     // Autosaving: finish the pending write instead of asking.
-    if (tab.autosave && io.native && (await this.save(tab))) return true;
+    if (tab.autosave && io.canSave && (await this.save(tab))) return true;
     this.activate(tab.id); // show what the question is about
     const choice = await new Promise<CloseChoice>((resolve) => (this.confirming = { tab, resolve }));
     this.confirming = null;

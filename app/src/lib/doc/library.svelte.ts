@@ -4,7 +4,7 @@ import { migratePrefs } from "./prefs";
 import { PEN_GRACE_MS } from "../ink/gestures";
 import { UPDATE_DEFAULTS, withUpdateDefaults, type UpdatePrefs } from "../updates.svelte";
 import { folderTemplate } from "./folders";
-import { lib, native, type LibFolder, type LibNote, type Library, type Trashed } from "./io";
+import { canSave, lib, type LibFolder, type LibNote, type Library, type Trashed } from "./io";
 
 export type Place = "folder" | "recent" | "bin";
 export type StartView = "resume" | "home" | "new";
@@ -219,7 +219,7 @@ export class LibraryStore {
   }
 
   async refresh() {
-    if (!native) return;
+    if (!canSave) return;
     try {
       this.data = await lib.scan();
       if (this.folder && !this.data.folders.some((f) => f.path === this.folder)) this.folder = "";
@@ -231,7 +231,7 @@ export class LibraryStore {
   }
 
   async refreshBin() {
-    if (native) this.bin = await this.run(() => lib.bin(), []);
+    if (canSave) this.bin = await this.run(() => lib.bin(), []);
   }
 
   /** Loads thumbnails for every listed note whose file changed since its thumbnail was read. */

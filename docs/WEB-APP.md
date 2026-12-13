@@ -1,6 +1,6 @@
 # Web app (iPad and iPhone)
 
-Status: design, not started. Owner asked for it on 2026-12-11; order against the plugin framework not decided.
+Status: phase 1 built (2026-12-12), not yet tried on a real iPad. Code: `app/src/lib/web/` (zip, `.strata`, file system, library), `io.ts` (`web`, `canSave`), `src/service-worker.ts`, `static/manifest.webmanifest`. Tests: `web/*.test.ts`, `tests/web-app.spec.ts`, and `strata-format/tests/web_written.rs` (the native side reads a file the web app wrote).
 
 ## Goal
 

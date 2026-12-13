@@ -13,7 +13,10 @@
       css: (t: number) => `opacity:${t};transform:scale(${1 + (1 - t) * 0.04 * dir})`,
     };
   }
-  import { native, type LibFolder, type LibNote } from "$lib/doc/io";
+  import { canSave, native, web, type LibFolder, type LibNote } from "$lib/doc/io";
+  /** Web app opened in a browser tab, not from the Home Screen or as an installed app. */
+  const installed = typeof window !== "undefined" && (matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true);
+  let hideInstall = $state(typeof localStorage !== "undefined" && localStorage.getItem("strata.installHint") === "hidden");
   import { uiZoom } from "./zoom";
   import Settings from "./Settings.svelte";
   import NewNoteButton from "./NewNoteButton.svelte";
@@ -340,8 +343,14 @@
         {syncStore.refreshing ? "Syncing…" : pulled >= PULL ? "Let go to sync" : "Pull down to sync"}
       </p>
     {/if}
-    {#if !native}
-      <p class="empty">The library shows your Strata notes folder. It works in the installed app, not in a browser tab.</p>
+    {#if web && !installed && !hideInstall}
+      <p class="install" role="note">
+        <span>Add Strata to your Home Screen (Share, then Add to Home Screen) or install it from the address bar. Safari can clear notes kept in an ordinary tab after a week away; an installed app keeps them.</span>
+        <button class="quiet" onclick={() => (localStorage.setItem("strata.installHint", "hidden"), (hideInstall = true))}>Hide</button>
+      </p>
+    {/if}
+    {#if !canSave}
+      <p class="empty">This browser can't keep notes. Use a current Safari, Chrome, Edge or Firefox, or the installed app.</p>
     {:else if store.place === "bin"}
       <div class="head">
         <h1>Bin</h1>
@@ -424,7 +433,7 @@
             kind={store.prefs.newKind}
             onnew={(kind) => onnew(store.place === "folder" ? store.here : store.data?.root ?? "", kind)}
             extras={[
-              ...(native ? [["Import…", "PDFs, pictures or notes from elsewhere", () => void tabs.openWithDialog()] as [string, string, () => void]] : []),
+              ...(canSave ? [["Import…", "PDFs, pictures or notes from elsewhere", () => void tabs.openWithDialog()] as [string, string, () => void]] : []),
               ...(onjoin ? [["Join a shared note…", "With a link or an 8-letter code", onjoin] as [string, string, () => void]] : []),
             ]}
           />
@@ -831,6 +840,22 @@
     gap: 4px;
   }
   .hint,
+  .install {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin: 12px 0 20px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--rule);
+    color: var(--slate);
+    line-height: 1.4;
+    max-width: 72ch;
+  }
+  .install button {
+    flex-shrink: 0;
+  }
   .empty {
     color: var(--slate);
     max-width: 52ch;

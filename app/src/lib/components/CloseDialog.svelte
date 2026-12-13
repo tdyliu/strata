@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { native } from "$lib/doc/io";
+  import { canSave } from "$lib/doc/io";
   import type { Tabs } from "$lib/doc/tabs.svelte";
 
   let { tabs }: { tabs: Tabs } = $props();
@@ -30,7 +30,7 @@
     <div class="actions">
       <button class="quiet" onclick={() => choose("cancel")}>Cancel</button>
       <button class="quiet" onclick={() => choose("discard")}>Don't save</button>
-      <button class="primary" disabled={!native} onclick={() => choose("save")}>Save and close</button>
+      <button class="primary" disabled={!canSave} onclick={() => choose("save")}>Save and close</button>
     </div>
   {/if}
 </dialog>

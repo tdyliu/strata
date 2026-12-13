@@ -51,7 +51,7 @@
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { NOTES_MOVED, native, notesMoveResult, shareKeysAdd, shareKeysGet, startupPaths } from "$lib/doc/io";
+  import { NOTES_MOVED, canSave, native, notesMoveResult, shareKeysAdd, shareKeysGet, startupPaths } from "$lib/doc/io";
   import { startSync, syncStore } from "$lib/doc/sync.svelte";
   import { Tabs, type Tab } from "$lib/doc/tabs.svelte";
   import { loadCollab } from "$lib/collab/load";
@@ -226,7 +226,7 @@
   async function saveGuestCopy() {
     const t = tabs.active;
     if (!t || !guest?.invite?.save) return;
-    if (!native) return void (exporting = []);
+    if (!canSave) return void (exporting = []);
     t.docId = ""; // a copy is its own note, never the shared one's room
     await tabs.save(t, true);
   }
@@ -560,7 +560,15 @@
 
   /** Recovered work and files the OS handed over always open; otherwise the start option decides. */
   async function startDocuments() {
-    if (!native) return void tabs.newNote(); // browser preview and smoke tests: no library
+    if (!native) {
+      // Web app: what was open last time, else a blank note at once (nothing to wait for), then any
+      // unsaved work a closed tab left behind.
+      const last = canSave ? tabs.lastSession() : [];
+      if (last.length) await tabs.openPaths(last);
+      if (!tabs.list.length) tabs.newNote();
+      if (canSave) await tabs.restoreRecovery();
+      return;
+    }
     await followNotesMove();
     await tabs.restoreRecovery();
     await tabs.openPaths(await startupPaths());
@@ -645,7 +653,7 @@
         keys: ["Ctrl+Shift+N"],
         run: () => (tabs.newNote(null, library.prefs.newKind === "canvas" ? "pages" : "canvas"), (showLibrary = false)),
       },
-      ...(native ? [{ id: "open", label: "Open", keys: ["Ctrl+O"], run: () => tabs.openWithDialog() }] : []),
+      ...(canSave ? [{ id: "open", label: "Open", keys: ["Ctrl+O"], run: () => tabs.openWithDialog() }] : []),
       { id: "save", label: "Save", keys: ["Ctrl+S"], when: () => !!t(), run: () => tabs.save(t()!, false) },
       { id: "save-as", label: "Save as", keys: ["Ctrl+Shift+S"], when: () => !!t(), run: () => tabs.save(t()!, true) },
       { id: "close-tab", label: "Close tab", keys: ["Ctrl+W"], when: () => !!t(), run: () => tabs.close(t()!) },
@@ -722,6 +730,9 @@
       error = e instanceof Error ? e.message : String(e);
     }
     const unregister = registerCommands();
+    // Safari ignores user-scalable=no: without this, a pinch outside the canvas zooms the whole app.
+    const noZoom = (e: Event) => e.preventDefault();
+    if (!native) for (const t of ["gesturestart", "gesturechange"]) document.addEventListener(t, noZoom);
     // Tool wheel triggers: finger hold (engine), right-click, and the pen's button pressed while hovering.
     if (engine) {
       engine.onHold = (x, y) => {
@@ -799,6 +810,7 @@
     return () => {
       window.removeEventListener("beforeunload", onUnload);
       window.removeEventListener("keydown", onKey);
+      for (const t of ["gesturestart", "gesturechange"]) document.removeEventListener(t, noZoom);
       unregister();
       detachCanvas();
       window.removeEventListener("strata-intent", takeIntents);
