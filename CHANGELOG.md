@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## v0.11.0 — OneDrive sync and live notes between your devices (2026-12-12)
 - A synced note open on two of your devices is live: strokes and cursors show on the other as you draw, without sharing it first. Settings > Collaboration > Live editing between my devices turns it off on a device; notes you shared stay live.
 - Brush size shows in millimetres (0.05 mm steps for fine pens) and opacity in percent, under the toolbar's sliders and on the tool wheel's knobs. The wheel's size and opacity arcs slow down when you drag away from them, like the sliders.
 - Fingers work again a quarter second after the pen lifts, instead of up to 2 seconds when the pen stayed near the screen. Settings > Input > Ignore fingers after the pen changes the wait (0 to 1 s).
