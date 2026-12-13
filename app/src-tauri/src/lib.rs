@@ -656,6 +656,8 @@ pub fn run() {
             sync::sync_set_open,
             sync::sync_saved,
             sync::sync_now,
+            sync::share_keys_get,
+            sync::share_keys_add,
             sync::device_label,
             open_document,
             save_document,

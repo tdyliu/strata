@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use strata_sync::{
-    Engine, Event, FileStatus, OpenNotes, ProviderError, SaveSecret, SyncProvider, SyncState,
+    Engine, Event, FileStatus, OpenNotes, ProviderError, SaveSecret, ShareKey, ShareKeys,
+    SyncProvider, SyncState, add_keys, load_keys,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_strata_secrets::SecretsExt;
@@ -145,6 +146,7 @@ pub fn event_payload(root: &Path, e: &Event) -> (&'static str, serde_json::Value
             json!([to_abs(root, from), to_abs(root, to), title]),
         ),
         Event::Scope => ("sync://scope", json!(null)),
+        Event::Keys => ("sync://keys", json!(null)),
         Event::Trashed(p) => ("sync://trashed", json!({ "path": to_abs(root, p) })),
     }
 }
@@ -636,6 +638,34 @@ pub fn sync_saved(
 #[tauri::command]
 pub fn sync_now(sync: tauri::State<SyncService>) {
     sync.send(Msg::Now);
+}
+
+/// Where this device keeps share keys (the engine looks beside its state file too).
+fn keys_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(state_path(app)
+        .ok_or("no app data folder")?
+        .with_file_name("share-keys.json"))
+}
+
+#[tauri::command]
+pub fn share_keys_get(app: AppHandle, doc_id: String) -> Result<Vec<ShareKey>, String> {
+    Ok(load_keys(&keys_path(&app)?)
+        .remove(&doc_id)
+        .unwrap_or_default())
+}
+
+/// Keeps `keys` for a note, and sends them to this person's other devices. Returns all the note's keys.
+#[tauri::command]
+pub fn share_keys_add(
+    app: AppHandle,
+    sync: tauri::State<SyncService>,
+    doc_id: String,
+    keys: Vec<ShareKey>,
+) -> Result<Vec<ShareKey>, String> {
+    let more = ShareKeys::from([(doc_id.clone(), keys)]);
+    let mut all = add_keys(&keys_path(&app)?, &more).map_err(|e| e.to_string())?;
+    sync.send(Msg::Now);
+    Ok(all.remove(&doc_id).unwrap_or_default())
 }
 
 #[tauri::command]

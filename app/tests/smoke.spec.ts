@@ -789,3 +789,19 @@ test("a fast pen doesn't redraw for every event; a screen with one touch size st
   });
   expect(r).toEqual({ throttled: true, strokes: 1, panned: true });
 });
+
+test("a resize while the notes list is open doesn't move the ink off the pen", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.goto("/");
+  await page.waitForFunction(() => "__strata" in window);
+  await page.getByRole("button", { name: /notes|library|home/i }).first().click();
+  await expect(page.getByTestId("canvas")).toHaveClass(/behind/);
+  await page.waitForTimeout(400); // the list's opening transition
+  await page.setViewportSize({ width: 1300, height: 800 });
+  const measured = () =>
+    page.evaluate(() => {
+      const r = (window as unknown as { __strata: { rect: DOMRect } }).__strata.rect;
+      return [r.left, r.top, r.width, r.height];
+    });
+  await expect.poll(measured).toEqual([0, 0, 1300, 800]);
+});

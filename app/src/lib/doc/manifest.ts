@@ -8,11 +8,9 @@ export interface Revision {
 export interface Identity {
   docId: string;
   revisions: Revision[];
-  /** Collaboration keys (phase 9); a new docId drops them, so a copy is its own room. */
-  shareKeys: ShareKey[];
 }
 
-/** base64url SPKI public and PKCS#8 private ECDSA P-256 keys. */
+/** A note's collaboration key, kept by the app and never in the note's file (strata_sync's `keys.rs`): base64url SPKI public and PKCS#8 private ECDSA P-256 keys. */
 export interface ShareKey {
   pub: string;
   priv: string;
@@ -25,7 +23,7 @@ export function nextIdentity(
 ): Identity {
   const docId = o.copy || !cur.docId ? crypto.randomUUID() : cur.docId;
   const revisions = o.snapshot ? [...cur.revisions, { ms: o.now, device: o.device }] : cur.revisions;
-  return { docId, revisions, shareKeys: docId === cur.docId ? cur.shareKeys : [] };
+  return { docId, revisions };
 }
 
 let label: string | null = null;

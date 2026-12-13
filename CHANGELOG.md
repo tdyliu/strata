@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- A synced note open on two of your devices is live: strokes and cursors show on the other as you draw, without sharing it first. Settings > Collaboration > Live editing between my devices turns it off on a device; notes you shared stay live.
+- Brush size shows in millimetres (0.05 mm steps for fine pens) and opacity in percent, under the toolbar's sliders and on the tool wheel's knobs. The wheel's size and opacity arcs slow down when you drag away from them, like the sliders.
+- Fingers work again a quarter second after the pen lifts, instead of up to 2 seconds when the pen stayed near the screen. Settings > Input > Ignore fingers after the pen changes the wait (0 to 1 s).
+- The key that lets your devices into a live note is kept apart from the note, so sending someone a `.strata` file never lets them join. Notes with a key inside lose it when you open them.
+- The pen no longer drifts off the mark toward the edges after the window is resized or the tablet turned with the notes list open.
 - Ink no longer blinks out for a moment while you write.
 - Ink keeps up with fast pens: a pen sending hundreds of updates a second no longer floods the graphics chip.
 - Fingers pan and zoom again on touchscreens that report the same size for every touch.

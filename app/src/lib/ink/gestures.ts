@@ -26,10 +26,10 @@ export const PALM = 40;
 export const PALM_GROWN = 56;
 /** ...and this many times the smallest contact seen: some touchscreens report one size for everything, fingertips included. */
 export const PALM_RATIO = 1.5;
-/** Touches landing this soon after the pen was last seen (drawing or hovering) are the writing hand. */
+/** Touches landing this soon after the pen was last seen (drawing, hovering or leaving) are the writing hand.
+ *  The default; the person sets it in Settings > Input, from 0 to `PEN_GRACE_MAX`. */
 export const PEN_GRACE_MS = 250;
-/** A hovering pen that sends nothing for this long has gone, even if its leave event never came. */
-export const PEN_STALE_MS = 2000;
+export const PEN_GRACE_MAX = 1000;
 
 interface Touch {
   x0: number;
@@ -53,19 +53,20 @@ export class TouchTracker {
   private scrubX = 0;
   private scrubbed = 0;
   private penAt = -Infinity;
-  private penIn = false;
+  /** How long fingers are ignored after the pen was last seen. */
+  graceMs = PEN_GRACE_MS;
   private smallest = Infinity;
 
   constructor(private emit: (e: GestureEvent) => void) {}
 
-  /** The pen drew, hovered or (`inRange` false) left at `t`. */
-  pen(t: number, inRange = true) {
+  /** The pen drew, hovered or left at `t`. A pen in hover range sends a stream of moves, so one window
+   *  covers all three, and a leave that never arrives (common on Windows and Android) costs no more. */
+  pen(t: number) {
     this.penAt = t;
-    this.penIn = inRange;
   }
 
   penNear(t: number): boolean {
-    return t - this.penAt < (this.penIn ? PEN_STALE_MS : PEN_GRACE_MS);
+    return t - this.penAt < this.graceMs;
   }
 
   isPalm(id: number): boolean {

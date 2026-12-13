@@ -23,8 +23,8 @@ describe("collab prefs", () => {
   });
 
   it("round-trips a saved value", () => {
-    saveCollabPrefs({ mode: "join", signaling: "wss://x", showCursors: false, maxPeople: 4 });
-    expect(loadCollabPrefs()).toEqual({ mode: "join", signaling: "wss://x", showCursors: false, maxPeople: 4 });
+    saveCollabPrefs({ mode: "join", signaling: "wss://x", showCursors: false, ownDevices: false, maxPeople: 4 });
+    expect(loadCollabPrefs()).toEqual({ mode: "join", signaling: "wss://x", showCursors: false, ownDevices: false, maxPeople: 4 });
   });
 
   it("loadCollab resolves null when collaboration is off", async () => {

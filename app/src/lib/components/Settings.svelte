@@ -8,6 +8,7 @@
 <script lang="ts">
   import { ANDROID, RAIL_MAX, RAIL_MIN, RAIL_SCALE, RAIL_WIDE, RAIL_WIDE_SCALE, UI_MAX, UI_MIN, endPreview, holdZoom, liveSizes, previewSize, type LibraryStore } from "$lib/doc/library.svelte";
   import { evenCap, evenCaps, measureRefresh } from "$lib/ink/fps";
+  import { PEN_GRACE_MAX } from "$lib/ink/gestures";
   import { NOTES_MOVED, native, notesDirGet, notesDirSet } from "$lib/doc/io";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import CollabSettings from "./CollabSettings.svelte";
@@ -218,6 +219,22 @@
       <label><input type="radio" name="finger" checked={store.prefs.finger === "auto"} onchange={() => store.setPref("finger", "auto")} />Draw until a pen is used on this device, then navigate</label>
       <label><input type="radio" name="finger" checked={store.prefs.finger === "draw"} onchange={() => store.setPref("finger", "draw")} />Always draw</label>
       <label><input type="radio" name="finger" checked={store.prefs.finger === "navigate"} onchange={() => store.setPref("finger", "navigate")} />Only navigate</label>
+    </fieldset>
+    <fieldset>
+      <legend>Ignore fingers after the pen</legend>
+      <label class="range">
+        <input
+          type="range"
+          aria-label="Ignore fingers after the pen"
+          min="0"
+          max={PEN_GRACE_MAX}
+          step="50"
+          value={store.prefs.penGrace}
+          onchange={(e) => store.setPref("penGrace", +e.currentTarget.value)}
+        />
+        <output>{(store.prefs.penGrace / 1000).toFixed(2)} s</output>
+      </label>
+      <p class="aside">Stops your hand from moving the page while you write. Shorter lets you pan sooner; longer catches more palms.</p>
     </fieldset>
     <fieldset>
       <legend>Shapes (draw, then hold still)</legend>

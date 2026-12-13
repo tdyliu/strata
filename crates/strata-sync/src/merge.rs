@@ -93,17 +93,9 @@ pub fn merge_notes(local: &Document, remote: &Document, now_ms: u64) -> Result<M
     m.modified = lm.modified.max(rm.modified);
     local_changed |= m.title != lm.title;
     remote_changed |= m.title != rm.title;
-    let (older, younger) = if rm.modified > lm.modified {
-        (lm, rm)
-    } else {
-        (rm, lm)
-    };
-    m.share_keys = older.share_keys.clone();
-    for k in &younger.share_keys {
-        if !m.share_keys.iter().any(|x| x.pub_key == k.pub_key) {
-            m.share_keys.push(k.clone());
-        }
-    }
+    // Keys sit in files from before v0.11 only (see `keys.rs`): once either copy has shed them, both do.
+    m.share_keys = lm.share_keys.clone();
+    m.share_keys.retain(|k| rm.share_keys.contains(k));
     m.thumbnails.retain(|p, _| pages.contains(p));
     m.pages = pages;
     let mut revs: BTreeMap<u64, Revision> = BTreeMap::new();
@@ -223,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_unions_share_keys() {
+    fn merge_drops_share_keys_one_side_shed() {
         let key = |k: &str| ShareKey {
             pub_key: k.into(),
             priv_key: format!("{k}-priv"),
@@ -233,7 +225,10 @@ mod tests {
         a.manifest.share_keys = vec![key("a")];
         b.manifest.share_keys = vec![key("b"), key("a")];
         let m = merge_notes(&b, &a, 99).unwrap();
-        assert_eq!(m.doc.manifest.share_keys, vec![key("a"), key("b")]);
+        assert_eq!(m.doc.manifest.share_keys, vec![key("a")]);
+        a.manifest.share_keys.clear();
+        let m = merge_notes(&b, &a, 99).unwrap();
+        assert!(m.doc.manifest.share_keys.is_empty());
     }
 
     #[test]

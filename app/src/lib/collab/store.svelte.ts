@@ -23,8 +23,13 @@ export interface CollabTab {
 
 export interface StoreDeps {
   prefs(): CollabPrefs;
-  /** The tab's own save path (writes the manifest's share keys). */
+  /** The tab's own save path (gives a new note its id). */
   save(tab: CollabTab): Promise<boolean>;
+  /** The note's share keys this device knows; `addKeys` adds some and returns them all. Never in the note's file. */
+  keys(docId: string): Promise<ShareKey[]>;
+  addKeys(docId: string, keys: ShareKey[]): Promise<ShareKey[]>;
+  /** Goes live without being shared: a note synced to this person's other devices. */
+  auto(tab: CollabTab): boolean;
   busy(): boolean;
   /** Starts this device's LAN signaling; its `ws://` address, or null where there is none. */
   lan(): Promise<string | null>;
@@ -97,6 +102,8 @@ export class Presence {
   private aw: Aw | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private bump = () => queueMicrotask(() => this.tick++);
+  /** When each person's last move got here, by this device's clock: theirs may be set differently. */
+  private seen = new Map<number, { at: number; here: number }>();
 
   constructor(
     private get: () => Aw | null | undefined,
@@ -126,8 +133,11 @@ export class Presence {
     const out: Cursor[] = [];
     for (const [client, s] of aw.getStates()) {
       const st = s as { name?: string; color?: string; live?: LivePoint & { at: number } };
-      if (client === aw.clientID || !st.live || now - st.live.at > CURSOR_FADE_MS) continue;
-      out.push({ ...st.live, client, name: st.name ?? "", color: st.color ?? PERSON_COLORS[0] });
+      if (client === aw.clientID || !st.live) continue;
+      if (this.seen.get(client)?.at !== st.live.at) this.seen.set(client, { at: st.live.at, here: now });
+      const at = this.seen.get(client)!.here;
+      if (now - at > CURSOR_FADE_MS) continue;
+      out.push({ ...st.live, at, client, name: st.name ?? "", color: st.color ?? PERSON_COLORS[0] });
     }
     return out;
   }
@@ -167,9 +177,26 @@ export class CollabStore {
     return this.d.prefs().mode;
   }
 
-  /** Joins the tab's room if it has share keys and collaboration is on. */
+  /** Live when shared by a link, or when it syncs and this device has live editing between devices on. */
+  private wanted(tab: CollabTab): boolean {
+    const p = this.d.prefs();
+    if (p.mode === "off") return false;
+    return !!linksArray(tab.doc.ydoc).length || (p.ownDevices && this.d.auto(tab));
+  }
+
+  /** The settings, or what syncs, changed: each note joins or leaves to match. */
+  apply(tabs: CollabTab[]) {
+    for (const t of tabs) {
+      const joining = this.opening.get(t.id);
+      if (joining) void joining.then(() => this.apply([t])); // the switch may have moved again by then
+      else if (this.wanted(t)) void this.open(t);
+      else this.close(t);
+    }
+  }
+
+  /** Joins the tab's room if it should be live; a note without a key gets one. */
   open(tab: CollabTab): Promise<void> {
-    if (this.mode === "off" || !tab.shareKeys.length || !tab.docId || this.open_.has(tab.id)) return Promise.resolve();
+    if (this.open_.has(tab.id) || !this.wanted(tab)) return Promise.resolve();
     let p = this.opening.get(tab.id);
     if (!p) {
       p = this.start(tab).finally(() => this.opening.delete(tab.id));
@@ -178,13 +205,46 @@ export class CollabStore {
     return p;
   }
 
+  /** Loads the note's keys; without any, makes the first if `make`. False when it has none (or an unsaved note didn't save). */
+  private async ensureKey(tab: CollabTab, make: boolean): Promise<boolean> {
+    let keys = tab.docId ? await this.d.keys(tab.docId) : [];
+    if (!keys.length) {
+      if (!make) return false;
+      const key = await makeShareKey();
+      if (!tab.docId) {
+        tab.docId = crypto.randomUUID();
+        if (!(await this.d.save(tab))) {
+          tab.docId = "";
+          return false;
+        }
+      }
+      keys = await this.d.addKeys(tab.docId, [key]);
+    }
+    tab.shareKeys = await liveKeys(tab.doc.ydoc, keys);
+    return true;
+  }
+
+  /** Keys arrived from another device: notes they are for join again with them, unless someone is already here. */
+  async learn(tabs: CollabTab[]) {
+    for (const t of tabs) {
+      if (!t.docId || !this.wanted(t)) continue;
+      await this.opening.get(t.id);
+      const had = new Set(t.shareKeys.map((k) => k.pub));
+      const keys = await liveKeys(t.doc.ydoc, await this.d.keys(t.docId));
+      if (keys.every((k) => had.has(k.pub)) || this.people(t.id).length) continue;
+      this.close(t);
+      await this.open(t);
+    }
+  }
+
   private async start(tab: CollabTab) {
-    const keys = await liveKeys(tab.doc.ydoc, tab.shareKeys);
-    if (keys.length !== tab.shareKeys.length) tab.shareKeys = keys;
     const prefs = this.d.prefs();
+    // The first key is a host's to make, and a note that's only linked had one: without it, the links are someone else's.
+    if (!(await this.ensureKey(tab, prefs.mode === "host" && prefs.ownDevices && this.d.auto(tab)))) return;
     const room = await roomOf(tab.docId);
     const groups = [signalingUrls(prefs)];
-    if (prefs.mode === "host") {
+    // Only a share link carries this device's LAN address, so without one the LAN server has no use.
+    if (prefs.mode === "host" && linksArray(tab.doc.ydoc).length) {
       const lan = await this.d.lan();
       if (lan) groups.push([lan]);
     }
@@ -219,7 +279,7 @@ export class CollabStore {
   /** Leaves the tab's room (tab closed, or sharing reset). */
   close(tab: { id: string }) {
     const o = this.open_.get(tab.id);
-    if (!o) return;
+    if (!o) return void this.opening.get(tab.id)?.then(() => this.open_.has(tab.id) && this.close(tab)); // closed while joining
     this.open_.delete(tab.id);
     this.sessions.delete(tab.id);
     o.presence.stop();
@@ -237,21 +297,13 @@ export class CollabStore {
     for (const id of [...this.open_.keys()]) this.close({ id });
   }
 
-  /** Makes a share link (and the note's first key, written through the tab's save path). Hosts only. */
+  /** Makes a share link (and the note's first key). Hosts only. */
   async share(tab: CollabTab, o: ShareOpts): Promise<{ link: string; appLink: string; code: string }> {
     const prefs = this.d.prefs();
     if (prefs.mode !== "host") throw new Error("Sharing is turned off on this device");
-    if (!tab.shareKeys.length) {
-      const key = await makeShareKey();
-      const before = { docId: tab.docId, keys: tab.shareKeys };
-      if (!tab.docId) tab.docId = crypto.randomUUID();
-      tab.shareKeys = [key];
-      if (!(await this.d.save(tab))) {
-        tab.docId = before.docId;
-        tab.shareKeys = before.keys;
-        throw new Error("Save the note to share it");
-      }
-    }
+    await this.opening.get(tab.id);
+    if (!(await this.ensureKey(tab, true))) throw new Error("Save the note to share it");
+    if (!linksArray(tab.doc.ydoc).length) this.close(tab); // live without LAN so far: join again with it
     const room = await roomOf(tab.docId);
     const lan = (await this.d.lan()) ?? undefined;
     const linkId = crypto.randomUUID();
@@ -295,6 +347,7 @@ export class CollabStore {
     const key = await makeShareKey();
     this.close(tab);
     tab.shareKeys = [key];
+    await this.d.addKeys(tab.docId, [key]); // the old ones stay known, and the reset below retires them
     await addGrant(tab.doc.ydoc, { t: "reset" }, key);
     const a = linksArray(tab.doc.ydoc);
     a.delete(0, a.length);

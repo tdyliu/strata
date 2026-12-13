@@ -13,12 +13,13 @@ export interface Manifest {
   docId?: string;
   revisions?: Revision[];
   /** Absent until the note is first shared (phase 9). */
+  /** Only in files from before v0.11; `openPaths` moves them out. */
   shareKeys?: ShareKey[];
 }
 
 /** A note's identity from its manifest, with defaults for older files. */
 export function identityOf(m: Manifest): Identity {
-  return { docId: m.docId ?? "", revisions: m.revisions ?? [], shareKeys: m.shareKeys ?? [] };
+  return { docId: m.docId ?? "", revisions: m.revisions ?? [] };
 }
 
 export interface FileData {
@@ -116,6 +117,9 @@ export const syncSetOpen = (path: string, open: boolean, state?: Uint8Array) =>
   native ? invoke<void>("sync_set_open", { path, open, state: state ? [...state] : null }).catch(() => {}) : Promise.resolve();
 /** Tells sync a tab wrote `path`. */
 export const syncSaved = (path: string) => (native ? invoke<void>("sync_saved", { path }).catch(() => {}) : Promise.resolve());
+/** A note's share keys on this device, which sync shares with this person's other devices. */
+export const shareKeysGet = (docId: string) => invoke<ShareKey[]>("share_keys_get", { docId });
+export const shareKeysAdd = (docId: string, keys: ShareKey[]) => invoke<ShareKey[]>("share_keys_add", { docId, keys });
 export const syncNow = () => (native ? invoke<void>("sync_now").catch(() => {}) : Promise.resolve());
 
 /** What happened when the notes folder moved (mirrors `notes_dir::MoveOutcome`). */

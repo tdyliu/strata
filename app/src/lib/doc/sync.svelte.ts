@@ -122,6 +122,8 @@ export const syncStore = new SyncStore();
 export async function startSync(hooks: {
   remote: (path: string, update: Uint8Array, device: string) => void;
   changed: () => void;
+  /** Share keys arrived from another device. */
+  keys: () => void;
   /** A note was renamed on another device (then with its new title), or here to let in one of the same name. */
   moved: (from: string, to: string, title?: string) => void;
 }) {
@@ -140,6 +142,7 @@ export async function startSync(hooks: {
     hooks.moved(from, to, title ?? undefined);
     void syncNow(); // an open tab has moved along now, so its note can go on syncing
   });
+  await listen("sync://keys", () => hooks.keys());
   await listen("sync://scope", () => (void syncStore.refreshScope(), hooks.changed()));
   await listen<string | null>("sync://swept", (e) => syncStore.swept?.(e.payload));
   // Back in the app (window focus, or Android resume): look for other devices' changes now.

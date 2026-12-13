@@ -97,7 +97,7 @@ export interface Tab {
   docId: string;
   /** Who made each revision marker in `files`' snapshots. */
   revisions: Revision[];
-  /** Collaboration keys from the manifest (phase 9). */
+  /** Collaboration keys, once the note is live (the app keeps them; see `ShareKey`). */
   shareKeys: ShareKey[];
   /** Someone else's shared note: never autosaved, closes without asking. */
   guest: boolean;
@@ -230,17 +230,24 @@ export class Tabs {
 
   private watch(tab: Tab, doc: NoteDoc) {
     doc.ydoc.on("update", (_u: Uint8Array, origin: unknown) => {
-      if (origin === LOAD || tab.doc !== doc) return;
-      tab.dirty = true;
-      tab.rev++;
-      // Waits for a pause in writing, and for the note's pace since its last save.
-      if (io.native) {
-        clearTimeout(tab.timer);
-        const wait = Math.max(AUTOSAVE_MS, tab.savedAt + autosaveDelay(tab.writeMs) - performance.now());
-        tab.timer = window.setTimeout(() => ((tab.timer = 0), this.autosave(tab)), wait);
-      }
+      if (origin !== LOAD && tab.doc === doc) this.touch(tab);
     });
   }
+
+  /** The tab has something to save. */
+  private touch(tab: Tab) {
+    tab.dirty = true;
+    tab.rev++;
+    // Waits for a pause in writing, and for the note's pace since its last save.
+    if (io.native) {
+      clearTimeout(tab.timer);
+      const wait = Math.max(AUTOSAVE_MS, tab.savedAt + autosaveDelay(tab.writeMs) - performance.now());
+      tab.timer = window.setTimeout(() => ((tab.timer = 0), this.autosave(tab)), wait);
+    }
+  }
+
+  /** A tab became a separate note (Save as): it leaves the old one's live session. */
+  onNewIdentity: (tab: Tab) => void = () => {};
 
   /** Remembers which files are open, for resuming next launch. */
   private persist() {
@@ -324,7 +331,10 @@ export class Tabs {
         }
         const f = await io.readNote(path);
         const title = path.startsWith("content:") && f.manifest.title ? f.manifest.title : shownTitle(io.titleFromPath(path), f.manifest.title);
-        this.add(NoteDoc.load(f.doc), { path, title, files: f.files, ...io.identityOf(f.manifest) });
+        const doc = NoteDoc.load(f.doc);
+        const shed = await this.shedKeys(doc, f.manifest);
+        const tab = this.add(doc, { path, title, files: f.files, ...io.identityOf(f.manifest) });
+        if (shed) this.touch(tab);
         this.remember(path);
       } catch (e) {
         this.forget(path);
@@ -334,6 +344,14 @@ export class Tabs {
         else if (this.active) this.active.error = msg;
       }
     }
+  }
+
+  /** Notes from before v0.11 hold share keys in the file. A shared one's move to the app, so its links go
+   *  on working; true when the file should be written again without them. */
+  private async shedKeys(doc: NoteDoc, m: io.Manifest): Promise<boolean> {
+    if (!io.native || !m.docId || !m.shareKeys?.length) return false;
+    if (!doc.ydoc.getArray("collab:links").length) return true;
+    return io.shareKeysAdd(m.docId, m.shareKeys).then(() => true, () => false);
   }
 
   /** Where import errors go (the library shows them); without it, on the active tab. */
@@ -458,6 +476,7 @@ export class Tabs {
       tab.recovery = null;
     }
     this.remember(path);
+    if (fresh) this.onNewIdentity(tab);
     return true;
   }
 
@@ -661,9 +680,9 @@ export class Tabs {
       tab.saving = false;
     }
     if (copy) return true;
+    if (tab.docId !== id.docId) tab.shareKeys = [];
     tab.docId = id.docId;
     tab.revisions = id.revisions;
-    tab.shareKeys = id.shareKeys;
     if (merged && tab.mergedFrom === merged) tab.mergedFrom = null;
     // Sync uploads what was just written, and learns what this tab now holds.
     void io.syncSetOpen(path, true, tab.doc.stateVector());

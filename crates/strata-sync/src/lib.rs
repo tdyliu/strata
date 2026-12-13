@@ -3,6 +3,7 @@
 
 mod engine;
 mod gdrive;
+mod keys;
 mod merge;
 mod oauth;
 mod onedrive;
@@ -12,6 +13,7 @@ mod state;
 mod webdav;
 
 pub use engine::{Engine, Event, FileStatus, OpenNotes, SERVER_TRASH, conflict_name};
+pub use keys::{KEYS_FILE, ShareKey, ShareKeys, add_keys, load_keys};
 pub use merge::{MergeError, Merged, merge_notes, missing_update, state_vector};
 pub use oauth::{OAuthApp, SignIn};
 pub use provider::{

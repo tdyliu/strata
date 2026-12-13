@@ -8,6 +8,8 @@
   import { scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { arcValue, segmentAt, segmentCentre } from "./wheel";
+  import { scrub } from "./precise";
+  import { sizeLabel, snapSize } from "$lib/brush/units";
 
   let {
     engine,
@@ -134,11 +136,8 @@
 
   function setArc(which: "size" | "opacity", t: number) {
     t = Math.min(1, Math.max(0, t));
-    if (which === "size") {
-      const v = sizeRange.min + t * (sizeRange.max - sizeRange.min);
-      const k = v < 10 ? 10 : 2; // finer steps for fine pens
-      engine.set({ size: Math.round(v * k) / k });
-    } else engine.set({ opacity: 0.05 + t * 0.95 });
+    if (which === "size") engine.set({ size: snapSize(sizeRange.min + t * (sizeRange.max - sizeRange.min), sizeRange.min, sizeRange.max) });
+    else engine.set({ opacity: Math.round((0.05 + t * 0.95) * 100) / 100 });
   }
   /** Off the arc's ends: the nearer end, so a drag past the end pins there instead of stopping short. */
   function nearestEnd(dx: number, dy: number, arc: readonly [number, number]) {
@@ -153,13 +152,25 @@
     frozen = s.size;
     dragging = which;
     let last: PointerEvent | null = e, raf = 0;
+    // The press jumps to where it lands; after that the knob follows the pointer's turn around the
+    // wheel, more slowly the further it is off the arc (like the toolbar's sliders).
+    let t: number | null = null, angle = 0;
+    const sweep = arc[1] - arc[0];
     const apply = () => {
       raf = 0;
       if (!last) return;
       const r = root.getBoundingClientRect();
       const k = r.width / D; // pinned wheels are scaled
       const dx = (last.clientX - r.left) / k - C, dy = (last.clientY - r.top) / k - C;
-      setArc(which, arcValue(dx, dy, arc[0], arc[1]) ?? nearestEnd(dx, dy, arc));
+      const a = Math.atan2(dy, dx);
+      if (t === null) t = arcValue(dx, dy, arc[0], arc[1]) ?? nearestEnd(dx, dy, arc);
+      else {
+        const turn = Math.atan2(Math.sin(a - angle), Math.cos(a - angle)) * Math.sign(sweep);
+        const off = Math.max(0, Math.abs(Math.hypot(dx, dy) - BAND) - 14);
+        t = scrub(t, turn * BAND, off, Math.abs(sweep) * BAND, 0, 1);
+      }
+      angle = a;
+      setArc(which, t);
     };
     // One update per frame, from the newest position.
     const at = (ev: PointerEvent) => {
@@ -311,7 +322,10 @@
     {#each [["size", SIZE_ARC, sizeT], ["opacity", OPACITY_ARC, opacityT]] as const as [which, arc, t] (which)}
       <path class="track" d={arcPath(arc[0], arc[1], BAND)} />
       {#if t > 0.005}<path class="fill" d={arcPath(arc[0], along(arc, t), BAND)} />{/if}
-      <circle class="knob" cx={polar(along(arc, t), BAND)[0]} cy={polar(along(arc, t), BAND)[1]} r="8" />
+      <!-- The knob carries its value: size in mm, opacity in percent. -->
+      {@const [kx, ky] = polar(along(arc, t), BAND)}
+      <rect class="knob" x={kx - 20} y={ky - 9} width="40" height="18" rx="9" />
+      <text class="knob-value" x={kx} y={ky}>{which === "size" ? sizeLabel(s.size, false) : `${Math.round(s.opacity * 100)}%`}</text>
       <path
         class="hit"
         d={arcPath(arc[0], arc[1], BAND)}
@@ -321,7 +335,7 @@
         aria-valuemin="0"
         aria-valuemax="100"
         aria-valuenow={Math.round(t * 100)}
-        aria-valuetext={which === "size" ? `${s.size}` : `${Math.round(s.opacity * 100)}%`}
+        aria-valuetext={which === "size" ? sizeLabel(s.size) : `${Math.round(s.opacity * 100)}%`}
         onpointerdown={(e) => arcDown(e, which)}
         onkeydown={(e) => arcKey(e, which)}
       ><title>{which === "size" ? "Size" : "Opacity"}</title></path>
@@ -480,6 +494,15 @@
     fill: var(--surface);
     stroke: var(--strata);
     stroke-width: 2;
+    pointer-events: none;
+  }
+  .knob-value {
+    fill: var(--graphite);
+    font-size: 10px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    text-anchor: middle;
+    dominant-baseline: central;
     pointer-events: none;
   }
   .hit {

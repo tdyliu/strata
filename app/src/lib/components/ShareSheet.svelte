@@ -135,7 +135,7 @@
   {/if}
 
   <div class="foot">
-    {#if tab.shareKeys.length}
+    {#if links.length}
       <button class="danger" disabled={busy} onclick={reset}>{confirmReset ? "Stop every link and guest?" : "Reset sharing"}</button>
     {/if}
     <button onclick={() => dialog.close()}>Done</button>

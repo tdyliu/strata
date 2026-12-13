@@ -71,10 +71,10 @@ describe("TouchTracker", () => {
   it("touches near the pen are palms: while it draws or hovers, and just after it leaves", () => {
     const a = track();
     a.t.pen(1000);
-    a.t.down(1, 100, 100, 2500); // still hovering, if quiet
+    a.t.down(1, 100, 100, 1200);
     expect(a.t.isPalm(1)).toBe(true);
-    a.t.up(1, 2600);
-    a.t.pen(3000, false);
+    a.t.up(1, 1300);
+    a.t.pen(3000);
     a.t.down(2, 100, 100, 3200);
     a.t.down(3, 200, 100, 3210);
     a.t.up(2, 3280);
@@ -84,11 +84,24 @@ describe("TouchTracker", () => {
     expect(a.t.isPalm(4)).toBe(false);
   });
 
-  it("a pen whose leave event never came stops blocking fingers", () => {
+  it("fingers work again a quarter second after the pen, even if its leave event never came", () => {
     const a = track();
     a.t.pen(0);
-    a.t.down(1, 100, 100, 2100);
+    a.t.down(1, 100, 100, 260);
     expect(a.t.isPalm(1)).toBe(false);
+  });
+
+  it("the window follows the setting, and 0 never blocks", () => {
+    const a = track();
+    a.t.graceMs = 500;
+    a.t.pen(0);
+    a.t.down(1, 100, 100, 400);
+    expect(a.t.isPalm(1)).toBe(true);
+    a.t.up(1, 450);
+    a.t.graceMs = 0;
+    a.t.pen(1000);
+    a.t.down(2, 100, 100, 1000);
+    expect(a.t.isPalm(2)).toBe(false);
   });
 
   it("a touch that grows into a palm stops counting; a flat thumb doesn't", () => {

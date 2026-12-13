@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { DEFAULT_SIGNALING, loadCollabPrefs, saveCollabPrefs, type CollabPrefs } from "$lib/collab/settings";
+  import { COLLAB_PREFS, DEFAULT_SIGNALING, loadCollabPrefs, saveCollabPrefs, type CollabPrefs } from "$lib/collab/settings";
 
   // Collaboration settings. Off loads none of the collaboration code, for weak devices.
   let p: CollabPrefs = $state(loadCollabPrefs());
-  const save = () => saveCollabPrefs($state.snapshot(p));
+  const save = () => {
+    saveCollabPrefs($state.snapshot(p));
+    window.dispatchEvent(new Event(COLLAB_PREFS));
+  };
   const modes = [
     ["host", "Join and host shared notes"],
     ["join", "Join only (can't share notes from here)"],
@@ -17,6 +20,8 @@
     <label class="check"><input type="radio" name="collab-mode" checked={p.mode === v} onchange={() => ((p.mode = v), save())} />{label}</label>
   {/each}
   {#if p.mode !== "off"}
+    <label class="check"><input type="checkbox" bind:checked={p.ownDevices} onchange={save} />Live editing between my devices</label>
+    <p class="aside">A synced note open on two of your devices updates as you write. When off, this device stays offline for notes you haven't shared, and changes arrive when the note syncs.</p>
     <label class="check"><input type="checkbox" bind:checked={p.showCursors} onchange={save} />Show other people's cursors</label>
     {#if p.mode === "host"}
       <label class="field"

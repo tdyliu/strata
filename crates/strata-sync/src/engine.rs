@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use strata_format::{Document, sha256_hex};
 
+use crate::keys::{KEYS_FILE, ShareKeys, add_keys, load_keys, union};
 use crate::merge::{MergeError, merge_notes, missing_update};
 use crate::plan::{Action, Base, Kind, LocalFile, Seen, plan};
 use crate::provider::{Cond, ProviderError, SyncProvider, name_of, parent};
@@ -56,6 +57,8 @@ pub enum Event {
         /// Its pin and tags have to move along too (they aren't coming from the server).
         meta: bool,
     },
+    /// Share keys from another device arrived.
+    Keys,
     /// Deleted on another device: moved to the local bin.
     Trashed(String),
 }
@@ -143,6 +146,9 @@ pub struct Engine {
     strangers: Option<Vec<Stranger>>,
     /// Open notes just renamed here: left alone until their tab has followed.
     settling: BTreeSet<String>,
+    /// Where this device keeps share keys, and what they and the server's copy were when last compared.
+    keys_path: PathBuf,
+    keys_seen: Option<(String, ShareKeys)>,
 }
 
 struct Stranger {
@@ -160,6 +166,7 @@ impl Engine {
     ) -> Self {
         let state = SyncState::load(&state_path);
         let bin = root.join(".trash");
+        let keys_path = state_path.with_file_name("share-keys.json");
         Engine {
             root,
             state_path,
@@ -181,6 +188,8 @@ impl Engine {
             last: HashMap::new(),
             strangers: None,
             settling: BTreeSet::new(),
+            keys_path,
+            keys_seen: None,
         }
     }
 
@@ -294,6 +303,10 @@ impl Engine {
     ) -> Result<(), ProviderError> {
         self.strangers = None;
         self.settling.clear();
+        // Notes matter more than keys: only a dead connection stops the sweep.
+        if let Err(e @ (ProviderError::Offline(_) | ProviderError::Auth)) = self.sync_keys(emit) {
+            return Err(e);
+        }
         for op in self.state.queue.clone() {
             match &op {
                 QueuedOp::Move { from, to } => self.move_remote(from, to, open, emit)?,
@@ -373,6 +386,50 @@ impl Engine {
             self.sync_one(&rel, r, open, emit)?;
         }
         self.purge_trash()
+    }
+
+    /// Gives this device and the server each other's share keys.
+    fn sync_keys(&mut self, emit: &mut dyn FnMut(Event)) -> Result<(), ProviderError> {
+        for _ in 0..=RETRIES {
+            let etag = self.provider.stat(KEYS_FILE)?.map(|e| e.etag);
+            let mine = load_keys(&self.keys_path);
+            if let (Some(e), Some((seen, keys))) = (&etag, &self.keys_seen)
+                && e == seen
+                && *keys == mine
+            {
+                return Ok(());
+            }
+            let (theirs, cond) = match etag {
+                None if mine.is_empty() => return Ok(()),
+                None => (ShareKeys::new(), Cond::IfNoneMatch),
+                Some(_) => {
+                    let (bytes, etag) = self.provider.get(KEYS_FILE)?;
+                    // Unreadable (a newer app's, perhaps): left alone.
+                    let theirs = serde_json::from_slice(&bytes)
+                        .map_err(|e| ProviderError::Parse(e.to_string()))?;
+                    (theirs, Cond::IfMatch(etag))
+                }
+            };
+            let all = add_keys(&self.keys_path, &theirs)
+                .map_err(|e| ProviderError::Parse(e.to_string()))?;
+            if union(mine.clone(), &theirs) != mine {
+                emit(Event::Keys);
+            }
+            let etag = match cond {
+                Cond::IfMatch(etag) if union(theirs.clone(), &all) == theirs => etag,
+                cond => {
+                    let body = serde_json::to_vec(&all)
+                        .map_err(|e| ProviderError::Parse(e.to_string()))?;
+                    match self.provider.put(KEYS_FILE, &body, cond) {
+                        Err(ProviderError::Precondition) => continue,
+                        r => r?,
+                    }
+                }
+            };
+            self.keys_seen = Some((etag, all));
+            return Ok(());
+        }
+        Ok(())
     }
 
     /// A file from another device is about to take `rel`. A different one already here under that name
@@ -968,6 +1025,7 @@ fn skipped(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     name == ".trash"
         || name.starts_with(SERVER_TRASH)
+        || name == KEYS_FILE
         || name.starts_with(".strata-sync-")
         || name.ends_with(".tmp")
         || name.ends_with(".strata-tmp")

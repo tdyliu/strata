@@ -45,7 +45,7 @@
     <div class="menu" role="dialog" aria-label={person.name}>
       <p class="name">{person.name || "Guest"}</p>
       {#if person.access.role === "member"}
-        <p class="hint">Has this note's sharing key</p>
+        <p class="hint">One of the owner's devices</p>
       {:else if member && person.guest}
         {@const g = person.guest}
         {@const perms = person.access.perms}

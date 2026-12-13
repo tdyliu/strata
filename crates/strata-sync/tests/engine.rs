@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use strata_format::{Document, Manifest};
 use strata_sync::{
-    Cond, Engine, Event, FileStatus, OpenNotes, ProviderError, RemoteEntry, SyncProvider, WebDav,
-    WebDavConfig, merge_notes,
+    Cond, Engine, Event, FileStatus, KEYS_FILE, OpenNotes, ProviderError, RemoteEntry, ShareKey,
+    ShareKeys, SyncProvider, WebDav, WebDavConfig, add_keys, load_keys, merge_notes,
 };
 use support::MockDav;
 
@@ -797,4 +797,81 @@ fn a_deleted_note_is_still_deleted_beside_a_new_one() {
     a.sweep().unwrap();
     b.sweep().unwrap();
     assert_eq!(notes_in(&b), ["New.strata"]);
+}
+
+#[test]
+fn share_keys_reach_the_other_device_and_never_the_notes_folder() {
+    let m = MockDav::start();
+    let (mut a, mut b) = (
+        Dev::new(&m, "keys-a", "pc"),
+        Dev::new(&m, "keys-b", "tablet"),
+    );
+    let path = |d: &Dev| d.root.with_file_name("share-keys.json");
+    let key = |k: &str| {
+        ShareKeys::from([(
+            "id1".to_string(),
+            vec![ShareKey {
+                pub_key: k.into(),
+                priv_key: "p".into(),
+            }],
+        )])
+    };
+    a.sweep().unwrap();
+    assert!(
+        m.file("/dav/Strata/.strata-keys.json").is_none(),
+        "nothing to keep yet"
+    );
+    // Both make a key for the same note before either syncs.
+    add_keys(&path(&a), &key("a")).unwrap();
+    add_keys(&path(&b), &key("b")).unwrap();
+    a.sweep().unwrap();
+    assert!(b.sweep().unwrap().contains(&Event::Keys));
+    assert!(a.sweep().unwrap().contains(&Event::Keys));
+    let sorted = |d: &Dev| {
+        let mut v: Vec<_> = load_keys(&path(d))["id1"]
+            .iter()
+            .map(|k| k.pub_key.clone())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(sorted(&a), ["a", "b"]);
+    assert_eq!(sorted(&b), ["a", "b"]);
+    // Settled: no more writes, and no file beside the notes.
+    let before = m.file("/dav/Strata/.strata-keys.json").unwrap();
+    for d in [&mut a, &mut b] {
+        assert!(!d.sweep().unwrap().contains(&Event::Keys));
+        assert!(!d.p(KEYS_FILE).exists());
+    }
+    assert_eq!(m.file("/dav/Strata/.strata-keys.json").unwrap(), before);
+}
+
+#[test]
+fn an_unreadable_keys_file_is_left_alone_and_notes_still_sync() {
+    let m = MockDav::start();
+    let mut a = Dev::new(&m, "keys-bad", "pc");
+    a.write("n.strata", &note_bytes(&fixture("base.yjs"), "id1", 1));
+    a.sweep().unwrap();
+    m.put_raw("/dav/Strata/.strata-keys.json", b"{not json");
+    add_keys(
+        &a.root.with_file_name("share-keys.json"),
+        &ShareKeys::from([(
+            "id1".into(),
+            vec![ShareKey {
+                pub_key: "a".into(),
+                priv_key: "p".into(),
+            }],
+        )]),
+    )
+    .unwrap();
+    a.write("n.strata", &note_bytes(&fixture("a.yjs"), "id1", 10));
+    a.sweep().unwrap();
+    assert_eq!(
+        m.file("/dav/Strata/.strata-keys.json").unwrap(),
+        b"{not json"
+    );
+    assert_eq!(
+        m.file("/dav/Strata/n.strata").unwrap(),
+        std::fs::read(a.p("n.strata")).unwrap()
+    );
 }

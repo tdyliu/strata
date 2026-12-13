@@ -392,6 +392,10 @@ export class InkEngine {
   holdMs = 500;
   /** What a finger held still does: start a lasso, open the tool wheel (onHold), or nothing. */
   fingerHold: "lasso" | "wheel" | "none" = "lasso";
+  /** Fingers are ignored this long after the pen was last seen (palm rejection), ms. */
+  set penGrace(ms: number) {
+    this.tracker.graceMs = ms;
+  }
   /** Snapped strokes keep their shape, so handles can come back later. */
   shapesEditable = true;
   private shapeEdit: ShapeEdit | null = null;
@@ -895,7 +899,7 @@ export class InkEngine {
     return !l?.locked && !l?.hidden;
   }
 
-  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "opacity" | "pressure" | "penButton" | "maxFps" | "overview" | "activeLayer" | "fingerMode" | "fingerHold" | "holdMs" | "shapesEditable">>) {
+  set(patch: Partial<Pick<InkEngine, "tool" | "brush" | "color" | "size" | "opacity" | "pressure" | "penButton" | "maxFps" | "overview" | "activeLayer" | "fingerMode" | "fingerHold" | "penGrace" | "holdMs" | "shapesEditable">>) {
     Object.assign(this, patch);
     if (patch.opacity !== undefined) this.opacity = Math.min(1, Math.max(0.05, patch.opacity));
     if (patch.pressure) this.curve = compile(patch.pressure);
@@ -1308,7 +1312,7 @@ export class InkEngine {
   }
 
   private onLeave = (e: PointerEvent) => {
-    if (e.pointerType === "pen") this.tracker.pen(e.timeStamp, false);
+    if (e.pointerType === "pen") this.tracker.pen(e.timeStamp);
   };
 
   /** Starts a stroke on the page under the pointer; false over the gap between pages. */

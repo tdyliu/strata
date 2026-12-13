@@ -27,6 +27,7 @@
   import { dispatch, keysOf, registerCommand, type Command } from "$lib/commands";
   import BrushEditor from "$lib/components/BrushEditor.svelte";
   import { precise } from "$lib/components/precise";
+  import { sizeLabel, snapSize } from "$lib/brush/units";
   import { setImageQuality } from "$lib/brush/quality";
   import TabStrip from "$lib/components/TabStrip.svelte";
   import CloseDialog from "$lib/components/CloseDialog.svelte";
@@ -50,11 +51,11 @@
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { NOTES_MOVED, native, notesMoveResult, startupPaths } from "$lib/doc/io";
-  import { startSync } from "$lib/doc/sync.svelte";
+  import { NOTES_MOVED, native, notesMoveResult, shareKeysAdd, shareKeysGet, startupPaths } from "$lib/doc/io";
+  import { startSync, syncStore } from "$lib/doc/sync.svelte";
   import { Tabs, type Tab } from "$lib/doc/tabs.svelte";
   import { loadCollab } from "$lib/collab/load";
-  import { loadCollabPrefs, PAGES_BASE, signalingUrls } from "$lib/collab/settings";
+  import { COLLAB_PREFS, loadCollabPrefs, PAGES_BASE, signalingUrls } from "$lib/collab/settings";
   import JoinDialog from "$lib/components/JoinDialog.svelte";
   import { deviceLabel } from "$lib/doc/manifest";
   import type { CollabStore } from "$lib/collab";
@@ -230,6 +231,18 @@
     await tabs.save(t, true);
   }
 
+  /** The tab's note syncs to this person's other devices. */
+  function syncs(t: Tab): boolean {
+    if (!t.path || t.kind !== "note" || !syncStore.scope.enabled) return false;
+    return syncStore.noteSyncs(t.path, t.path.slice(0, Math.max(t.path.lastIndexOf("\\"), t.path.lastIndexOf("/"))));
+  }
+  // What syncs loads after the tabs do, and can change while they are open.
+  $effect(() => {
+    void syncStore.scope;
+    const c = collab;
+    if (c) untrack(() => c.apply(tabs.list.filter((t) => !t.guest)));
+  });
+
   /** Collaboration loads only when it isn't turned off (Settings), and only in the app. */
   async function startCollab() {
     if (!native) return;
@@ -240,6 +253,9 @@
     const store = new m.CollabStore({
       prefs: loadCollabPrefs,
       save: (t) => tabs.save(t as Tab),
+      keys: shareKeysGet,
+      addKeys: shareKeysAdd,
+      auto: (t) => syncs(t as Tab),
       busy: () => !!engine?.state.drawing,
       lan: () => invoke<string>("lan_signal_start").catch(() => null),
       lanStop: () => void invoke("lan_signal_stop").catch(() => {}),
@@ -256,6 +272,7 @@
     collab = store;
     Object.assign(window, { __strataCollab: store }); // scripts/check-phase9.mjs
     tabs.onOpened = (t) => void (t.guest || store.open(t));
+    tabs.onNewIdentity = (t) => (store.close(t), void store.open(t));
     for (const t of tabs.list) if (!t.guest) void store.open(t);
   }
   let showColors = $state(false);
@@ -487,7 +504,7 @@
   $effect(() => {
     setImageQuality(library.prefs.imageQuality);
     syncCacheCap();
-    engine?.set({ penButton: library.prefs.penButton, maxFps: library.prefs.fps, overview: library.prefs.overview, fingerMode: library.prefs.finger, fingerHold: library.prefs.fingerHold, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
+    engine?.set({ penButton: library.prefs.penButton, maxFps: library.prefs.fps, overview: library.prefs.overview, fingerMode: library.prefs.finger, fingerHold: library.prefs.fingerHold, penGrace: library.prefs.penGrace, holdMs: library.prefs.shapeHold, shapesEditable: library.prefs.shapesEditable });
   });
   // Pen-down on the page closes the picker.
   $effect(() => {
@@ -690,7 +707,9 @@
       } else {
         startDocuments();
         void startCollab();
-        void startSync({ remote: (p, u, d) => tabs.onRemote(p, u, d), changed: () => void library.refresh(), moved: (from, to, title) => tabs.retarget([[from, to]], title) });
+        // Turned on from off, the module still has to load.
+        window.addEventListener(COLLAB_PREFS, () => (collab ? collab.apply(tabs.list.filter((t) => !t.guest)) : void startCollab()));
+        void startSync({ remote: (p, u, d) => tabs.onRemote(p, u, d), keys: () => void collab?.learn(tabs.list.filter((t) => !t.guest)), changed: () => void library.refresh(), moved: (from, to, title) => tabs.retarget([[from, to]], title) });
         window.addEventListener(NOTES_MOVED, (e) => tabs.retarget([(e as CustomEvent<[string, string]>).detail]));
         if (native) void startDeepLinks();
       }
@@ -1038,12 +1057,13 @@
           use:precise
           min={sizeRange.min}
           max={sizeRange.max}
-          step="0.5"
+          step="0.01"
           value={s.size}
           aria-label="Brush size"
-          title="Size"
+          aria-valuetext={sizeLabel(s.size)}
+          title="Size {sizeLabel(s.size)}"
           style:--p="{((s.size - sizeRange.min) / (sizeRange.max - sizeRange.min || 1)) * 100}%"
-          oninput={(e) => engine?.set({ size: +e.currentTarget.value })}
+          oninput={(e) => engine?.set({ size: snapSize(+e.currentTarget.value, sizeRange.min, sizeRange.max) })}
         />
         <input
           type="range"
@@ -1058,8 +1078,9 @@
           style:--p="{((Math.round(s.opacity * 100) - 5) / 95) * 100}%"
           oninput={(e) => engine?.set({ opacity: +e.currentTarget.value / 100 })}
         />
-        <svg class="glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="5" cy="11" r="2" /><circle cx="10.5" cy="6.5" r="3.5" /></svg>
-        <svg class="glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="5.5" class="ring" /><path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" class="half" /></svg>
+        <!-- Under each slider, its value: size in mm, opacity in percent. -->
+        <output class="num" title="Size in mm">{sizeLabel(s.size, false)}</output>
+        <output class="num" title="Opacity">{Math.round(s.opacity * 100)}%</output>
       </div>
 
       <button
@@ -1313,13 +1334,11 @@
 
 <style>
   /* The note comes up out of the library, and sinks back when the library opens. */
+  /* Never transform the canvas: its measured box would include it, and the pen would land off the mark. */
   .ink {
-    transition:
-      transform 260ms var(--ease),
-      opacity 200ms var(--ease);
+    transition: opacity 200ms var(--ease);
   }
   .ink.behind {
-    transform: scale(0.97);
     opacity: 0;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -1775,6 +1794,13 @@
     opacity: var(--a);
   }
   /* Ink that would vanish against the toolbar sits on a backing of the opposite lightness. */
+  .sliders .num {
+    font-size: 10px;
+    line-height: 1;
+    color: var(--slate);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
   .sliders input {
     writing-mode: vertical-lr;
     direction: rtl;
@@ -1817,21 +1843,6 @@
     border-radius: 50%;
     background: var(--surface);
     box-shadow: inset 0 0 0 2px var(--strata);
-  }
-  .glyph {
-    color: var(--slate);
-  }
-  .glyph circle {
-    fill: currentColor;
-  }
-  .glyph .ring {
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.3;
-  }
-  .glyph .half {
-    fill: currentColor;
-    stroke: none;
   }
   .ends {
     display: flex;
@@ -1910,7 +1921,7 @@
   .rail:is([data-edge="top"], [data-edge="bottom"]) .sliders input::-webkit-slider-thumb {
     margin: -6px 0 0;
   }
-  .rail:is([data-edge="top"], [data-edge="bottom"]) .glyph {
+  .rail:is([data-edge="top"], [data-edge="bottom"]) .num {
     display: none;
   }
   .rail:is([data-edge="top"], [data-edge="bottom"]) .swatch.current {
