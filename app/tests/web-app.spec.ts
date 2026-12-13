@@ -47,5 +47,5 @@ test("a .strata file from another device imports into the web library", async ({
   await (await chooser).setFiles({ name: "From the PC.strata", mimeType: "application/octet-stream", buffer: (globalThis as unknown as { Buffer: { from(b: Uint8Array): never } }).Buffer.from(bytes) });
   await expect(page.getByRole("tab", { name: /From the PC/ })).toBeVisible();
   await page.getByRole("button", { name: "Library" }).click();
-  await expect(page.getByText("From the PC", { exact: true })).toBeVisible();
+  await expect(page.getByText("From the PC", { exact: true }).first()).toBeVisible();
 });
