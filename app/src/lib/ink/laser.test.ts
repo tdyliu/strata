@@ -4,6 +4,7 @@ import { LASER_LIFE, Laser, fromWire, markGone, pointAlpha } from "./laser";
 describe("laser", () => {
   it("a trail fades behind the tip and is forgotten once faded", () => {
     const l = new Laser();
+    l.style = "trail";
     l.down(0, 0, 0, 0);
     for (let t = 10; t <= 500; t += 10) l.move(t, 0, t);
     const m = l.marks[0];
@@ -16,6 +17,7 @@ describe("laser", () => {
 
   it("drops faded points while drawing, so a long trail stays short", () => {
     const l = new Laser();
+    l.style = "trail";
     l.down(0, 0, 0, 0);
     for (let t = 10; t <= 10_000; t += 10) l.move(t, 0, t);
     expect(l.marks[0].pts.length / 3).toBeLessThanOrEqual(LASER_LIFE.trail / 10 + 2);
@@ -36,10 +38,11 @@ describe("laser", () => {
   it("goes over the wire as ages and comes back on the receiver's clock", () => {
     const l = new Laser();
     l.color = "#0A84FF";
+    l.style = "trail";
     l.down(2, 10, 20, 1000);
     l.move(30, 20, 1100);
     const w = l.wire(1200)!;
-    expect(w).toMatchObject({ page: 2, style: "trail", color: "#0A84FF", lifted: -1, pts: [10, 20, 200, 30, 20, 100] });
+    expect(w).toMatchObject({ page: 2, style: "trail", look: "neon", color: "#0A84FF", lifted: -1, pts: [10, 20, 200, 30, 20, 100] });
     const m = fromWire(w, 50_000);
     expect(m.pts).toEqual([10, 20, 49_800, 30, 20, 49_900]);
     expect(m.liftedAt).toBeNull();
@@ -55,5 +58,15 @@ describe("laser", () => {
     const w = l.wire(500)!;
     expect(w.pts.length / 3).toBeLessThanOrEqual(100);
     expect(w.pts.slice(-3, -1)).toEqual([998, 0]);
+  });
+});
+
+describe("laser looks", () => {
+  it("sends the look, and reads a peer without one as neon", () => {
+    const l = new Laser();
+    l.look = "solid";
+    l.down(0, 1, 1, 0);
+    expect(l.wire(10)!.look).toBe("solid");
+    expect(fromWire({ page: 0, style: "ink", color: "#FF3B30", pts: [1, 1, 0], lifted: -1 }, 5).look).toBe("neon");
   });
 });

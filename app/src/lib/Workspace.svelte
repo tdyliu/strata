@@ -65,7 +65,8 @@
   import LaserLayer from "$lib/components/LaserLayer.svelte";
   import LaserMenu from "$lib/components/LaserMenu.svelte";
   import FloatingEraser from "$lib/components/FloatingEraser.svelte";
-  import { LASER_COLORS, type LaserStyle } from "$lib/ink/laser";
+  import { reloadApp, setBeforeReload, watchWebUpdates, webUpdate } from "$lib/web/update.svelte";
+  import { LASER_COLORS, type LaserLook, type LaserStyle } from "$lib/ink/laser";
   import { SvelteMap } from "svelte/reactivity";
   import { allowedTools, type ToolId } from "$lib/collab/tools";
   import type { GuestStore } from "$lib/collab/guest.svelte";
@@ -132,14 +133,15 @@
   let showInsert = $state(false);
   /** The laser's style and colour menu (tap the laser button again). */
   let showLaser = $state(false);
-  const LASER_KEY = "strata.laser";
-  let laserPrefs = $state<{ style: LaserStyle; color: string }>({ style: "trail", color: LASER_COLORS[0] });
+  const LASER_KEY = "strata.laser.v2"; // v2: the fading mark became the default
+  let laserPrefs = $state<{ style: LaserStyle; look: LaserLook; color: string }>({ style: "ink", look: "neon", color: LASER_COLORS[0] });
   try {
     Object.assign(laserPrefs, JSON.parse(localStorage.getItem(LASER_KEY) ?? "{}"));
   } catch {}
   $effect(() => {
     if (!engine) return;
     engine.laser.style = laserPrefs.style;
+    engine.laser.look = laserPrefs.look;
     engine.laser.color = laserPrefs.color;
     localStorage.setItem(LASER_KEY, JSON.stringify(laserPrefs));
   });
@@ -756,6 +758,10 @@
       error = e instanceof Error ? e.message : String(e);
     }
     const unregister = registerCommands();
+    if (!native) {
+      watchWebUpdates();
+      setBeforeReload(() => tabs.closeAll());
+    }
     // Safari ignores user-scalable=no: without this, a pinch outside the canvas zooms the whole app.
     const noZoom = (e: Event) => e.preventDefault();
     if (!native) for (const t of ["gesturestart", "gesturechange"]) document.addEventListener(t, noZoom);
@@ -873,6 +879,12 @@
   <div class="cursors">
     <LaserLayer {engine} {presence} />
     {#if presence}<CollabCursors {presence} {engine} view={s.view} />{/if}
+  </div>
+{/if}
+{#if webUpdate.ready}
+  <div class="web-update" role="status">
+    <span>A new version of Strata is ready</span>
+    <button onclick={reloadApp}>Reload</button>
   </div>
 {/if}
 {#if s && !showLibrary && (library.prefs.eraserButton === "show" || (library.prefs.eraserButton === "auto" && !native && matchMedia("(pointer: coarse)").matches))}
@@ -1349,6 +1361,8 @@
   {#if showLaser && s?.tool === "laser"}
     <LaserMenu
       style={laserPrefs.style}
+      look={laserPrefs.look}
+      onlook={(l) => (laserPrefs.look = l)}
       color={laserPrefs.color}
       onstyle={(v) => ((laserPrefs.style = v), (showLaser = false))}
       oncolor={(c) => (laserPrefs.color = c)}
@@ -2171,6 +2185,35 @@
     border-radius: 10px;
     background: var(--paper);
     color: var(--strata);
+  }
+  .web-update {
+    position: fixed;
+    z-index: 6;
+    left: 50%;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    translate: -50% 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 6px 6px 16px;
+    border-radius: 999px;
+    background: var(--film);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--rule);
+    box-shadow: var(--shadow);
+    color: var(--graphite);
+    font-size: 14px;
+  }
+  .web-update button {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--strata);
+    color: var(--paper);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
   }
   .cursors {
     position: fixed;

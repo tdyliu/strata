@@ -10,6 +10,7 @@
   import { evenCap, evenCaps, measureRefresh } from "$lib/ink/fps";
   import { PEN_GRACE_MAX } from "$lib/ink/gestures";
   import { NOTES_MOVED, native, notesDirGet, notesDirSet } from "$lib/doc/io";
+  import { appVersion, buildTime, reloadApp, webUpdate } from "$lib/web/update.svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import CollabSettings from "./CollabSettings.svelte";
   import PressureControl from "./PressureControl.svelte";
@@ -312,6 +313,12 @@
     {#if native && onwelcome}
       <button class="shortcuts" onclick={onwelcome}>Show welcome again</button>
     {/if}
+    {#if !native}
+      <button class="shortcuts" onclick={reloadApp}>{webUpdate.ready ? "Update and reload" : "Reload"}</button>
+    {/if}
+    <p class="version">
+      Strata {appVersion}{native ? "" : " web app"}{#if !native && buildTime}, built {buildTime.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{/if}
+    </p>
 </div>
 
 <style>
@@ -379,6 +386,14 @@
     margin: 2px 0 0;
     font-size: 12px;
     color: var(--slate);
+  }
+  .version {
+    margin: 8px 6px 4px;
+    color: var(--slate);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    user-select: text;
+    -webkit-user-select: text;
   }
   .shortcuts {
     min-height: 44px;

@@ -12,6 +12,12 @@ export const LASER_STYLES: { id: LaserStyle; label: string }[] = [
   { id: "ink", label: "Mark, fades when lifted" },
   { id: "dot", label: "Dot" },
 ];
+/** "neon": the colour glowing around a white core. "solid": the colour alone, like a marker. */
+export type LaserLook = "neon" | "solid";
+export const LASER_LOOKS: { id: LaserLook; label: string }[] = [
+  { id: "neon", label: "Neon" },
+  { id: "solid", label: "Solid" },
+];
 /** Bright enough to read over ink on light and dark paper. */
 export const LASER_COLORS = ["#FF3B30", "#34C759", "#0A84FF", "#FF2D92", "#FFB800"];
 
@@ -25,6 +31,7 @@ const WIRE_POINTS = 96;
 export interface LaserMark {
   page: number;
   style: LaserStyle;
+  look: LaserLook;
   color: string;
   /** x, y, time (ms, this device's clock) per point. */
   pts: number[];
@@ -36,6 +43,8 @@ export interface LaserMark {
 export interface LaserWire {
   page: number;
   style: LaserStyle;
+  /** Missing from v0.11 peers: neon. */
+  look?: LaserLook;
   color: string;
   /** x, y, age per point. */
   pts: number[];
@@ -69,12 +78,13 @@ function prune(m: LaserMark, now: number) {
 
 /** This device's laser marks: the one being drawn and any still fading. */
 export class Laser {
-  style: LaserStyle = "trail";
+  style: LaserStyle = "ink";
+  look: LaserLook = "neon";
   color = LASER_COLORS[0];
   marks: LaserMark[] = [];
 
   down(page: number, x: number, y: number, t: number) {
-    this.marks.push({ page, style: this.style, color: this.color, pts: [x, y, t], liftedAt: null });
+    this.marks.push({ page, style: this.style, look: this.look, color: this.color, pts: [x, y, t], liftedAt: null });
   }
 
   move(x: number, y: number, t: number) {
@@ -116,7 +126,7 @@ export class Laser {
     for (let i = 0; i < n; i += step) pts.push(round(m.pts[i * 3]), round(m.pts[i * 3 + 1]), Math.round(now - m.pts[i * 3 + 2]));
     // Always end on the tip.
     if ((n - 1) % step) pts.push(round(m.pts[(n - 1) * 3]), round(m.pts[(n - 1) * 3 + 1]), Math.round(now - m.pts[(n - 1) * 3 + 2]));
-    return { page: m.page, style: m.style, color: m.color, pts, lifted: m.liftedAt === null ? -1 : Math.round(now - m.liftedAt) };
+    return { page: m.page, style: m.style, look: m.look, color: m.color, pts, lifted: m.liftedAt === null ? -1 : Math.round(now - m.liftedAt) };
   }
 }
 
@@ -126,5 +136,5 @@ const round = (v: number) => Math.round(v * 10) / 10;
 export function fromWire(w: LaserWire, arrived: number): LaserMark {
   const pts: number[] = [];
   for (let i = 0; i + 2 < w.pts.length; i += 3) pts.push(w.pts[i], w.pts[i + 1], arrived - w.pts[i + 2]);
-  return { page: w.page, style: w.style, color: w.color, pts, liftedAt: w.lifted < 0 ? null : arrived - w.lifted };
+  return { page: w.page, style: w.style, look: w.look === "solid" ? "solid" : "neon", color: w.color, pts, liftedAt: w.lifted < 0 ? null : arrived - w.lifted };
 }

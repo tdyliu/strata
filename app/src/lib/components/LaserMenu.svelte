@@ -1,14 +1,24 @@
 <script lang="ts">
   import { fit } from "./fit";
-  import { LASER_COLORS, LASER_STYLES, type LaserStyle } from "$lib/ink/laser";
+  import { LASER_COLORS, LASER_LOOKS, LASER_STYLES, type LaserLook, type LaserStyle } from "$lib/ink/laser";
 
   let {
     style,
+    look,
     color,
     onstyle,
+    onlook,
     oncolor,
     onclose,
-  }: { style: LaserStyle; color: string; onstyle: (s: LaserStyle) => void; oncolor: (c: string) => void; onclose: () => void } = $props();
+  }: {
+    style: LaserStyle;
+    look: LaserLook;
+    color: string;
+    onstyle: (s: LaserStyle) => void;
+    onlook: (l: LaserLook) => void;
+    oncolor: (c: string) => void;
+    onclose: () => void;
+  } = $props();
 
   const names = ["Red", "Green", "Blue", "Pink", "Amber"];
 </script>
@@ -30,6 +40,23 @@
       <span>{st.label}</span>
     </button>
   {/each}
+  <div class="row" role="group" aria-label="Laser look">
+    <span>Look</span>
+    <span class="looks">
+      {#each LASER_LOOKS as l (l.id)}
+        <button role="menuitemradio" class="look" aria-checked={look === l.id} onclick={() => onlook(l.id)}>
+          <svg viewBox="0 0 36 12" width="36" height="12" aria-hidden="true" style:--c={color}>
+            {#if l.id === "neon"}
+              <path class="halo" d="M4 6h28" /><path class="core" d="M4 6h28" />
+            {:else}
+              <path d="M4 6h28" />
+            {/if}
+          </svg>
+          {l.label}
+        </button>
+      {/each}
+    </span>
+  </div>
   <div class="row" role="group" aria-label="Laser colour">
     <span>Colour</span>
     <span class="swatches">
@@ -95,6 +122,34 @@
   }
   svg path {
     fill: none;
+  }
+  .looks {
+    margin-left: auto;
+    display: flex;
+    gap: 6px;
+  }
+  .look {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px var(--rule);
+  }
+  .look[aria-checked="true"] {
+    box-shadow: inset 0 0 0 2px var(--graphite);
+  }
+  .look svg {
+    stroke-width: 4;
+  }
+  .look .halo {
+    stroke-width: 7;
+    opacity: 0.45;
+  }
+  .look .core {
+    stroke: #fff;
+    stroke-width: 2;
   }
   .swatches {
     margin-left: auto;

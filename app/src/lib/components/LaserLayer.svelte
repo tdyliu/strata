@@ -36,12 +36,16 @@
     }
     if (!pts.length) return;
     const w = (m.style === "dot" ? 3 : 4) * dpr;
+    const neon = m.look !== "solid";
     ctx.lineCap = ctx.lineJoin = "round";
-    // Glow underneath, then a light core, segment by segment so each fades on its own.
-    for (const [pass, colour, width, blur] of [
-      [0, m.color, w * 2.2, 10 * dpr],
-      [1, "#FFFFFF", w * 0.6, 0],
-    ] as const) {
+    // Neon: a glow underneath, then a white core. Solid: the colour alone, a little wider.
+    const passes: [number, string, number, number][] = neon
+      ? [
+          [0, m.color, w * 2.2, 10 * dpr],
+          [1, "#FFFFFF", w * 0.6, 0],
+        ]
+      : [[2, m.color, w * 1.5, 0]];
+    for (const [pass, colour, width, blur] of passes) {
       ctx.shadowColor = m.color;
       ctx.shadowBlur = blur;
       ctx.strokeStyle = colour;
@@ -53,7 +57,7 @@
         let j = i;
         while (j + 1 < pts.length && Math.abs(pts[j + 1][2] - a) < 0.06) j++;
         if (a > 0) {
-          ctx.globalAlpha = pass ? a * 0.9 : a * 0.75;
+          ctx.globalAlpha = pass === 2 ? a : pass ? a * 0.9 : a * 0.75;
           ctx.lineWidth = width * (m.style === "trail" ? 0.35 + 0.65 * a : 1);
           ctx.beginPath();
           ctx.moveTo(pts[i - 1][0], pts[i - 1][1]);
@@ -67,16 +71,18 @@
     const [x, y, a] = pts[pts.length - 1];
     if (a > 0 && (m.style === "dot" || m.liftedAt === null)) {
       ctx.globalAlpha = a;
-      ctx.shadowBlur = 14 * dpr;
+      ctx.shadowBlur = neon ? 14 * dpr : 0;
       ctx.fillStyle = m.color;
       ctx.beginPath();
       ctx.arc(x, y, (m.style === "dot" ? 7 : 4.5) * dpr, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.fillStyle = "#FFFFFF";
-      ctx.beginPath();
-      ctx.arc(x, y, (m.style === "dot" ? 3 : 2) * dpr, 0, Math.PI * 2);
-      ctx.fill();
+      if (neon) {
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(x, y, (m.style === "dot" ? 3 : 2) * dpr, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.globalAlpha = 1;
     ctx.shadowBlur = 0;

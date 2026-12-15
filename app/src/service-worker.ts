@@ -29,6 +29,11 @@ sw.addEventListener("activate", (e) => {
   );
 });
 
+// "Reload to update" in the app: take over now instead of waiting for every window to close.
+sw.addEventListener("message", (e) => {
+  if (e.data === "skip-waiting") void sw.skipWaiting();
+});
+
 sw.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
