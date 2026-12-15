@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased
+## v0.12.0 — Web app for iPad and iPhone, laser pointer (2026-12-14)
 - The version number is at the bottom of Settings in every build; the web app also shows when it was built.
 - Web app: says when a new version is ready and reloads onto it (an installed web app has no address bar to refresh). Settings also has a Reload button.
 - Floating eraser button for pens whose erase gestures don't reach Strata (Apple Pencil in Safari): tap to switch, hold to erase while you write, drag to move it. Shown automatically in the web app on touch screens; Settings > Input can always show or hide it.
 - Laser pointer (toolbar, or P): marks that fade away and never become ink. Three styles (a mark that fades when you lift, the default; a fading trail; a dot), two looks (neon, with a white core, or solid colour) and five colours; tap the laser button again to choose. People in a shared note see each other's laser, and view-only guests can point too.
 - Strata runs as a web app at https://tdyliu.github.io/strata/: add it to the Home Screen on an iPad or iPhone (or install it from Chrome or Edge) and it opens offline and keeps notes on the device, with the library, bin, import and export. Sync and the notes folder stay in the installed apps; see docs/WEB-APP.md for what a web app can't do.
 
-## v0.11.0 — OneDrive sync and live notes between your devices (2026-12-12)
+## v0.11.0 — OneDrive sync and live notes between your devices (2026-12-12)
 - A synced note open on two of your devices is live: strokes and cursors show on the other as you draw, without sharing it first. Settings > Collaboration > Live editing between my devices turns it off on a device; notes you shared stay live.
 - Brush size shows in millimetres (0.05 mm steps for fine pens) and opacity in percent, under the toolbar's sliders and on the tool wheel's knobs. The wheel's size and opacity arcs slow down when you drag away from them, like the sliders.
 - Fingers work again a quarter second after the pen lifts, instead of up to 2 seconds when the pen stayed near the screen. Settings > Input > Ignore fingers after the pen changes the wait (0 to 1 s).
@@ -26,26 +26,26 @@
 - Menus and lists stay where you scrolled them.
 - Accent colours, page layouts, quick brush swap on the tool wheel, and a tidier library.
 
-## v0.10.3 — Tablet polish and joining fixes (2026-12-11)
+## v0.10.3 — Tablet polish and joining fixes (2026-12-11)
 - Fixes from use on a tablet, and for joining shared notes. The signaling server for live collaboration is running.
 
-## v0.10.2 — Phase 10c: WebGPU renderer (2026-12-10)
+## v0.10.2 — Phase 10c: WebGPU renderer (2026-12-10)
 - New setting in Settings > Display: Renderer (Automatic, WebGPU, WebGL2), with a line saying which one is drawing and why. A change applies at once; your note, view and tool stay.
 - Automatic uses WebGPU only where it draws the same as WebGL2 (a quick check the first time on each graphics card and version) and doesn't make pen ink appear later. On Windows, WebGL2 shows ink about a frame sooner, so Automatic keeps WebGL2 there; choose WebGPU yourself to try it.
 - If the graphics device is lost, Strata reconnects; if it can't, it switches to WebGL2 without losing anything.
 - Faster full redraws on both renderers: strokes that don't overlap are drawn in batches (10,000-stroke page: 28 to 20 ms on WebGL2).
 - Exports, prints and thumbnails always draw with WebGL2.
 
-## v0.10.1 — Phase 10b: dark theme, paper, importing (2026-12-10)
+## v0.10.1 — Phase 10b: dark theme, paper, importing (2026-12-10)
 - Dark theme: Settings > Appearance > Theme (System, Light, Dark) and Dark shade (Dim, Dark, Black). No light flash at start; the desktop title bar follows.
 - Plain white pages turn dark in the dark theme, and their ink flips to stay readable ("Adjust page colour for dark theme", also in Page setup). Colours keep their hue, and highlighters stay bright. Exports and prints always use the real colours.
 - Paper colours like Samsung Notes: None, off-white, cream, legal yellow, pale blue, green, pink, grey, kraft brown, dark, and textured papers (crumpled, kraft, recycled, parchment, linen) that also export to PDF and SVG.
-- Import notes from Xournal++ (.xopp, .xoj), Saber (.sbn2) and Rnote (.rnote) as editable ink, with a short note on anything that couldn't come across. For GoodNotes, Samsung Notes, OneNote and Notability, the welcome screen explains how to export a PDF and bring it in. Library options > Import…
+- Import notes from Xournal++ (.xopp, .xoj), Saber (.sbn2) and Rnote (.rnote) as editable ink, with a short note on anything that couldn't come across. For GoodNotes, Samsung Notes, OneNote and Notability, the welcome screen explains how to export a PDF and bring it in. Library options > Import…
 - First start shows a welcome screen with Import files and Skip; "Show welcome again" at the bottom of Settings brings it back.
 - New note is a split button: tap for your default (Pages, set in Settings > Storage), the arrow or a long press for Pages or Canvas. Ctrl+Shift+N makes the other kind. Page setup can convert a note to Canvas or back to Pages.
 - Settings > Storage: what happens when a new note's name is taken (add a number, or replace the old note, which goes to the bin; a note open in another tab is never replaced). "When Strata opens" moved here from the library.
 
-## v0.10.0 — Phase 10a: performance (2026-12-10)
+## v0.10.0 — Phase 10a: performance (2026-12-10)
 - Pages with 10,000 strokes and large infinite canvases pan and zoom at the display's full rate (120 Hz on the test laptop, up from about 70).
 - Erasing and undoing redraw only the spot that changed; on long notes they went from about a third of a second to a few milliseconds.
 - Long notes open about 3x faster and use far less memory: ink is prepared only for pages near where you are looking.
@@ -54,14 +54,14 @@
 - Opening a large note moves less data inside the app; a 21 MB note opens about 90 ms sooner.
 - New setting in Settings > Display: "Rough preview while moving" shows a blurry version of nearby ink instead of blank paper while the sharp picture catches up. It uses up to 8 MB of graphics memory; turn it off on very weak devices.
 
-## v0.9.0 — Phase 9: live collaboration (2026-12-10)
+## v0.9.0 — Phase 9: live collaboration (2026-12-10)
 - Share a note live: Share in the toolbar makes a link (copied in one tap), an 8-character code and a QR code. People join in Strata or in any browser, see each other's cursors and strokes as they draw, and their names in the presence bar.
 - Links can be view only or edit, and expire after an hour, a day, a week or never. For editors you choose what they may add: ink and handwriting, text, images and pasting, pages, and whether they can change others' work. Change a guest's permissions or remove them from the presence bar; stop a link, or "Reset sharing" to stop every link and guest at once.
 - Peer to peer: notes travel directly between devices and never through a server. On the same Wi-Fi it works with no internet at all.
 - Guests can't save the note unless the link allows "Save a copy"; the note stays with the people who have the file. For lasting access, share the folder (phase 7 sync).
 - Settings > Collaboration: join and host (default), join only, or off (nothing loads, for slower devices); show cursors; how many people may join; a custom signaling server (`server/` has a Docker image).
 
-## v0.8.0 — Phase 8: in-app updates (2026-12-10)
+## v0.8.0 — Phase 8: in-app updates (2026-12-10)
 - Strata updates itself from GitHub Releases. Settings > Updates: download and install automatically (default), tell me when there's an update, or don't check; check daily (default), weekly or monthly; Stable or Beta channel; Check now.
 - Checks happen at most once per chosen interval, the app's start included. A failed check (offline) tries again within the hour.
 - Desktop: the update downloads in the background, its signature is checked, and it installs when you quit, after your notes are saved. "Restart to update" applies it right away.
@@ -78,7 +78,7 @@
 - Notes now carry an identity, so two different notes with the same name never merge.
 - OneDrive and Google Drive sync come after phase 10.
 
-## v0.6.1 — Phase 6b: objects (2026-12-09)
+## v0.6.1 — Phase 6b: objects (2026-12-09)
 - Text boxes (T): tap or drag a width and type. Font, size, colour, alignment, bold and italic per box. Pasted text becomes a text box.
 - Images: insert or paste, then crop from any edge.
 - Sticky notes: tap to fold and unfold; they sit above the ink.

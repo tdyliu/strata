@@ -5,7 +5,7 @@
 <p align="center">Pen-first notes and sketching for Windows, Android, macOS and Linux.<br>
 Vector ink you can keep editing, brushes you build yourself, and notes that stay in step across your devices.</p>
 
-<p align="center"><a href="https://github.com/tdyliu/strata/releases/latest"><b>Download v0.11.0</b></a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://tdyliu.github.io/strata/">Try it in a browser</a></p>
+<p align="center"><a href="https://github.com/tdyliu/strata/releases/latest"><b>Download v0.12.0</b></a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://tdyliu.github.io/strata/">Try it in a browser</a></p>
 
 ![Strata with a sketch on a page and the tool wheel open](docs/screenshot.png)
 
