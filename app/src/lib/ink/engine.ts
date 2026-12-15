@@ -40,6 +40,7 @@ import { intersects, strokeDiff, unionRect } from "./dirty";
 import { overviewBounds } from "./overview";
 import { PageCache, STAMP_BUDGET, nearPages } from "./pagecache";
 import { Slicer } from "./slicer";
+import { Laser, type LaserWire } from "./laser";
 import { POINT_STRIDE, buildStroke, hitStroke, stampReach, strokeExtent, type Stroke } from "./stroke";
 import { DEFAULT_ARRANGE, LEGACY_SETUP, layoutPages, origin, pageSizeOf, pageAt, spreadOf, unbounded, union, type Arrange, type Rect, type Setup } from "../doc/paper";
 import { template, type Template } from "../doc/templates";
@@ -48,10 +49,11 @@ import { beginAllowed, canAppend, drawOrder, layerOf, readLayers, type Layer } f
 type Curve = (p: number) => number;
 /** Until the brush library (phase 4, task 10), tools are the three v0.3 brushes. */
 /** "text": selecting PDF text in the overlay; on the canvas itself it pans. */
-export type Tool = keyof typeof LEGACY | "eraser" | "lasso" | "text" | "textbox" | "redact";
+/** "laser": marks that fade away (laser.ts); they never become ink. */
+export type Tool = keyof typeof LEGACY | "eraser" | "lasso" | "text" | "textbox" | "redact" | "laser";
 
 /** The tool draws with the chosen brush (not the lasso, text select or redaction marker). */
-export const brushTool = (t: Tool) => t !== "lasso" && t !== "text" && t !== "textbox" && t !== "redact";
+export const brushTool = (t: Tool) => t !== "lasso" && t !== "text" && t !== "textbox" && t !== "redact" && t !== "laser";
 
 /** Selected strokes on one page, their page-local bounds, and the transform being dragged. */
 export interface Selection {
@@ -159,6 +161,8 @@ export interface LivePointer {
   stroke?: number[];
   color?: string;
   size?: number;
+  /** The newest laser mark while it's showing. */
+  laser?: LaserWire;
 }
 
 interface Active {
@@ -354,6 +358,10 @@ export class InkEngine {
   /** Where the pointer is (page-local) and the stroke being drawn, for collaborators: about 20 Hz, 30 Hz while drawing. */
   onLive?: (p: LivePointer | null) => void;
   private liveAt = -Infinity;
+  /** Laser marks drawn here (the laser tool); `onLaser` asks the overlay to draw them. */
+  readonly laser = new Laser();
+  onLaser?: () => void;
+  private lasering: number | null = null;
   /** Which tools may mark the page (a guest's permissions); unset allows all. */
   allow?: (tool: Tool) => boolean;
 
@@ -372,6 +380,8 @@ export class InkEngine {
       for (let i = 0; i < pts.length; i += 6) xy.push(pts[i], pts[i + 1]);
       Object.assign(out, { stroke: xy, color: this.color, size: this.size });
     }
+    const laser = this.laser.wire(e.timeStamp);
+    if (laser) out.laser = laser;
     this.onLive(out);
   }
 
@@ -1270,6 +1280,20 @@ export class InkEngine {
     const barrel = !end && e.pointerType === "pen" && ((e.buttons & 2) !== 0 || barrelDown || eraserEnd);
     if (barrel && this.penButton === "lasso" && this.tool !== "lasso") this.tool = "lasso";
     const pen = end || (barrel && (this.penButton === "erase-cut" || this.penButton === "erase-whole"));
+    if (this.tool === "laser" && !pen) {
+      const [wx, wy] = toWorld(this.view, ...p);
+      const page = pageAt(this.pages.map((pg) => pg.rect), wx, wy);
+      if (page < 0) {
+        this.panning = { pointerId: e.pointerId, last: p }; // between pages: drag the stack, as a pen does
+        return;
+      }
+      const [ox, oy] = origin(this.pages[page].rect);
+      this.lasering = e.pointerId;
+      this.laser.down(page, wx - ox, wy - oy, e.timeStamp);
+      this.liveAt = -Infinity; // collaborators see it start at once
+      this.onLaser?.();
+      return;
+    }
     if (this.tool === "lasso" && !pen) {
       this.lassoDown(e, p);
       this.changed();
@@ -1437,6 +1461,18 @@ export class InkEngine {
       for (const ce of coalesced(e)) this.eraseAlong(this.local(ce));
       return;
     }
+    if (this.lasering === e.pointerId) {
+      const m = this.laser.current();
+      if (m) {
+        const [ox, oy] = origin(this.pages[m.page]?.rect ?? { x: 0, y: 0, w: 0, h: 0 });
+        for (const ce of coalesced(e)) {
+          const [wx, wy] = toWorld(this.view, ...this.local(ce));
+          this.laser.move(wx - ox, wy - oy, ce.timeStamp);
+        }
+        this.onLaser?.();
+      }
+      return;
+    }
     if (this.lassoing?.pointerId === e.pointerId) {
       const l = this.lassoing;
       const [ox, oy] = origin(l.page.rect);
@@ -1485,6 +1521,12 @@ export class InkEngine {
     this.touches.delete(e.pointerId);
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
+    if (this.lasering === e.pointerId) {
+      this.lasering = null;
+      this.laser.up(e.timeStamp);
+      this.onLaser?.();
+      return;
+    }
     const tap = this.stickyTap;
     if (tap?.pointerId === e.pointerId) {
       this.stickyTap = null;
@@ -1914,6 +1956,7 @@ export class InkEngine {
     if (this.gesture && !this.gesture.ids.every((id) => this.touches.has(id))) this.gesture = null;
     if (this.panning?.pointerId === e.pointerId) this.panning = null;
     if (this.erasing?.pointerId === e.pointerId) this.onUp(e); // keep what was erased, undoable
+    if (this.lasering === e.pointerId) this.onUp(e); // let it fade
     if (this.lassoing?.pointerId === e.pointerId) {
       this.lassoing = null;
       this.changed();

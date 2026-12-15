@@ -62,6 +62,9 @@
   import ShareSheet from "$lib/components/ShareSheet.svelte";
   import PresenceBar from "$lib/components/PresenceBar.svelte";
   import CollabCursors from "$lib/components/CollabCursors.svelte";
+  import LaserLayer from "$lib/components/LaserLayer.svelte";
+  import LaserMenu from "$lib/components/LaserMenu.svelte";
+  import { LASER_COLORS, type LaserStyle } from "$lib/ink/laser";
   import { SvelteMap } from "svelte/reactivity";
   import { allowedTools, type ToolId } from "$lib/collab/tools";
   import type { GuestStore } from "$lib/collab/guest.svelte";
@@ -126,6 +129,26 @@
   let showBrushes = $state(false);
   let showLayers = $state(false);
   let showInsert = $state(false);
+  /** The laser's style and colour menu (tap the laser button again). */
+  let showLaser = $state(false);
+  const LASER_KEY = "strata.laser";
+  let laserPrefs = $state<{ style: LaserStyle; color: string }>({ style: "trail", color: LASER_COLORS[0] });
+  try {
+    Object.assign(laserPrefs, JSON.parse(localStorage.getItem(LASER_KEY) ?? "{}"));
+  } catch {}
+  $effect(() => {
+    if (!engine) return;
+    engine.laser.style = laserPrefs.style;
+    engine.laser.color = laserPrefs.color;
+    localStorage.setItem(LASER_KEY, JSON.stringify(laserPrefs));
+  });
+  function tapLaser() {
+    if (s?.tool === "laser") showLaser = !showLaser;
+    else {
+      engine?.set({ tool: "laser" });
+      showBrushes = showLayers = showColors = showInsert = showLaser = false;
+    }
+  }
   /** Pictures from the file picker, a paste or a drop, onto the active note. */
   async function addImages(list: File[], screen?: [number, number]) {
     const tab = tabs.active;
@@ -338,7 +361,7 @@
     if (!penIn) penIn = true;
   }
   const openWheel = (x: number, y: number, keyboard = false) => {
-    showBrushes = showLayers = showColors = showInsert = false;
+    showBrushes = showLayers = showColors = showInsert = showLaser = false;
     wheel = { x, y, keyboard };
   };
   const colors = new ColorStore();
@@ -509,7 +532,7 @@
   // Pen-down on the page closes the picker.
   $effect(() => {
     if (s?.drawing) {
-      showBrushes = showLayers = showColors = showInsert = false;
+      showBrushes = showLayers = showColors = showInsert = showLaser = false;
       wheel = null;
       const c = s.color;
       untrack(() => colors.pushRecent(c)); // recents are colours actually drawn with
@@ -627,6 +650,7 @@
       })),
       { id: "eraser", label: "Eraser", keys: ["E"], when: canvas, run: toggleEraser },
       { id: "lasso", label: "Lasso", keys: ["L"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "lasso" ? "pen" : "lasso" }) },
+      { id: "laser", label: "Laser pointer", keys: ["P"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "laser" ? "pen" : "laser" }) },
       { id: "textbox", label: "Text box", keys: ["T"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "textbox" ? "pen" : "textbox" }) },
       { id: "text", label: "Select text", keys: ["T"], when: canvas, run: () => engine!.set({ tool: engine!.tool === "text" ? "pen" : "text" }) },
       { id: "size-down", label: "Smaller brush", keys: ["["], when: canvas, run: () => engine!.set({ size: clampSize(engine!.size - 1) }) },
@@ -709,7 +733,8 @@
       // opened later doesn't take a finger as ink before the pen touches it again.
       engine.penSeen = library.prefs.penSeen;
       engine.onPenSeen = () => library.setPref("penSeen", true);
-      engine.allow = (t) => can(t === "eraser" ? "eraser" : brushTool(t) ? "pen" : (t as ToolId));
+      // Pointing changes nothing in the note: anyone in it may use the laser.
+      engine.allow = (t) => t === "laser" || can(t === "eraser" ? "eraser" : brushTool(t) ? "pen" : (t as ToolId));
       if (solo) {
         attachGuest(solo, "Shared note");
       } else {
@@ -843,9 +868,10 @@
   <!-- The hovering pen shows the brush's full-pressure width at this zoom. -->
   <div class="pen-ring" bind:this={ringEl} hidden={!penIn} style:--d="{Math.max(s.size * s.view.scale, 3)}px"></div>
 {/if}
-{#if presence && engine && s}
+{#if engine && s}
   <div class="cursors">
-    <CollabCursors {presence} {engine} view={s.view} />
+    <LaserLayer {engine} {presence} />
+    {#if presence}<CollabCursors {presence} {engine} view={s.view} />{/if}
   </div>
 {/if}
 
@@ -978,6 +1004,16 @@
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5c-5 0-8 2.2-8 5s3 5 8 5 8-2.2 8-5-3-5-8-5Z" stroke-dasharray="3 2.5" /><path d="M8 14.5c-1 1.5-1 3 .5 4.5" /></svg>
         </button>
         {/if}
+        <button
+          class="tool"
+          aria-pressed={s.tool === "laser"}
+          aria-expanded={s.tool === "laser" ? showLaser : undefined}
+          aria-label="Laser pointer"
+          title="Laser pointer: marks that fade away; tap again for styles{hint('laser')}"
+          onclick={tapLaser}
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 20 13 11" /><path d="m11 13 2-2" stroke-width="3" /><circle cx="17" cy="7" r="2.2" /><path d="M17 2.5v1.3M17 10.2v1.3M21.5 7h-1.3M13.8 7h-1.3M20.2 3.8l-.9.9M14.7 9.3l-.9.9M20.2 10.2l-.9-.9M14.7 4.7l-.9-.9" /></svg>
+        </button>
         {#if can("textbox")}
         <button
           class="tool"
@@ -1305,6 +1341,15 @@
   {/if}
   {#if s?.cropping && engine}
     <CropHandles {engine} page={s.cropping.page} item={s.cropping.item} view={s.view} />
+  {/if}
+  {#if showLaser && s?.tool === "laser"}
+    <LaserMenu
+      style={laserPrefs.style}
+      color={laserPrefs.color}
+      onstyle={(v) => ((laserPrefs.style = v), (showLaser = false))}
+      oncolor={(c) => (laserPrefs.color = c)}
+      onclose={() => (showLaser = false)}
+    />
   {/if}
   {#if showInsert && s}
     <InsertMenu
