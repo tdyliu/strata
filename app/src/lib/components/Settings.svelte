@@ -221,6 +221,13 @@
       <label><input type="radio" name="finger" checked={store.prefs.finger === "navigate"} onchange={() => store.setPref("finger", "navigate")} />Only navigate</label>
     </fieldset>
     <fieldset>
+      <legend>Floating eraser button</legend>
+      <label><input type="radio" name="eraserButton" checked={store.prefs.eraserButton === "auto"} onchange={() => store.setPref("eraserButton", "auto")} />Automatic (web app on a touch screen)</label>
+      <label><input type="radio" name="eraserButton" checked={store.prefs.eraserButton === "show"} onchange={() => store.setPref("eraserButton", "show")} />Always show</label>
+      <label><input type="radio" name="eraserButton" checked={store.prefs.eraserButton === "hide"} onchange={() => store.setPref("eraserButton", "hide")} />Hide</label>
+      <p class="aside">For pens whose own erase button or gesture doesn't reach Strata, like an Apple Pencil in Safari. Tap to switch, hold to erase while you write, drag to move it.</p>
+    </fieldset>
+    <fieldset>
       <legend>Ignore fingers after the pen</legend>
       <label class="range">
         <input

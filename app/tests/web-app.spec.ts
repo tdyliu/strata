@@ -49,3 +49,32 @@ test("a .strata file from another device imports into the web library", async ({
   await page.getByRole("button", { name: "Library" }).click();
   await expect(page.getByText("From the PC", { exact: true }).first()).toBeVisible();
 });
+
+test("the floating eraser button: tap switches, hold erases until let go, drag moves it", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("strata.library", JSON.stringify({ eraserButton: "show" })));
+  await page.goto("/");
+  await expect(page.getByTestId("canvas")).toBeVisible();
+  const btn = page.locator(".floating-eraser");
+  await expect(btn).toHaveAttribute("aria-pressed", "false");
+
+  await btn.click();
+  await expect(btn).toHaveAttribute("aria-pressed", "true");
+  await btn.click();
+  await expect(btn).toHaveAttribute("aria-pressed", "false");
+
+  const box = (await btn.boundingBox())!;
+  await page.mouse.move(box.x + 28, box.y + 28);
+  await page.mouse.down();
+  await expect(btn).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.up();
+  await expect(btn).toHaveAttribute("aria-pressed", "false");
+
+  await page.mouse.down();
+  await page.mouse.move(box.x + 228, box.y - 72, { steps: 8 });
+  await page.mouse.up();
+  await expect(btn).toHaveAttribute("aria-pressed", "false");
+  const moved = (await btn.boundingBox())!;
+  expect(moved.x - box.x).toBeCloseTo(200, -1);
+  await page.reload();
+  await expect.poll(async () => Math.abs((await btn.boundingBox())!.x - moved.x)).toBeLessThan(2);
+});

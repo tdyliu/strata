@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Floating eraser button for pens whose erase gestures don't reach Strata (Apple Pencil in Safari): tap to switch, hold to erase while you write, drag to move it. Shown automatically in the web app on touch screens; Settings > Input can always show or hide it.
 - Laser pointer (toolbar, or P): marks that fade away and never become ink. Three styles (a fading trail, a mark that fades when you lift, a dot) and five colours; tap the laser button again to choose. People in a shared note see each other's laser, and view-only guests can point too.
 - Strata runs as a web app at https://tdyliu.github.io/strata/: add it to the Home Screen on an iPad or iPhone (or install it from Chrome or Edge) and it opens offline and keeps notes on the device, with the library, bin, import and export. Sync and the notes folder stay in the installed apps; see docs/WEB-APP.md for what a web app can't do.
 

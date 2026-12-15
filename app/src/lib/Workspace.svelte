@@ -64,6 +64,7 @@
   import CollabCursors from "$lib/components/CollabCursors.svelte";
   import LaserLayer from "$lib/components/LaserLayer.svelte";
   import LaserMenu from "$lib/components/LaserMenu.svelte";
+  import FloatingEraser from "$lib/components/FloatingEraser.svelte";
   import { LASER_COLORS, type LaserStyle } from "$lib/ink/laser";
   import { SvelteMap } from "svelte/reactivity";
   import { allowedTools, type ToolId } from "$lib/collab/tools";
@@ -873,6 +874,9 @@
     <LaserLayer {engine} {presence} />
     {#if presence}<CollabCursors {presence} {engine} view={s.view} />{/if}
   </div>
+{/if}
+{#if s && !showLibrary && (library.prefs.eraserButton === "show" || (library.prefs.eraserButton === "auto" && !native && matchMedia("(pointer: coarse)").matches))}
+  <FloatingEraser on={!!brushes.def?.eraser && brushTool(s.tool)} ontoggle={toggleEraser} />
 {/if}
 
 <div class="ui" style:zoom={uiScale} style:--ui={uiScale} style:--rail={RAIL_SCALE} style:--rail-extra={railWide ? "52px" : "0px"}>
