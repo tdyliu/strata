@@ -1,0 +1,19 @@
+{
+  "apiVersion": 1,
+  "id": "text-files",
+  "name": "Text files",
+  "version": "1.0.0",
+  "author": "Strata",
+  "description": "Opens .txt and .md files as notes to write on, and exports typed text as Markdown.",
+  "permissions": ["read"],
+  "importers": [{ "id": "text", "label": "Text file", "exts": ["txt", "md"] }],
+  "exporters": [
+    {
+      "id": "markdown",
+      "label": "Markdown (typed text)",
+      "ext": "md",
+      "fields": [{ "key": "headings", "label": "Heading for each page", "kind": "toggle" }],
+      "defaults": { "headings": true }
+    }
+  ]
+}

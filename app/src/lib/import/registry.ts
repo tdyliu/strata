@@ -18,10 +18,12 @@ export interface Importer {
 
 const registry: Importer[] = [];
 
-export function registerImporter(i: Importer) {
+/** Adds an importer (replacing one with the same id); returns its unregister. */
+export function registerImporter(i: Importer): () => void {
   const at = registry.findIndex((r) => r.id === i.id);
   if (at >= 0) registry[at] = i;
   else registry.push(i);
+  return () => void (registry.includes(i) && registry.splice(registry.indexOf(i), 1));
 }
 
 export function importers(): readonly Importer[] {

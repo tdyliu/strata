@@ -1,0 +1,13 @@
+{
+  "apiVersion": 1,
+  "id": "graph-tools",
+  "name": "Graph tools",
+  "version": "1.0.0",
+  "author": "Strata",
+  "description": "Draws axes to plot on, and smooths shaky ink.",
+  "permissions": ["read", "edit"],
+  "commands": [
+    { "id": "axes", "label": "Draw x and y axes" },
+    { "id": "smooth", "label": "Smooth ink" }
+  ]
+}

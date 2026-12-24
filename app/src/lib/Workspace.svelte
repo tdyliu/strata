@@ -13,6 +13,8 @@
   import BrushPicker from "$lib/components/BrushPicker.svelte";
   import LayersPanel from "$lib/components/LayersPanel.svelte";
   import InsertMenu from "$lib/components/InsertMenu.svelte";
+  import { runCommand } from "$lib/plugins/run";
+  import { plugins, type ActiveCommand } from "$lib/plugins/store.svelte";
   import TextEditor from "$lib/components/TextEditor.svelte";
   import CropHandles from "$lib/components/CropHandles.svelte";
   import { clipboardImages, insertImages } from "$lib/items/insert";
@@ -200,6 +202,50 @@
   const can = (id: ToolId) => !tools || tools.has(id);
   const presence = $derived.by(() => (guest ? guest.presence : tabs.active && collab ? collab.presence(tabs.active.id) : null));
   let guestNotice = $state("");
+
+  /** What a plugin's command has to say, for a few seconds. */
+  let pluginNotice = $state("");
+  let pluginTimer = 0;
+  function say(text: string, ms = 6000) {
+    pluginNotice = text;
+    clearTimeout(pluginTimer);
+    if (ms) pluginTimer = window.setTimeout(() => (pluginNotice = ""), ms);
+  }
+  let pluginBusy = false;
+  async function runPluginCommand(c: ActiveCommand) {
+    showInsert = false;
+    if (!engine || pluginBusy) return;
+    pluginBusy = true;
+    say(`${c.command.label}\u2026`, 0);
+    try {
+      say(await runCommand(engine, c));
+    } catch (e) {
+      say(`${c.command.label} didn't work. ${e instanceof Error ? e.message : e}`, 12_000);
+    } finally {
+      pluginBusy = false;
+    }
+  }
+  // Plugin commands take shortcuts like any other command (Settings > Keyboard shortcuts).
+  $effect(() => {
+    const offs = plugins.commands().map((c) =>
+      registerCommand({
+        id: `plugin:${c.plugin.manifest.id}/${c.command.id}`,
+        label: `${c.command.label} (${c.plugin.manifest.name})`,
+        keys: c.command.keys,
+        when: () => !!engine && !showLibrary && !history && !guest,
+        run: () => void runPluginCommand(c),
+      }),
+    );
+    return () => offs.forEach((off) => off());
+  });
+  async function redrawPages() {
+    while (engine?.state.drawing) await new Promise((ok) => setTimeout(ok, 50));
+    engine?.load(engine.doc, engine.view);
+  }
+  // A plugin's page templates came or went: the open note reads its pages again.
+  $effect(() => {
+    if (plugins.changed) void redrawPages();
+  });
   $effect(() => {
     const n = guest?.notice;
     if (!n) return;
@@ -220,7 +266,7 @@
   async function joinFrom(text: string): Promise<string | null> {
     const t = text.trim();
     const m = await loadCollab();
-    if (!m) return "Collaboration is turned off. Turn it on in Settings, under Sync.";
+    if (!m) return `Collaboration is turned off. Turn it on in Settings, under ${native ? "Sync" : "Sharing"}.`;
     const hash = t.indexOf("join#");
     let token = hash >= 0 ? t.slice(hash + 5) : null;
     if (!token) {
@@ -230,7 +276,7 @@
       token = await c.getCode(code, 6000);
       c.close();
       if (!token)
-        return "No note is shared with that code right now. Codes work while the note is open on the sharing device, and need the signaling server set in Settings, under Sync. A link works without it on the same Wi-Fi.";
+        return `No note is shared with that code right now. Codes work while the note is open on the sharing device, and need the signaling server set in Settings, under ${native ? "Sync" : "Sharing"}. A link from the installed app works without it on the same Wi-Fi.`;
     }
     await joinLink(token);
     return null;
@@ -269,13 +315,13 @@
     if (c) untrack(() => c.apply(tabs.list.filter((t) => !t.guest)));
   });
 
-  /** Collaboration loads only when it isn't turned off (Settings), and only in the app. */
+  /** Collaboration loads only when it isn't turned off (Settings), and only where notes can be saved. */
   async function startCollab() {
-    if (!native) return;
+    if (!canSave) return;
     const m = await loadCollab();
     if (!m) return;
     const { invoke } = await import("@tauri-apps/api/core");
-    const name = await deviceLabel();
+    const name = native ? await deviceLabel() : m.savedName() || "Web app";
     const store = new m.CollabStore({
       prefs: loadCollabPrefs,
       save: (t) => tabs.save(t as Tab),
@@ -283,8 +329,9 @@
       addKeys: shareKeysAdd,
       auto: (t) => syncs(t as Tab),
       busy: () => !!engine?.state.drawing,
-      lan: () => invoke<string>("lan_signal_start").catch(() => null),
-      lanStop: () => void invoke("lan_signal_stop").catch(() => {}),
+      // A browser can't run a server on its own Wi-Fi: the web app shares through the internet service only.
+      lan: () => (native ? invoke<string>("lan_signal_start").catch(() => null) : Promise.resolve(null)),
+      lanStop: () => void (native && invoke("lan_signal_stop").catch(() => {})),
       start: m.startSession,
       codes: (urls, room) => {
         const c = new m.SignalClient(urls, WebSocket);
@@ -742,6 +789,7 @@
         attachGuest(solo, "Shared note");
       } else {
         startDocuments();
+        void plugins.load();
         void startCollab();
         // Turned on from off, the module still has to load.
         window.addEventListener(COLLAB_PREFS, () => (collab ? collab.apply(tabs.list.filter((t) => !t.guest)) : void startCollab()));
@@ -921,6 +969,9 @@
   <Tour ondone={() => library.setPref("toured", true)} />
 {/if}
 
+{#if pluginNotice}
+  <div class="plugin-notice" role="status">{pluginNotice}</div>
+{/if}
 {#if joinAsk}
   <JoinDialog onjoin={joinFrom} onclose={() => (joinAsk = false)} />
 {/if}
@@ -1373,6 +1424,8 @@
     <InsertMenu
       onimages={can("insert") ? (files) => ((showInsert = false), addImages(files)) : undefined}
       onsticky={can("sticky") ? (color) => ((showInsert = false), engine?.addSticky(color)) : undefined}
+      commands={guest ? [] : plugins.commands()}
+      oncommand={runPluginCommand}
       onclose={() => (showInsert = false)}
     />
   {/if}
@@ -2174,6 +2227,22 @@
     backdrop-filter: blur(12px);
     color: var(--graphite);
     font-size: 15px;
+  }
+  .plugin-notice {
+    position: fixed;
+    z-index: 30;
+    left: 50%;
+    bottom: 24px;
+    translate: -50% 0;
+    max-width: min(480px, calc(100vw - 48px));
+    padding: 10px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    background: var(--paper);
+    color: var(--graphite);
+    box-shadow: var(--shadow);
+    overflow-wrap: anywhere;
+    pointer-events: none;
   }
   .guest .notice {
     color: var(--danger);

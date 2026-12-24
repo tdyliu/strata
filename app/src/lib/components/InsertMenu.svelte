@@ -1,15 +1,21 @@
 <script lang="ts">
   import { fit } from "./fit";
   import { STICKY_COLORS } from "$lib/items/builtins";
+  import type { ActiveCommand } from "$lib/plugins/store.svelte";
 
   let {
     onimages,
     onsticky,
+    commands = [],
+    oncommand,
     onclose,
   }: {
     onimages?: (files: File[]) => void;
     /** Absent until sticky notes are available. */
     onsticky?: (color: string) => void;
+    /** Commands of plugins that are on. */
+    commands?: ActiveCommand[];
+    oncommand?: (c: ActiveCommand) => void;
     onclose: () => void;
   } = $props();
 
@@ -45,9 +51,40 @@
       {/each}
     </span>
   </div>
+  {#if commands.length}
+    <div class="plugins" role="group" aria-label="Plugins">
+      <h3>Plugins</h3>
+      {#each commands as c (`${c.plugin.manifest.id}/${c.command.id}`)}
+        <button role="menuitem" class="row" onclick={() => oncommand?.(c)}>
+          <span class="cmd">{c.command.label}<small>{c.plugin.manifest.name}</small></span>
+        </button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
+  .plugins {
+    display: grid;
+    max-height: 40vh;
+    overflow-y: auto;
+    border-top: 1px solid var(--rule);
+  }
+  h3 {
+    margin: 8px 10px 2px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--slate);
+  }
+  .cmd {
+    display: grid;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  small {
+    font-size: 12px;
+    color: var(--slate);
+  }
   .panel {
     position: fixed;
     left: var(--beside-left);

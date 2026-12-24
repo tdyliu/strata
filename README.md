@@ -5,7 +5,7 @@
 <p align="center">Pen-first notes and sketching for Windows, Android, macOS and Linux.<br>
 Vector ink you can keep editing, brushes you build yourself, and notes that stay in step across your devices.</p>
 
-<p align="center"><a href="https://github.com/tdyliu/strata/releases/latest"><b>Download v0.12.0</b></a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://tdyliu.github.io/strata/">Try it in a browser</a></p>
+<p align="center"><a href="https://github.com/tdyliu/strata/releases/latest"><b>Download v0.13.0</b></a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://tdyliu.github.io/strata/">Try it in a browser</a></p>
 
 ![Strata with a sketch on a page and the tool wheel open](docs/screenshot.png)
 
@@ -41,6 +41,7 @@ The installers aren't code-signed yet, which is why Windows and macOS ask once.
 - Tabs, folders, tags, search, a bin, a page manager, autosave and crash recovery.
 - Import from Xournal++, Saber, Rnote, PDFs and pictures.
 - Export to PDF, PNG, JPEG, SVG, and PSD or OpenRaster with layers.
+- Plugins for more templates, palettes, commands and file formats, run in a sandbox. [Write your own](docs/PLUGINS.md).
 
 **Across devices**
 - Sync whole folders or single notes through OneDrive or your own WebDAV server (Nextcloud and others). Ink from two devices merges instead of overwriting. See [cloud sync](docs/CLOUD-SYNC.md).

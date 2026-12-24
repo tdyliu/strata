@@ -22,8 +22,10 @@ export interface Template {
 
 const registry = new Map<string, Template>();
 
-export function registerTemplate(t: Template) {
+/** Adds a template (replacing one with the same id); returns its unregister. Pages using a missing one show blank. */
+export function registerTemplate(t: Template): () => void {
   registry.set(t.id, t);
+  return () => void (registry.get(t.id) === t && registry.delete(t.id));
 }
 
 export function template(id: string | undefined): Template {

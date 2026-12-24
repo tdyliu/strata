@@ -1,18 +1,20 @@
 <script module lang="ts">
-  type Tab = "look" | "pen" | "perf" | "notes" | "sync";
+  import { native } from "$lib/doc/io";
+  type Tab = "look" | "pen" | "perf" | "notes" | "sync" | "plugins";
   /** Settings reopen on the tab last used. */
   let lastTab: Tab = "look";
-  const TABS: [Tab, string, boolean][] = [["look", "Look", false], ["pen", "Input", false], ["perf", "Performance", false], ["notes", "Notes", true], ["sync", "Sync", true]];
+  const TABS: [Tab, string, boolean][] = [["look", "Look", false], ["pen", "Input", false], ["perf", "Performance", false], ["notes", "Notes", true], ["sync", native ? "Sync" : "Sharing", false], ["plugins", "Plugins", false]];
 </script>
 
 <script lang="ts">
   import { ANDROID, RAIL_MAX, RAIL_MIN, RAIL_SCALE, RAIL_WIDE, RAIL_WIDE_SCALE, UI_MAX, UI_MIN, endPreview, holdZoom, liveSizes, previewSize, type LibraryStore } from "$lib/doc/library.svelte";
   import { evenCap, evenCaps, measureRefresh } from "$lib/ink/fps";
   import { PEN_GRACE_MAX } from "$lib/ink/gestures";
-  import { NOTES_MOVED, native, notesDirGet, notesDirSet } from "$lib/doc/io";
+  import { NOTES_MOVED, notesDirGet, notesDirSet } from "$lib/doc/io";
   import { appVersion, buildTime, reloadApp, webUpdate } from "$lib/web/update.svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import CollabSettings from "./CollabSettings.svelte";
+  import PluginSettings from "./PluginSettings.svelte";
   import PressureControl from "./PressureControl.svelte";
   import type { PressureSpec } from "$lib/ink/pressure";
   import SyncSettings from "./SyncSettings.svelte";
@@ -299,13 +301,18 @@
         <label><input type="checkbox" checked={store.prefs.reopenPlace} onchange={(e) => store.setPref("reopenPlace", e.currentTarget.checked)} />Open notes where you left off</label>
       </fieldset>
     {/if}
-    {#if tab === "sync" && native}
+    {#if tab === "sync"}
       <h3 class="section">Collaboration</h3>
       <CollabSettings />
+    {/if}
+    {#if tab === "sync" && native}
       <h3 class="section">Sync</h3>
       <SyncSettings />
       <h3 class="section">Updates</h3>
       <UpdateSettings {store} />
+    {/if}
+    {#if tab === "plugins"}
+      <PluginSettings />
     {/if}
     {#if onshortcuts}
       <button class="shortcuts" onclick={onshortcuts}>Keyboard shortcuts</button>

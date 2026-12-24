@@ -247,3 +247,10 @@ Before batching, a WebGPU rebuild of the A4 page took 165 ms (two render passes 
 ### Checked (phase 10c, 2026-12-10)
 
 `app/scripts/check-phase10c.mjs` (native, WebView2): Automatic decides and says why; the test scene matches across backends; a pen stroke draws under WebGPU; live switching keeps one canvas and the note; a lost device recovers; a device that can't come back falls back to WebGL2 with the stroke kept. In the browser preview the WebGL2 refactor was pixel-identical to the old renderer (1/255 under rotation) for rebuild, dirty rectangle, selection drag, overview, progressive rebuild and LOD, and WebGPU matched WebGL2 on 99.1 to 99.8% of pixels within 3/255 (only procedural grain differs). Not checked: Android (no WebGPU expected; the fallback is unit-tested).
+
+## Plugins (v0.13)
+`app/src/lib/plugins/`; the author's guide and package format are in [PLUGINS.md](PLUGINS.md).
+- `manifest.ts` reads a `.strata-plugin` zip and copies the known fields out of `plugin.json`, refusing anything out of range. `examples.ts` bundles `app/plugins/*` as source.
+- `sandbox.ts` runs one function: a hidden sandboxed frame, a worker in it, one message each way, then the frame is removed.
+- `note.ts` turns pages into plain data and applies a command's answer (`applyEdits`) or builds an importer's note (`noteFrom`). Pages and strokes are found again by id, since the note may have changed meanwhile.
+- `store.svelte.ts` keeps installed plugins in IndexedDB and registers each one's entries while it is on; the registries' `register*` functions return their unregister. `run.ts` runs a command on the open note and waits for pen-up before applying.

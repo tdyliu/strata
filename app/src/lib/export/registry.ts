@@ -42,10 +42,12 @@ export type OptionField =
 
 const list: Exporter[] = [];
 
-export function registerExporter(e: Exporter) {
+/** Adds an exporter (replacing one with the same id); returns its unregister. */
+export function registerExporter(e: Exporter): () => void {
   const i = list.findIndex((x) => x.id === e.id);
   if (i >= 0) list[i] = e;
   else list.push(e);
+  return () => void (list.includes(e) && list.splice(list.indexOf(e), 1));
 }
 
 export function exporters(): Exporter[] {

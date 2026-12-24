@@ -1,0 +1,17 @@
+{
+  "apiVersion": 1,
+  "id": "study-pages",
+  "name": "Study pages",
+  "version": "1.0.0",
+  "author": "Strata",
+  "description": "Extra rulings for school, and a palette that stays readable with colour blindness.",
+  "templates": [
+    { "id": "narrow", "label": "Narrow ruled", "rule": { "every": 24, "top": 72 } },
+    { "id": "wide", "label": "Wide ruled", "rule": { "every": 40, "top": 96 } },
+    { "id": "engineering", "label": "Engineering", "grid": 19.2, "margin": 96 },
+    { "id": "summary", "label": "Dots with summary", "dots": 24, "footer": 192 }
+  ],
+  "palettes": [
+    { "id": "clear", "name": "Colour-blind safe", "colors": ["#000000", "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#F0E442"] }
+  ]
+}

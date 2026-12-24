@@ -454,10 +454,12 @@ export class Tabs {
         await io.writeWebFile(path, bytes);
         await this.openPaths([path]);
       } else {
-        const path = `${io.IMPORTS}/${Date.now()}-${file.name.replace(/[\\/]/g, "-")}`;
+        // A folder of its own keeps two files of one name apart without changing the name, which becomes the title.
+        const dir = `${io.IMPORTS}/${crypto.randomUUID()}`;
+        const path = `${dir}/${file.name.replace(/[\\/]/g, "-")}`;
         await io.writeWebFile(path, bytes);
         await this.openPaths([path]);
-        if (!isPdf(path, bytes)) void io.removeWebFile(path); // imported notes keep nothing; a PDF stays until saved
+        if (!isPdf(path, bytes)) void io.removeWebFile(dir); // imported notes keep nothing; a PDF stays until saved
       }
     }
     return files.length > 0;

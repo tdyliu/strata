@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.13.0 — Plugins, and sharing from the web app (2026-12-23)
+- Plugins: Settings > Plugins adds page templates, colour palettes, commands, and import and export formats from a `.strata-plugin` file. Before you add one, Strata shows what it can do. Its code runs in a sandbox with no internet, files or other notes, only when you use it, and one undo takes back what it changed. docs/PLUGINS.md explains how to write one.
+- Three example plugins to add with a tap: Study pages (narrow, wide and engineering rulings, and a colour-blind safe palette), Graph tools (draw axes, smooth ink) and Text files (open .txt and .md, export typed text as Markdown).
+- The web app can share a note for live editing, by link, code or QR code, like the installed apps. It needs the internet: a browser can't host on Wi-Fi alone. Settings > Sharing has the options.
+- Web app: files you import keep their name as the title, without a number in front.
+
 ## v0.12.0 — Web app for iPad and iPhone, laser pointer (2026-12-14)
 - The version number is at the bottom of Settings in every build; the web app also shows when it was built.
 - Web app: says when a new version is ready and reloads onto it (an installed web app has no address bar to refresh). Settings also has a Reload button.

@@ -69,9 +69,11 @@ const builtIn = new Map<string, Palette>([
   ["grey", { id: "grey", name: "Greys", colors: ["#000000", "#333333", "#555555", "#777777", "#999999", "#BBBBBB", "#DDDDDD", "#FFFFFF"] }],
 ]);
 
-/** Adds a palette for every picker (plugins, later phases). */
-export function registerPalette(p: Palette) {
-  builtIn.set(p.id, { ...p, colors: p.colors.map((c) => parseHex(c) ?? c) });
+/** Adds a palette for every picker (replacing one with the same id); returns its unregister. */
+export function registerPalette(p: Palette): () => void {
+  const own = { ...p, colors: p.colors.map((c) => parseHex(c) ?? c) };
+  builtIn.set(p.id, own);
+  return () => void (builtIn.get(p.id) === own && builtIn.delete(p.id));
 }
 
 export function palettes(): Palette[] {

@@ -1,6 +1,6 @@
 # Web app (iPad and iPhone)
 
-Status: phase 1 built (2026-12-12), not yet tried on a real iPad. Code: `app/src/lib/web/` (zip, `.strata`, file system, library), `io.ts` (`web`, `canSave`), `src/service-worker.ts`, `static/manifest.webmanifest`. Tests: `web/*.test.ts`, `tests/web-app.spec.ts`, and `strata-format/tests/web_written.rs` (the native side reads a file the web app wrote).
+Status: phases 1 (2026-12-12) and 2 (2026-12-23) built; sharing not yet tried on a real iPad. Code: `app/src/lib/web/` (zip, `.strata`, file system, library), `io.ts` (`web`, `canSave`), `src/service-worker.ts`, `static/manifest.webmanifest`. Tests: `web/*.test.ts`, `tests/web-app.spec.ts`, and `strata-format/tests/web_written.rs` (the native side reads a file the web app wrote).
 
 ## Goal
 
@@ -123,7 +123,7 @@ the only engine allowed on iPhone and iPad.
 | Phase | What works after it | Rough size |
 |---|---|---|
 | 1 | Install, offline, notes saved on the device, import and export, pen tuned for iPad | 3 to 5 days |
-| 2 | Live collaboration from the web app | Half a day (mostly testing on an iPad) |
+| 2 | Live collaboration from the web app (built; `tests/web-share.spec.ts`) | Half a day (mostly testing on an iPad) |
 | 3 | OneDrive sync | 1 to 2 weeks, plus the Azure redirect URI |
 
 Testing needs a real iPad with an Apple Pencil for phases 1 and 3; Playwright's WebKit covers the rest.
