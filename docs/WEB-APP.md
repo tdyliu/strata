@@ -1,6 +1,6 @@
 # Web app (iPad and iPhone)
 
-Status: phases 1 (2026-12-12) and 2 (2026-12-23) built; sharing not yet tried on a real iPad. Code: `app/src/lib/web/` (zip, `.strata`, file system, library), `io.ts` (`web`, `canSave`), `src/service-worker.ts`, `static/manifest.webmanifest`. Tests: `web/*.test.ts`, `tests/web-app.spec.ts`, and `strata-format/tests/web_written.rs` (the native side reads a file the web app wrote).
+Status: phases 1 (2026-12-12), 2 (2026-12-23) and 3 (2026-12-25) built. Sharing and sync are not yet tried on a real iPad, nor sync against the real OneDrive; it stays off until the Microsoft registration accepts the web app ([how](CLOUD-SYNC.md)). Code: `app/src/lib/web/` (zip, `.strata`, file system, library), `io.ts` (`web`, `canSave`), `src/service-worker.ts`, `static/manifest.webmanifest`. Tests: `web/*.test.ts`, `tests/web-app.spec.ts`, `tests/web-sync.spec.ts`, and `strata-format/tests/web_written.rs` (the native side reads a file the web app wrote).
 
 ## Goal
 
@@ -71,7 +71,19 @@ Pointer events already carry Apple Pencil pressure and tilt, and hover on iPads 
 Already browser code (WebRTC and the internet signaling server). The web app can join and host through the
 internet signaling server. Its share keys live in IndexedDB.
 
-### 5. OneDrive sync (last phase)
+### 5. OneDrive sync
+
+Built in `web/sync/`, as a TypeScript port of `strata-sync` rather than the WebAssembly core first planned here
+(why: `DECISIONS.md`, 2026-12-25). `core.ts` is `plan.rs` and `state.rs`, `merge.ts` is `merge.rs` with Yjs,
+`engine.ts` is `engine.rs`, `onedrive.ts` is the Graph and sign-in code, and `service.ts` stands in for
+`src-tauri/src/sync.rs`: the same command names and events, so the rest of the app is shared. The same server
+layout is used, so web and native devices sync with each other. Change the Rust and the TypeScript together.
+
+- One window syncs at a time, held by a browser lock. A note open in another window waits until it closes.
+- Sign-in leaves for Microsoft's page and returns; open notes are saved first.
+- Tests run against a stand-in for OneDrive (`fake-graph.ts`).
+
+The first plan, for the record:
 
 Recommendation: split `strata-sync` into a pure core (`plan.rs`, `merge.rs` with `yrs`, key merging) compiled to
 WebAssembly, and keep the network and storage parts per platform: Rust as now, TypeScript calling Microsoft
@@ -124,6 +136,6 @@ the only engine allowed on iPhone and iPad.
 |---|---|---|
 | 1 | Install, offline, notes saved on the device, import and export, pen tuned for iPad | 3 to 5 days |
 | 2 | Live collaboration from the web app (built; `tests/web-share.spec.ts`) | Half a day (mostly testing on an iPad) |
-| 3 | OneDrive sync | 1 to 2 weeks, plus the Azure redirect URI |
+| 3 | OneDrive sync (built; `tests/web-sync.spec.ts`) | A real sign-in still to try |
 
 Testing needs a real iPad with an Apple Pencil for phases 1 and 3; Playwright's WebKit covers the rest.

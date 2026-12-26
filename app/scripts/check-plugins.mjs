@@ -1,5 +1,6 @@
 // Plugin sandbox in the real app's WebView, where the native commands exist to be reached for.
-// Opens no note and writes nothing. Run the app under another identity, so it has its own data:
+// Opens no note and writes nothing. Run the app under another identity, so it has its own settings (the
+// notes folder is still the real one unless notes-dir.json in that identity's config folder says otherwise):
 //   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222"
 //   pnpm tauri dev --config '{"identifier":"app.strata.check"}'
 //   node scripts/check-plugins.mjs

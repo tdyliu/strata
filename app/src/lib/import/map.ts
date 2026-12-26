@@ -28,12 +28,12 @@ export function widthsToPressure(widths: number[]): { size: number; pressures: n
   return { size, pressures: widths.map((w) => (size > 0 ? w / size : 1)) };
 }
 
-/** A stroke from points `[x, y, pressure]` in world units (CSS px). */
-export function strokeFrom(o: { points: [number, number, number][]; color: string; size: number; tool: Tool; layer?: string; opacity?: number }): Stroke {
+/** A stroke from points `[x, y, pressure]` in world units (CSS px); `like` lends its brush. */
+export function strokeFrom(o: { points: [number, number, number][]; color: string; size: number; tool: Tool; layer?: string; opacity?: number; like?: Stroke }): Stroke {
   const pts: number[] = [];
   o.points.forEach(([x, y, p], i) => pts.push(x, y, p, 0, 0, i * 8));
   if (pts.length === POINT_STRIDE) pts.push(o.points[0][0] + 0.01, o.points[0][1], o.points[0][2], 0, 0, 8); // a dot
-  return buildStroke({ id: crypto.randomUUID(), brush: "", def: brushFor(o.tool), color: o.color.toUpperCase(), size: o.size, pressure: LINEAR, points: pts, layer: o.layer, opacity: o.opacity });
+  return buildStroke({ id: crypto.randomUUID(), brush: "", def: o.like?.def ?? brushFor(o.tool), color: o.color.toUpperCase(), size: o.size, pressure: o.like?.pressure ?? LINEAR, points: pts, layer: o.layer, opacity: o.opacity ?? o.like?.opacity });
 }
 
 /** "#RRGGBBAA" / "#RGB" / "#RRGGBB" → "#RRGGBB" and alpha 0–1. */

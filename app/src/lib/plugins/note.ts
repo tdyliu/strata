@@ -6,12 +6,13 @@ import { brushKind } from "../brush/kind";
 import { parseHex } from "../color.svelte";
 import { template } from "../doc/templates";
 import { fromY, NoteDoc, readPoints } from "../doc/note";
-import { readItem, type Item, type TextItem, type TextStyle } from "../doc/items";
+import { readItem, type ImageItem, type Item, type TextItem, type TextStyle } from "../doc/items";
 import { layerOf } from "../doc/layers";
 import { pageSizeOf, unbounded } from "../doc/paper";
-import { addPicture, strokeFrom, type Tool } from "../import/map";
+import { addPicture, imageExt, strokeFrom, type Tool } from "../import/map";
 import { canvasMeasure } from "../items/editing";
 import { layoutText } from "../items/textlayout";
+import { sha256 } from "../brush/assets";
 import { POINT_STRIDE, type Stroke } from "../ink/stroke";
 import type { Imported } from "../pdf/import";
 
@@ -35,6 +36,21 @@ export interface PluginText {
   color: string;
   font: string;
 }
+export interface PluginImage {
+  id: string;
+  /** Top-left corner before turning, and the size. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Degrees clockwise about the middle. */
+  rot: number;
+  /** The part shown, as fractions of the picture: [x, y, w, h]. */
+  crop?: [number, number, number, number];
+  type: "image/png" | "image/jpeg";
+  /** Absent if the file is missing. */
+  bytes?: Uint8Array;
+}
 export interface PluginPage {
   /** Position in the note, from 0. */
   index: number;
@@ -43,6 +59,8 @@ export interface PluginPage {
   height: number | null;
   strokes: PluginStroke[];
   texts: PluginText[];
+  /** Empty without the "pictures" permission. */
+  images: PluginImage[];
 }
 
 /** Totals one answer may hold. */
@@ -54,6 +72,9 @@ const MAX_TEXT = 1_000_000;
 /** One text box, and one unbroken word in it: wrapping a word that doesn't fit is slow. */
 const MAX_BOX = 20_000;
 const MAX_WORD = 300;
+const MAX_IMAGES = 500;
+/** Picture bytes one call may be given, or answer with. */
+const MAX_IMAGE_BYTES = 200 << 20;
 const MAX_PAGES = 1_000;
 /** Farthest a point may be from its page's corner. */
 const FAR = 100_000;
@@ -62,16 +83,23 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 
 const isText = (it: Item): it is TextItem => (it.kind === "text" || it.kind === "sticky") && typeof it.text === "string";
 
-/** The visible ink and typed text of some pages; `read` false leaves only the page sizes. */
-export function pagesFor(doc: NoteDoc, indices: number[], read = true): PluginPage[] {
+const isImage = (it: Item): it is ImageItem => it.kind === "image" && typeof it.asset === "string";
+
+/**
+ * The visible ink and typed text of some pages; `read` false leaves only the page sizes. `file` finds a
+ * picture's bytes, for a plugin that may see pictures; `only` keeps just that stroke.
+ */
+export function pagesFor(doc: NoteDoc, indices: number[], read = true, file?: (name: string) => Uint8Array | undefined, only?: string): PluginPage[] {
   const setup = doc.setup;
+  let sent = 0;
   return indices.map((index) => {
     const [w, h] = pageSizeOf(setup, doc.pages.get(index));
-    const page: PluginPage = { index, width: unbounded(setup) ? null : r2(w), height: unbounded(setup) ? null : r2(h), strokes: [], texts: [] };
-    if (!read) return page;
+    const page: PluginPage = { index, width: unbounded(setup) ? null : r2(w), height: unbounded(setup) ? null : r2(h), strokes: [], texts: [], images: [] };
+    if (!read && !file) return page;
     const layers = doc.layers(index);
     const hidden = new Set(layers.filter((l) => l.hidden).map((l) => l.id));
-    for (const m of doc.strokes(index)) {
+    if (read) for (const m of doc.strokes(index)) {
+      if (only !== undefined && m.get("id") !== only) continue;
       if (hidden.has(layerOf(m.get("layer"), layers))) continue;
       const s = fromY(m);
       if (s.def.eraser) continue;
@@ -80,8 +108,17 @@ export function pagesFor(doc: NoteDoc, indices: number[], read = true): PluginPa
       for (let i = 0; i + 2 < s.points.length; i += POINT_STRIDE) points.push([r2(s.points[i]), r2(s.points[i + 1]), r2(s.points[i + 2])]);
       page.strokes.push({ id: s.id, points, color: s.color, size: s.size, tool: kind === "highlighter" || kind === "pencil" ? kind : "pen" });
     }
+    if (only !== undefined) return page;
     for (const m of doc.items(index)) {
       const it = readItem(m);
+      if (file && isImage(it) && !hidden.has(layerOf(it.layer, layers))) {
+        const bytes = file(`${it.asset}.${it.ext}`);
+        sent += bytes?.length ?? 0;
+        if (sent > MAX_IMAGE_BYTES) return fail("there are too many pictures for a plugin here");
+        page.images.push({ id: it.id, x: r2(it.x - it.w / 2), y: r2(it.y - it.h / 2), w: r2(it.w), h: r2(it.h), rot: r2(it.rot), ...(it.crop ? { crop: it.crop } : {}), type: it.ext === "png" ? "image/png" : "image/jpeg", bytes });
+        continue;
+      }
+      if (!read) continue;
       if (!isText(it) || (it.kind === "text" && hidden.has(layerOf(it.layer, layers)))) continue;
       page.texts.push({ id: it.id, x: r2(it.x - it.w / 2), y: r2(it.y - it.h / 2), w: r2(it.w), h: r2(it.h), text: it.text, size: it.style?.size ?? 16, color: it.style?.color ?? "#22282A", font: it.style?.font ?? "sans" });
     }
@@ -120,11 +157,12 @@ class Budget {
       return [num(p[0], "x", -FAR, FAR), num(p[1], "y", -FAR, FAR), p[2] === undefined ? 1 : num(p[2], "pressure", 0, 1)];
     });
   }
-  stroke(v: unknown, layer?: string): Stroke {
+  /** `find` looks up the stroke whose brush a new one copies. */
+  stroke(v: unknown, layer?: string, find?: (id: string) => Stroke | undefined): Stroke {
     const o = obj(v, "a stroke");
     const tool = o.tool ?? "pen";
     if (tool !== "pen" && tool !== "pencil" && tool !== "highlighter") return fail(`tool must be "pen", "pencil" or "highlighter"`);
-    const s = strokeFrom({ points: this.readPoints(o.points), color: color(o.color), size: o.size === undefined ? 2 : num(o.size, "size", 0.1, 500), tool, layer });
+    const s = strokeFrom({ points: this.readPoints(o.points), color: color(o.color), size: o.size === undefined ? 2 : num(o.size, "size", 0.1, 500), tool, layer, like: typeof o.like === "string" ? find?.(o.like) : undefined });
     this.stamps += s.count;
     return this.stamps > MAX_STAMPS ? fail("too much ink") : s;
   }
@@ -178,6 +216,39 @@ export interface Given {
   page: number;
   /** Layer for additions to that page. */
   layer?: string;
+  /** Whether it was given pictures, so may move and remove them. */
+  pictures?: boolean;
+  /** Pictures it returned, from `readPictures`. */
+  added?: NewPicture[];
+}
+
+export interface NewPicture {
+  page: unknown;
+  asset: string;
+  ext: "png" | "jpg";
+  bytes: Uint8Array;
+  at: { x: number; y: number; w: number; h: number };
+}
+
+const boxOf = (o: Obj) => ({ x: num(o.x, "x", -FAR, FAR), y: num(o.y, "y", -FAR, FAR), w: num(o.w, "w", 1, FAR), h: num(o.h, "h", 1, FAR) });
+function imageBytes(o: Obj): Uint8Array {
+  return o.bytes instanceof Uint8Array ? o.bytes : fail("an image needs its bytes as a Uint8Array");
+}
+
+/** The pictures in an answer, checked and named by their contents (which takes a moment, so apart from `applyEdits`). */
+export async function readPictures(answer: unknown): Promise<NewPicture[]> {
+  const images = answer && typeof answer === "object" ? arr((answer as Obj).images, "images", MAX_IMAGES) : [];
+  let total = 0;
+  const out: NewPicture[] = [];
+  for (const v of images) {
+    const o = obj(v, "an image");
+    const bytes = imageBytes(o);
+    total += bytes.length;
+    if (total > MAX_IMAGE_BYTES) return fail("too many pictures");
+    const ext = imageExt(bytes) ?? fail("an image isn't a PNG or JPEG");
+    out.push({ page: o.page, asset: await sha256(bytes), ext, bytes, at: boxOf(o) });
+  }
+  return out;
 }
 
 /**
@@ -192,21 +263,36 @@ export function applyEdits(doc: NoteDoc, given: Given, answer: unknown, mayEdit:
   const known = [...given.pages.keys()];
   const b = new Budget();
 
+  // Strokes on the pages it was given, for `like`; looked up once each.
+  const ink = new Map<string, Stroke | undefined>();
+  const brushFrom = (id: string) => {
+    if (!ink.has(id)) {
+      const at = doc.pageIds.flatMap((p, i) => ([...given.pages.values()].includes(p) ? [i] : []));
+      const m = at.map((i) => doc.strokes(i).toArray().find((s) => s.get("id") === id)).find(Boolean);
+      ink.set(id, m && fromY(m));
+    }
+    return ink.get(id);
+  };
   // Everything is read, and may throw, before anything is changed.
   const strokes = new Map<number, Stroke[]>();
   for (const v of arr(o.strokes, "strokes", MAX_STROKES)) {
     const page = pageIn((v as Obj | null)?.page, known, given.page);
-    const s = b.stroke(v, page === given.page ? given.layer : undefined);
+    const s = b.stroke(v, page === given.page ? given.layer : undefined, brushFrom);
     const on = strokes.get(page);
     if (on) on.push(s);
     else strokes.set(page, [s]);
   }
   const texts = arr(o.texts, "texts", MAX_TEXTS).map((v) => ({ page: pageIn((v as Obj | null)?.page, known, given.page), ...b.textBox(v) }));
-  const update = new Map<string, { points?: PluginPoint[]; color?: string; size?: number; text?: string }>();
+  const pictures = (given.added ?? []).map((p) => ({ ...p, page: pageIn(p.page, known, given.page) }));
+  const update = new Map<string, { box: Partial<Record<"x" | "y" | "w" | "h", number>>; points?: PluginPoint[]; color?: string; size?: number; text?: string }>();
   for (const v of arr(o.update, "updates", MAX_STROKES)) {
     const u = obj(v, "an update");
     if (typeof u.id !== "string") return fail("an update needs an id");
+    const box: Partial<Record<"x" | "y" | "w" | "h", number>> = {};
+    for (const k of ["x", "y"] as const) if (u[k] !== undefined) box[k] = num(u[k], k, -FAR, FAR);
+    for (const k of ["w", "h"] as const) if (u[k] !== undefined) box[k] = num(u[k], k, 1, FAR);
     update.set(u.id, {
+      box,
       ...(u.points === undefined ? {} : { points: b.readPoints(u.points) }),
       ...(u.color === undefined ? {} : { color: color(u.color) }),
       ...(u.size === undefined ? {} : { size: num(u.size, "size", 0.1, 500) }),
@@ -214,7 +300,7 @@ export function applyEdits(doc: NoteDoc, given: Given, answer: unknown, mayEdit:
     });
   }
   const remove = new Set(arr(o.remove, "removals", MAX_STROKES).filter((id) => typeof id === "string"));
-  if (!strokes.size && !texts.length && !update.size && !remove.size) return message;
+  if (!strokes.size && !texts.length && !pictures.length && !update.size && !remove.size) return message;
   if (!mayEdit) return fail("it tried to change the note, which it has no permission for");
 
   const now = new Map(doc.pageIds.map((id, i) => [id, i]));
@@ -223,7 +309,7 @@ export function applyEdits(doc: NoteDoc, given: Given, answer: unknown, mayEdit:
     const free = doc.layers(page).filter((l) => !l.locked && !l.hidden);
     return (free.find((l) => l.id === layer) ?? free.at(-1))?.id;
   };
-  for (const index of new Set([...strokes.keys(), ...texts.map((t) => t.page)])) {
+  for (const index of new Set([...strokes.keys(), ...[...texts, ...pictures].map((t) => t.page)])) {
     const page = now.get(given.pages.get(index)!);
     if (page === undefined) return fail("the page it wrote on is gone");
     if (!onto(page)) return fail("every layer on the page is locked or hidden");
@@ -258,12 +344,19 @@ export function applyEdits(doc: NoteDoc, given: Given, answer: unknown, mayEdit:
       const patches: { id: string; patch: Partial<Item> }[] = [];
       for (const m of doc.items(page)) {
         const it = readItem(m);
-        if (!isText(it) || (!remove.has(it.id) && !update.has(it.id)) || (it.kind === "text" && !open(it.layer))) continue;
+        const image = !!given.pictures && isImage(it);
+        if (!(image || isText(it)) || (!remove.has(it.id) && !update.has(it.id)) || (String(it.kind) !== "sticky" && !open(it.layer))) continue;
         if (remove.has(it.id)) {
           goneItems.push(it.id);
           continue;
         }
         const u = update.get(it.id)!;
+        if (!isText(it)) {
+          // Named by its corner, kept by its middle.
+          const { x = it.x - it.w / 2, y = it.y - it.h / 2, w = it.w, h = it.h } = u.box;
+          patches.push({ id: it.id, patch: { x: x + w / 2, y: y + h / 2, w, h } });
+          continue;
+        }
         const patch: Partial<TextItem> = {};
         if (u.text !== undefined) patch.text = u.text;
         if (u.color || u.size !== undefined) patch.style = { ...it.style, ...(u.color ? { color: u.color } : {}), ...(u.size !== undefined ? { size: u.size } : {}) };
@@ -279,8 +372,10 @@ export function applyEdits(doc: NoteDoc, given: Given, answer: unknown, mayEdit:
 
       const added = strokes.get(index);
       const typed = texts.filter((t) => t.page === index);
-      if (!added && !typed.length) continue;
+      const placed = pictures.filter((p) => p.page === index);
+      if (!added && !typed.length && !placed.length) continue;
       const layer = onto(page, index === given.page ? given.layer : undefined);
+      for (const { asset, ext, at } of placed) doc.addItem(page, { kind: "image", asset, ext, x: at.x + at.w / 2, y: at.y + at.h / 2, w: at.w, h: at.h, rot: 0, opacity: 1, layer });
       if (added) doc.addStrokes(page, added.map((s) => ({ ...s, layer })));
       for (const t of typed) putText(doc, page, t, layer);
     }
@@ -320,11 +415,9 @@ export async function noteFrom(answer: unknown, fallbackTemplate: string): Promi
       y.set("h", sized[i].size[1]);
     }
     // Pictures first, so ink and text land on top of them.
-    for (const v of arr(p.images, "images", 500)) {
+    for (const v of arr(p.images, "images", MAX_IMAGES)) {
       const im = obj(v, "an image");
-      if (!(im.bytes instanceof Uint8Array)) return fail("an image needs its bytes as a Uint8Array");
-      const at = { x: num(im.x, "x", -FAR, FAR), y: num(im.y, "y", -FAR, FAR), w: num(im.w, "w", 1, FAR), h: num(im.h, "h", 1, FAR) };
-      if (!(await addPicture(doc, files, i, im.bytes, at))) return fail("an image isn't a PNG or JPEG");
+      if (!(await addPicture(doc, files, i, imageBytes(im), boxOf(im)))) return fail("an image isn't a PNG or JPEG");
     }
     const strokes = arr(p.strokes, "strokes", MAX_STROKES).map((s) => b.stroke(s));
     if (strokes.length) doc.addStrokes(i, strokes);

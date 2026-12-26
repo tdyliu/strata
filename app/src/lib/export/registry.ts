@@ -38,7 +38,8 @@ export interface Exporter {
 
 export type OptionField =
   | { key: string; label: string; kind: "select"; choices: [value: string | number, label: string][] }
-  | { key: string; label: string; kind: "toggle" };
+  | { key: string; label: string; kind: "toggle" }
+  | { key: string; label: string; kind: "range"; min: number; max: number; step: number };
 
 const list: Exporter[] = [];
 

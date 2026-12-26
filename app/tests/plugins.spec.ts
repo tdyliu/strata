@@ -132,6 +132,68 @@ test("a stuck, broken or overreaching plugin leaves the note alone and Strata wo
   await expect(page.locator(".plugin-notice")).toContainText("no permission");
 });
 
+async function addExample(page: Page, name: string) {
+  await openSettings(page);
+  await page.getByRole("region", { name }).getByRole("button", { name: "Add…" }).click();
+  await page.getByRole("button", { name: "Add plugin" }).click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+}
+
+test("a tool's panel stays open and runs on each stroke drawn", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
+  await start(page);
+  await addExample(page, "Arrows");
+  await page.getByRole("button", { name: "Insert", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Arrow pen/ }).click();
+  const panel = page.getByRole("region", { name: "Arrow pen" });
+  const drawLine = async (y: number) => {
+    await page.mouse.move(600, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 15; i++) await page.mouse.move(600 + i * 12, y);
+    await page.mouse.up();
+  };
+  await drawLine(300);
+  await expect.poll(() => ink(page)).toEqual({ strokes: 2, items: 0 });
+  await panel.getByLabel("Heads at both ends").check();
+  // Two in a row: each waits its turn.
+  await drawLine(380);
+  await drawLine(460);
+  await expect.poll(() => ink(page)).toEqual({ strokes: 8, items: 0 });
+  await page.screenshot({ path: info.outputPath("panel.png") });
+  await page.keyboard.press("Control+z"); // takes back the heads, not the line
+  await expect.poll(() => ink(page)).toEqual({ strokes: 6, items: 0 });
+  await panel.getByLabel("Use on each stroke I draw").uncheck();
+  await drawLine(540);
+  await page.waitForTimeout(500);
+  expect(await ink(page)).toEqual({ strokes: 7, items: 0 });
+  await panel.getByRole("button", { name: "Close Arrow pen" }).click();
+  await expect(panel).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a plugin sees and lines up pictures", async ({ page }) => {
+  await start(page);
+  await addExample(page, "Picture tools");
+  const png = await page.evaluate(async () => {
+    const c = new OffscreenCanvas(60, 30);
+    c.getContext("2d")!.fillRect(0, 0, 60, 30);
+    return [...new Uint8Array(await (await c.convertToBlob()).arrayBuffer())];
+  });
+  await page.getByRole("button", { name: "Insert", exact: true }).click();
+  const file = (name: string) => ({ name, mimeType: "image/png", buffer: buffer(new Uint8Array(png)) });
+  await page.locator('input[type="file"][accept="image/*"]').setInputFiles([file("a.png"), file("b.png")]);
+  await expect.poll(async () => (await ink(page)).items).toBe(2);
+  await page.getByRole("button", { name: "Insert", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Line up pictures/ }).click();
+  await page.getByRole("region", { name: "Line up pictures" }).getByRole("button", { name: "Run" }).click();
+  await expect(page.locator(".plugin-notice")).toHaveText("Lined up 2 pictures.");
+  const at = await page.evaluate(() => (window as unknown as { __strata: { page: { items: { x: number; y: number; w: number; h: number }[] } } }).__strata.page.items.map((i) => [i.x, i.y, i.w, i.h]));
+  expect(at[0][1]).toBe(at[1][1]);
+  expect(at[1][0] - at[0][0]).toBeCloseTo(at[0][2] + 16);
+  expect(at[0][2] / at[0][3]).toBeCloseTo(2);
+});
+
 test("the text plugin opens a .md file and exports Markdown", async ({ page }) => {
   await start(page);
   await openSettings(page);

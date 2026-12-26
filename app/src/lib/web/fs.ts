@@ -18,6 +18,8 @@ export interface Fs {
   /** A folder's entries; throws if there's no such folder. */
   list(dir: string): Promise<Entry[]>;
   kind(path: string): Promise<"file" | "dir" | null>;
+  /** A file's size and last write (unix ms); null if there's no such file. */
+  stat(path: string): Promise<{ size: number; modified: number } | null>;
   /** Creates a folder and its parents. */
   mkdir(path: string): Promise<void>;
   /** Removes a file or a whole folder; nothing if it's already gone. */
@@ -58,6 +60,10 @@ export class MemFs implements Fs {
   }
   async kind(p: string) {
     return this.files.has(join(p)) ? "file" : this.dirs.has(join(p)) ? "dir" : null;
+  }
+  async stat(p: string) {
+    const f = this.files.get(join(p));
+    return f ? { size: f.bytes.length, modified: f.modified } : null;
   }
   async mkdir(p: string) {
     const segs = parts(p);
@@ -125,6 +131,15 @@ export class OpfsFs implements Fs {
       /* parent missing */
     }
     return null;
+  }
+  async stat(p: string) {
+    try {
+      const f = await (await this.file(p)).getFile();
+      return { size: f.size, modified: f.lastModified };
+    } catch (e) {
+      if (["NotFoundError", "TypeMismatchError"].includes((e as DOMException).name)) return null;
+      throw e;
+    }
   }
   async mkdir(p: string) {
     await this.dir(p, true);

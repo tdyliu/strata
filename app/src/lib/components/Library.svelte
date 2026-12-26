@@ -13,7 +13,7 @@
       css: (t: number) => `opacity:${t};transform:scale(${1 + (1 - t) * 0.04 * dir})`,
     };
   }
-  import { canSave, native, web, type LibFolder, type LibNote } from "$lib/doc/io";
+  import { canSave, canSync, web, type LibFolder, type LibNote } from "$lib/doc/io";
   /** Web app opened in a browser tab, not from the Home Screen or as an installed app. */
   const installed = typeof window !== "undefined" && (matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true);
   let hideInstall = $state(typeof localStorage !== "undefined" && localStorage.getItem("strata.installHint") === "hidden");
@@ -315,18 +315,6 @@
       </button>
       {#if showMore}
         <div class="menu wide" role="group" aria-label="Library options" use:fit use:keepScroll={"settings"}>
-          {#if native}
-            <fieldset>
-              <legend>Sync</legend>
-              <label
-                ><input
-                  type="checkbox"
-                  checked={syncStore.scope.folders.includes(store.here)}
-                  onchange={(e) => void syncStore.setFolder(store.here, e.currentTarget.checked).catch(fail)}
-                />Sync the notes in this folder</label
-              >
-            </fieldset>
-          {/if}
           <Settings {store} onshortcuts={onshortcuts && (() => ((showMore = false), onshortcuts!()))} onwelcome={() => ((showMore = false), store.setPref("welcomed", false))} />
         </div>
       {/if}
@@ -336,7 +324,7 @@
   <div
     class="body"
     use:keepScroll={`library:${store.place}:${store.here}`}
-    use:pull={{ onmove: (px) => (pulled = px), onpull: () => void refresh(), busy: () => !native || store.place === "bin" || !!drag || !!menu || syncStore.refreshing }}
+    use:pull={{ onmove: (px) => (pulled = px), onpull: () => void refresh(), busy: () => !canSync || store.place === "bin" || !!drag || !!menu || syncStore.refreshing }}
   >
     {#if pulled || (syncStore.refreshing && store.place !== "bin")}
       <p class="pulled" class:live={pulled > 0} role="status" style:height="{pulled || 40}px">
@@ -409,6 +397,15 @@
           </button>
         {/if}
         <h1>{searching ? "Search results" : heading}</h1>
+        {#if canSync && syncStore.scope.enabled && store.place === "folder" && !searching}
+          <label class="folder-sync" title="Notes in this folder stay in step with your other devices. Subfolders have their own switch.">
+            <input
+              type="checkbox"
+              checked={syncStore.scope.folders.includes(store.here)}
+              onchange={(e) => void syncStore.setFolder(store.here, e.currentTarget.checked).catch(fail)}
+            />Sync this folder</label
+          >
+        {/if}
         <div class="actions">
           {#if store.place === "folder" && !searching}
             <button class="icon" aria-label="New folder" title="New folder" onclick={newFolder}>
@@ -545,7 +542,7 @@
         <button role="menuitem" onclick={() => rename(n.path, n.title, true)}>Rename</button>
         <button role="menuitem" onclick={() => ((store.pin(n, !n.pinned)), (menu = null))}>{n.pinned ? "Unpin" : "Pin to top"}</button>
         <button role="menuitem" onclick={() => editTags(n)}>Tags…</button>
-        {#if native}
+        {#if canSync}
           {@const on = syncStore.noteSyncs(n.path, n.folder)}
           <button role="menuitem" onclick={() => (void syncStore.setNote(n.path, !on).catch(fail), (menu = null))}>{on ? "Stop syncing" : "Sync this note"}</button>
         {/if}
@@ -561,7 +558,7 @@
           {/each}
         </div>
         <button role="menuitem" onclick={() => (((tplFolder = f)), (menu = null))}>Default template…</button>
-        {#if native}
+        {#if canSync}
           {@const on = syncStore.scope.folders.includes(f.path)}
           <button role="menuitem" onclick={() => (void syncStore.setFolder(f.path, !on).catch(fail), (menu = null))}
             >{on ? "Stop syncing" : "Sync this folder"}</button
@@ -635,6 +632,13 @@
     gap: 8px;
     padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
     border-bottom: 1px solid var(--rule);
+  }
+  .folder-sync {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    white-space: nowrap;
   }
   .places {
     display: flex;

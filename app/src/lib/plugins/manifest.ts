@@ -9,15 +9,16 @@ import type { OptionField } from "../export/registry";
 import { readZip, type ZipEntry } from "../web/zip";
 
 /** The plugin API this Strata speaks. A plugin asking for a newer one is refused. */
-export const API_VERSION = 1;
+export const API_VERSION = 2;
 export const PLUGIN_EXT = "strata-plugin";
 const MAX_PACKAGE = 5 << 20;
 const MAX_ENTRY = 2 << 20;
 
-export type Permission = "read" | "edit";
+export type Permission = "read" | "pictures" | "edit";
 /** What the user is told a permission means. */
 export const PERMISSIONS: Record<Permission, string> = {
   read: "Read the ink and text of a note when you run it",
+  pictures: "See the pictures in a note when you run it",
   edit: "Change the note when you run it (undo takes it back)",
 };
 
@@ -27,14 +28,20 @@ export interface PluginCommand {
   keys: string[];
   /** Which pages the command is given: the one on screen, or all of them. */
   scope: "page" | "note";
+  /** Options shown in a panel beside the page, which stays open while the command is used. */
+  fields: OptionField[];
+  defaults: Options;
+  /** The panel can also run the command on each stroke as it's drawn. */
+  tool: boolean;
 }
+export type Options = Record<string, string | number | boolean>;
 export interface PluginExporter {
   id: string;
   label: string;
   ext: string;
   perPage: boolean;
   fields: OptionField[];
-  defaults: Record<string, string | number | boolean>;
+  defaults: Options;
 }
 export interface PluginImporter {
   id: string;
@@ -118,11 +125,13 @@ function readPalette(o: Obj): Palette {
   return { id: idOf(o), name: text(o, "name", 40), colors: colors as string[] };
 }
 
-function readCommand(o: Obj): PluginCommand {
+function readCommand(o: Obj, api: number): PluginCommand {
+  // Installed plugins are read back with an empty "fields", which is fine.
+  if (api < 2 && (o.tool || (Array.isArray(o.fields) && o.fields.length))) bad(`"fields" and "tool" need "apiVersion": 2`);
   const keys = o.keys ?? [];
   if (!Array.isArray(keys) || keys.length > 4 || !keys.every((k) => typeof k === "string" && k.length > 0 && k.length < 30)) return bad(`"keys" must be a list of shortcuts`);
   if (o.scope !== undefined && o.scope !== "page" && o.scope !== "note") return bad(`"scope" must be "page" or "note"`);
-  return { id: idOf(o), label: text(o, "label", 60), keys: keys as string[], scope: o.scope ?? "page" };
+  return { id: idOf(o), label: text(o, "label", 60), keys: keys as string[], scope: o.scope ?? "page", ...readFields(o), tool: o.tool === true };
 }
 
 const EXT = /^[a-z0-9]{1,12}$/;
@@ -134,24 +143,33 @@ function readField(o: Obj): OptionField {
   const key = typeof o.key === "string" && /^[a-zA-Z][a-zA-Z0-9]{0,29}$/.test(o.key) ? o.key : bad("an option needs a key");
   const label = text(o, "label", 60);
   if (o.kind === "toggle") return { key, label, kind: "toggle" };
+  if (o.kind === "range") {
+    const min = num(o, "min", -1e6, 1e6);
+    const max = num(o, "max", min, 1e6);
+    return { key, label, kind: "range", min, max, step: o.step === undefined ? 1 : num(o, "step", 0.001, 1e6) };
+  }
   const ok = (c: unknown): c is [string | number, string] => Array.isArray(c) && c.length === 2 && (typeof c[0] === "string" || typeof c[0] === "number") && typeof c[1] === "string";
-  if (o.kind !== "select" || !Array.isArray(o.choices) || !o.choices.length || o.choices.length > 30 || !o.choices.every(ok)) return bad(`option "${key}" must be a toggle, or a select with choices`);
+  if (o.kind !== "select" || !Array.isArray(o.choices) || !o.choices.length || o.choices.length > 30 || !o.choices.every(ok)) return bad(`option "${key}" must be a toggle, a range, or a select with choices`);
   return { key, label, kind: "select", choices: o.choices.map(([v, l]) => [v, String(l).slice(0, 60)]) };
 }
 
-function readExporter(o: Obj): PluginExporter {
+/** Options and what they start as. */
+function readFields(o: Obj): { fields: OptionField[]; defaults: Options } {
   const fields = o.fields ?? [];
   if (!Array.isArray(fields) || fields.length > 12 || !fields.every(isObj)) return bad(`"fields" must be a list of at most 12`);
   const read = fields.map(readField);
   const given = isObj(o.defaults) ? o.defaults : {};
-  const defaults: PluginExporter["defaults"] = {};
+  const defaults: Options = {};
   for (const f of read) {
     const v = Object.hasOwn(given, f.key) ? given[f.key] : undefined;
     if (f.kind === "toggle") defaults[f.key] = v === true;
+    else if (f.kind === "range") defaults[f.key] = typeof v === "number" && v >= f.min && v <= f.max ? v : f.min;
     else defaults[f.key] = f.choices.some(([c]) => c === v) ? (v as string | number) : f.choices[0][0];
   }
-  return { id: idOf(o), label: text(o, "label", 60), ext: extOf(o.ext), perPage: o.perPage === true, fields: read, defaults };
+  return { fields: read, defaults };
 }
+
+const readExporter = (o: Obj): PluginExporter => ({ id: idOf(o), label: text(o, "label", 60), ext: extOf(o.ext), perPage: o.perPage === true, ...readFields(o) });
 
 function readImporter(o: Obj): PluginImporter {
   if (!Array.isArray(o.exts) || !o.exts.length || o.exts.length > 8) return bad(`an importer needs "exts"`);
@@ -163,7 +181,9 @@ export function parseManifest(raw: unknown): PluginManifest {
   if (typeof raw.apiVersion !== "number" || raw.apiVersion < 1 || !Number.isInteger(raw.apiVersion)) bad(`"apiVersion" is missing`);
   if ((raw.apiVersion as number) > API_VERSION) throw new Error("This plugin needs a newer version of Strata.");
   const perms = raw.permissions ?? [];
-  if (!Array.isArray(perms) || !perms.every((p) => p === "read" || p === "edit")) return bad(`"permissions" may hold "read" and "edit"`);
+  if (!Array.isArray(perms) || !perms.every((p) => Object.hasOwn(PERMISSIONS, p))) return bad(`"permissions" may hold "read", "pictures" and "edit"`);
+  const api = raw.apiVersion as number;
+  if (api < 2 && perms.includes("pictures")) bad(`"pictures" needs "apiVersion": 2`);
   const m: PluginManifest = {
     apiVersion: raw.apiVersion as number,
     id: idOf(raw),
@@ -171,13 +191,14 @@ export function parseManifest(raw: unknown): PluginManifest {
     version: text(raw, "version", 20),
     author: text(raw, "author", 60, ""),
     description: text(raw, "description", 300, ""),
-    permissions: (["read", "edit"] as const).filter((p) => perms.includes(p)),
+    permissions: (["read", "pictures", "edit"] as const).filter((p) => perms.includes(p)),
     templates: list(raw, "templates", 40, readTemplate),
     palettes: list(raw, "palettes", 20, readPalette),
-    commands: list(raw, "commands", 40, readCommand),
+    commands: list(raw, "commands", 40, (o) => readCommand(o, api)),
     exporters: list(raw, "exporters", 10, readExporter),
     importers: list(raw, "importers", 10, readImporter),
   };
+  if (m.commands.some((c) => c.tool) && !(m.permissions.includes("read") && m.permissions.includes("edit"))) bad(`a tool needs the "read" and "edit" permissions`);
   if (m.commands.length && !m.permissions.length) bad("commands need a permission");
   if (m.exporters.length && !m.permissions.includes("read")) bad(`exporters need the "read" permission`);
   return m;

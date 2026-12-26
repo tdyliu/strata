@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { native } from "$lib/doc/io";
+  import { canSync } from "$lib/doc/io";
   import { COLLAB_PREFS, DEFAULT_SIGNALING, loadCollabPrefs, saveCollabPrefs, type CollabPrefs } from "$lib/collab/settings";
 
   // Collaboration settings. Off loads none of the collaboration code, for weak devices.
@@ -21,7 +21,7 @@
     <label class="check"><input type="radio" name="collab-mode" checked={p.mode === v} onchange={() => ((p.mode = v), save())} />{label}</label>
   {/each}
   {#if p.mode !== "off"}
-    {#if native}
+    {#if canSync}
     <label class="check"><input type="checkbox" bind:checked={p.ownDevices} onchange={save} />Live editing between my devices</label>
     <p class="aside">A synced note open on two of your devices updates as you write. When off, this device stays offline for notes you haven't shared, and changes arrive when the note syncs.</p>
     {/if}

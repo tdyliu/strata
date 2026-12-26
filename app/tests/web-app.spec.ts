@@ -32,6 +32,24 @@ test("a note autosaves in the browser, is listed in the library, and reopens aft
   expect(errors).toEqual([]);
 });
 
+test("a save waits for the pen to lift", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("canvas")).toBeVisible();
+  await draw(page, 300);
+  await page.mouse.move(400, 400);
+  await page.mouse.down();
+  await page.mouse.move(450, 410);
+  await page.evaluate(() => {
+    const w = window as unknown as { __strataTabs: { active: unknown; save(t: unknown): Promise<unknown> }; __saved?: boolean };
+    void w.__strataTabs.save(w.__strataTabs.active).then(() => (w.__saved = true));
+  });
+  const saved = () => page.evaluate(() => !!(window as unknown as { __saved?: boolean }).__saved);
+  await page.waitForTimeout(1500);
+  expect(await saved()).toBe(false);
+  await page.mouse.up();
+  await expect.poll(saved, { timeout: 3000 }).toBe(true);
+});
+
 test("a .strata file from another device imports into the web library", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("canvas")).toBeVisible();

@@ -38,6 +38,15 @@ const AUTOSAVE_MAX_MS = 30_000;
  * every 2 s, a 1.5 s write every 30 s). It paces itself on each device.
  */
 export const autosaveDelay = (writeMs: number) => Math.min(AUTOSAVE_MAX_MS, Math.max(AUTOSAVE_MS, writeMs * 20));
+/**
+ * Lets waiting pen input and a frame through, and then a stroke being drawn finish (5 s at most), so
+ * the heavy steps of a save never land under the pen.
+ */
+export async function calm(busy: () => boolean, max = 5000) {
+  const until = performance.now() + max;
+  do await new Promise((r) => setTimeout(r, 0));
+  while (busy() && performance.now() < until && (await new Promise((r) => setTimeout(r, 50)), true));
+}
 /** A revision marker at most this often during autosave; explicit saves always add one. */
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
 const RECENT_KEY = "strata.recent";
@@ -713,17 +722,22 @@ export class Tabs {
         thumbnails[String(page.get("id"))] = name;
         files.set(name, await pageThumb(page, setup));
       }
+      // Encoding and handing over a big note each take a moment: apart, and not during a stroke.
+      await calm(this.busy);
+      const pages = tab.doc.pageIds;
+      const doc = tab.doc.encode();
+      await calm(this.busy);
       await io.writeNote(path, {
         manifest: {
           formatVersion: 5, // keep in step with strata_format::FORMAT_VERSION
           appVersion: APP_VERSION,
           title: tab.title,
-          pages: tab.doc.pageIds,
+          pages,
           thumbnails,
           modified: now,
           ...id,
         },
-        doc: tab.doc.encode(),
+        doc,
         files,
       });
     } catch (e) {

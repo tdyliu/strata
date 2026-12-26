@@ -8,7 +8,7 @@ import { strokeFrom } from "../import/map";
 import { writeZip } from "../web/zip";
 import { examples } from "./examples";
 import { makePackage, parseManifest, readPackage } from "./manifest";
-import { applyEdits, fileFrom, noteFrom, pagesFor, type Given } from "./note";
+import { applyEdits, fileFrom, noteFrom, pagesFor, readPictures, type Given } from "./note";
 import { PluginStore, type PluginStorage } from "./store.svelte";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -20,7 +20,7 @@ describe("plugin packages", () => {
     for (const dir of ["", "demo/"]) {
       const zip = await writeZip([[`${dir}plugin.json`, enc(JSON.stringify(cmd)), false], [`${dir}main.js`, enc("strata.command('go', () => {})"), false]]);
       const p = await readPackage(zip);
-      expect(p.manifest.commands).toEqual([{ id: "go", label: "Go", keys: [], scope: "page" }]);
+      expect(p.manifest.commands).toEqual([{ id: "go", label: "Go", keys: [], scope: "page", fields: [], defaults: {}, tool: false }]);
       expect(p.code).toContain("strata.command");
     }
   });
@@ -28,7 +28,7 @@ describe("plugin packages", () => {
   it("refuses what isn't a plugin, a newer API, and code that's missing", async () => {
     await expect(readPackage(enc("hello, this is not a zip file"))).rejects.toThrow("isn't a Strata plugin");
     await expect(readPackage(await writeZip([["a.txt", enc("a"), false]]))).rejects.toThrow("no plugin.json");
-    expect(() => parseManifest({ ...base, apiVersion: 2 })).toThrow("newer version");
+    expect(() => parseManifest({ ...base, apiVersion: 3 })).toThrow("newer version");
     expect(() => makePackage(JSON.stringify(cmd), " ")).toThrow("no main.js");
     expect(() => makePackage("{", "")).toThrow("plugin.json");
   });
@@ -54,8 +54,20 @@ describe("plugin packages", () => {
     expect(parseManifest({ ...base, name: "Good\u202egnp" }).name).toBe("Good gnp");
   });
 
+  it("reads a command's options and tools, from version 2 on", () => {
+    const base = { id: "x", name: "X", version: "1", permissions: ["read", "edit"] };
+    const go = { id: "go", label: "Go", tool: true, fields: [{ key: "n", label: "N", kind: "range", min: 2, max: 9 }, { key: "b", label: "B", kind: "toggle" }], defaults: { n: 5, b: "yes" } };
+    const m = parseManifest({ ...base, apiVersion: 2, commands: [go] });
+    expect(m.commands[0]).toMatchObject({ tool: true, defaults: { n: 5, b: false }, fields: [{ kind: "range", min: 2, max: 9, step: 1 }, { kind: "toggle" }] });
+    expect(parseManifest({ ...base, apiVersion: 1, commands: [{ id: "go", label: "Go" }] }).commands[0]).toMatchObject({ tool: false, fields: [] });
+    expect(() => parseManifest({ ...base, apiVersion: 1, commands: [go] })).toThrow("apiVersion");
+    expect(() => parseManifest({ ...base, apiVersion: 1, permissions: ["pictures"] })).toThrow("apiVersion");
+    expect(() => parseManifest({ ...base, apiVersion: 2, permissions: ["edit"], commands: [go] })).toThrow("tool");
+    expect(() => parseManifest({ ...base, apiVersion: 2, permissions: ["toString"] })).toThrow("permissions");
+  });
+
   it("the bundled examples are valid", () => {
-    expect(examples.map((e) => e.manifest.id).sort()).toEqual(["graph-tools", "study-pages", "text-files"]);
+    expect(examples.map((e) => e.manifest.id).sort()).toEqual(["arrows", "graph-tools", "picture-tools", "study-pages", "text-files"]);
   });
 });
 
@@ -76,6 +88,36 @@ describe("plugin edits", () => {
     expect(p.strokes[0]).toEqual({ id: a, points: [[10, 0, 0.5], [20, 0, 0.6], [30, 0, 0.7]], color: "#112233", size: 3, tool: "pen" });
     expect(p.texts[0]).toMatchObject({ id: text, x: 60, y: 89.5, text: "Hello", size: 16 });
     expect(pagesFor(doc, [0], false)[0]).toMatchObject({ width: 794, strokes: [], texts: [] });
+  });
+
+  it("gives pictures only to a plugin that may see them, and lets it add, move and remove them", async () => {
+    const { doc, a, given } = note();
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+    const id = doc.addItem(0, { kind: "image", asset: "aa", ext: "png", x: 100, y: 100, w: 40, h: 20, rot: 0, opacity: 1 });
+    expect(pagesFor(doc, [0])[0].images).toEqual([]);
+    const file = (n: string) => (n === "aa.png" ? png : undefined);
+    expect(pagesFor(doc, [0], false, file)[0]).toMatchObject({ strokes: [], texts: [], images: [{ id, x: 80, y: 90, w: 40, h: 20, type: "image/png", bytes: png }] });
+    expect(pagesFor(doc, [0], true, undefined, a)[0]).toMatchObject({ strokes: [{ id: a }], texts: [], images: [] });
+
+    // Without the permission, a guessed id changes nothing.
+    applyEdits(doc, given, { remove: [id] }, true);
+    const answer = { images: [{ x: 0, y: 0, w: 10, h: 10, bytes: png }], update: [{ id, x: 0, w: 80 }] };
+    applyEdits(doc, { ...given, pictures: true, added: await readPictures(answer) }, answer, true);
+    const boxes = () => pagesFor(doc, [0], true, file)[0].images.map((i) => [i.x, i.y, i.w, i.h]);
+    expect(boxes()).toEqual([[0, 90, 80, 20], [0, 0, 10, 10]]);
+    applyEdits(doc, { ...given, pictures: true }, { remove: [id] }, true);
+    expect(boxes()).toEqual([[0, 0, 10, 10]]);
+    await expect(readPictures({ images: [{ x: 0, y: 0, w: 1, h: 1, bytes: new Uint8Array(9) }] })).rejects.toThrow("PNG or JPEG");
+    await expect(readPictures({ images: [{ x: 0, y: 0, w: 1, h: 1, bytes: "x" }] })).rejects.toThrow("Uint8Array");
+  });
+
+  it("a new stroke can copy another's brush", () => {
+    const { doc, given } = note();
+    const marker = doc.addStrokes(0, [strokeFrom({ points: [[0, 0, 1], [9, 9, 1]], color: "#112233", size: 3, tool: "highlighter" })])[0];
+    applyEdits(doc, given, { strokes: [{ points: [[0, 0], [5, 5]], like: marker }, { points: [[0, 0], [5, 5]], like: "gone" }] }, true);
+    const [pen, , source, copy, plain] = doc.strokes(0).toArray().map((m) => m.get("brush"));
+    expect(source).not.toBe(pen);
+    expect([copy, plain]).toEqual([source, pen]);
   });
 
   it("adds, updates and removes in one undo step", () => {

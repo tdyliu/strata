@@ -14,6 +14,8 @@
   import LayersPanel from "$lib/components/LayersPanel.svelte";
   import InsertMenu from "$lib/components/InsertMenu.svelte";
   import { runCommand } from "$lib/plugins/run";
+  import type { Options } from "$lib/plugins/manifest";
+  import PluginPanel from "$lib/components/PluginPanel.svelte";
   import { plugins, type ActiveCommand } from "$lib/plugins/store.svelte";
   import TextEditor from "$lib/components/TextEditor.svelte";
   import CropHandles from "$lib/components/CropHandles.svelte";
@@ -53,7 +55,7 @@
   import { NoteDoc } from "$lib/doc/note";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { NOTES_MOVED, canSave, native, notesMoveResult, shareKeysAdd, shareKeysGet, startupPaths } from "$lib/doc/io";
+  import { NOTES_MOVED, canSave, canSync, native, notesMoveResult, shareKeysAdd, shareKeysGet, startupPaths } from "$lib/doc/io";
   import { startSync, syncStore } from "$lib/doc/sync.svelte";
   import { Tabs, type Tab } from "$lib/doc/tabs.svelte";
   import { loadCollab } from "$lib/collab/load";
@@ -212,13 +214,16 @@
     if (ms) pluginTimer = window.setTimeout(() => (pluginNotice = ""), ms);
   }
   let pluginBusy = false;
-  async function runPluginCommand(c: ActiveCommand) {
-    showInsert = false;
-    if (!engine || pluginBusy) return;
+  /** A plugin command with options, open in its panel. */
+  let pluginPanel: ActiveCommand | null = $state.raw(null);
+  const openPlugin = (c: ActiveCommand) => ((showInsert = false), c.command.fields.length || c.command.tool ? void (pluginPanel = c) : void runPluginCommand(c));
+  async function runPluginCommand(c: ActiveCommand, options?: Options) {
+    const files = tabs.active?.files;
+    if (!engine || !files || pluginBusy) return;
     pluginBusy = true;
     say(`${c.command.label}\u2026`, 0);
     try {
-      say(await runCommand(engine, c));
+      say(await runCommand(engine, c, files, options));
     } catch (e) {
       say(`${c.command.label} didn't work. ${e instanceof Error ? e.message : e}`, 12_000);
     } finally {
@@ -233,7 +238,7 @@
         label: `${c.command.label} (${c.plugin.manifest.name})`,
         keys: c.command.keys,
         when: () => !!engine && !showLibrary && !history && !guest,
-        run: () => void runPluginCommand(c),
+        run: () => openPlugin(c),
       }),
     );
     return () => offs.forEach((off) => off());
@@ -266,7 +271,7 @@
   async function joinFrom(text: string): Promise<string | null> {
     const t = text.trim();
     const m = await loadCollab();
-    if (!m) return `Collaboration is turned off. Turn it on in Settings, under ${native ? "Sync" : "Sharing"}.`;
+    if (!m) return `Collaboration is turned off. Turn it on in Settings, under ${canSync ? "Sync" : "Sharing"}.`;
     const hash = t.indexOf("join#");
     let token = hash >= 0 ? t.slice(hash + 5) : null;
     if (!token) {
@@ -276,7 +281,7 @@
       token = await c.getCode(code, 6000);
       c.close();
       if (!token)
-        return `No note is shared with that code right now. Codes work while the note is open on the sharing device, and need the signaling server set in Settings, under ${native ? "Sync" : "Sharing"}. A link from the installed app works without it on the same Wi-Fi.`;
+        return `No note is shared with that code right now. Codes work while the note is open on the sharing device, and need the signaling server set in Settings, under ${canSync ? "Sync" : "Sharing"}. A link from the installed app works without it on the same Wi-Fi.`;
     }
     await joinLink(token);
     return null;
@@ -793,7 +798,7 @@
         void startCollab();
         // Turned on from off, the module still has to load.
         window.addEventListener(COLLAB_PREFS, () => (collab ? collab.apply(tabs.list.filter((t) => !t.guest)) : void startCollab()));
-        void startSync({ remote: (p, u, d) => tabs.onRemote(p, u, d), keys: () => void collab?.learn(tabs.list.filter((t) => !t.guest)), changed: () => void library.refresh(), moved: (from, to, title) => tabs.retarget([[from, to]], title) });
+        void startSync({ remote: (p, u, d) => tabs.onRemote(p, u, d), keys: () => void collab?.learn(tabs.list.filter((t) => !t.guest)), changed: () => void library.refresh(), moved: (from, to, title) => tabs.retarget([[from, to]], title), notice: (text) => say(text, 10_000) });
         window.addEventListener(NOTES_MOVED, (e) => tabs.retarget([(e as CustomEvent<[string, string]>).detail]));
         if (native) void startDeepLinks();
       }
@@ -1420,12 +1425,24 @@
       onclose={() => (showLaser = false)}
     />
   {/if}
+  {#if pluginPanel && engine && s && !showLibrary && !history && !guest && plugins.commands().some((c) => c.plugin === pluginPanel?.plugin)}
+    {#key pluginPanel}
+      <PluginPanel
+        {engine}
+        command={pluginPanel}
+        files={() => tabs.active?.files}
+        onrun={(o) => runPluginCommand(pluginPanel!, o)}
+        onsay={say}
+        onclose={() => (pluginPanel = null)}
+      />
+    {/key}
+  {/if}
   {#if showInsert && s}
     <InsertMenu
       onimages={can("insert") ? (files) => ((showInsert = false), addImages(files)) : undefined}
       onsticky={can("sticky") ? (color) => ((showInsert = false), engine?.addSticky(color)) : undefined}
       commands={guest ? [] : plugins.commands()}
-      oncommand={runPluginCommand}
+      oncommand={openPlugin}
       onclose={() => (showInsert = false)}
     />
   {/if}

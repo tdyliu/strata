@@ -1,9 +1,9 @@
 <script module lang="ts">
-  import { native } from "$lib/doc/io";
+  import { canSync, native } from "$lib/doc/io";
   type Tab = "look" | "pen" | "perf" | "notes" | "sync" | "plugins";
   /** Settings reopen on the tab last used. */
   let lastTab: Tab = "look";
-  const TABS: [Tab, string, boolean][] = [["look", "Look", false], ["pen", "Input", false], ["perf", "Performance", false], ["notes", "Notes", true], ["sync", native ? "Sync" : "Sharing", false], ["plugins", "Plugins", false]];
+  const TABS: [Tab, string, boolean][] = [["look", "Look", false], ["pen", "Input", false], ["perf", "Performance", false], ["notes", "Notes", true], ["sync", canSync ? "Sync" : "Sharing", false], ["plugins", "Plugins", false]];
 </script>
 
 <script lang="ts">
@@ -305,9 +305,11 @@
       <h3 class="section">Collaboration</h3>
       <CollabSettings />
     {/if}
-    {#if tab === "sync" && native}
+    {#if tab === "sync" && canSync}
       <h3 class="section">Sync</h3>
       <SyncSettings />
+    {/if}
+    {#if tab === "sync" && native}
       <h3 class="section">Updates</h3>
       <UpdateSettings {store} />
     {/if}

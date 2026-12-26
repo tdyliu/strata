@@ -3,7 +3,7 @@ import { RemoteInbox } from "./remote";
 import { folderStatus, syncStore, type FileStatus } from "./sync.svelte";
 
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", async (real) => ({ ...(await real<object>()), invoke }));
+vi.mock("./io", async (real) => ({ ...(await real<object>()), syncCall: invoke }));
 
 describe("signing in", () => {
   it("keeps the result for a settings page opened later, and only the latest attempt's", async () => {

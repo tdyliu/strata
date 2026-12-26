@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { native } from "$lib/doc/io";
   import { resetDeviceLabel } from "$lib/doc/manifest";
   import { syncStore, type SyncConfig, type SyncService } from "$lib/doc/sync.svelte";
 
@@ -8,7 +9,7 @@
     onedrive: { name: "OneDrive", company: "Microsoft", where: "Apps/Strata in your OneDrive" },
     gdrive: { name: "Google Drive", company: "Google", where: "the Strata folder in your Drive" },
   };
-  let cfg: SyncConfig = $state({ service: "webdav", accounts: {}, url: "", user: "", base: "/Strata", device: "", enabled: false });
+  let cfg: SyncConfig = $state({ service: native ? "webdav" : "onedrive", accounts: {}, url: "", user: "", base: "/Strata", device: "", enabled: false });
   let password = $state("");
   let msg = $state("");
   let busy = $state(false);
@@ -23,7 +24,8 @@
   const waiting = $derived(syncStore.signing === cfg.service);
   const cloud = $derived(cfg.service === "webdav" ? null : CLOUD[cfg.service]);
   const account = $derived(cfg.accounts[cfg.service]);
-  const services: SyncService[] = $derived([...((cfg.offered ?? []) as SyncService[]), "webdav"]);
+  // A browser can't reach most WebDAV servers (they don't allow other sites), so the web app has OneDrive only.
+  const services: SyncService[] = $derived([...((cfg.offered ?? []) as SyncService[]), ...(native ? ["webdav" as const] : [])]);
 
   const ready = $derived(cloud ? !!account : cfg.url.trim() !== "" && cfg.user.trim() !== "" && (password !== "" || !!cfg.hasPassword));
 
@@ -38,7 +40,7 @@
         cfg.service = r.service;
         cfg.accounts = r.config.accounts;
         cfg.enabled = r.config.enabled;
-        msg = "Signed in. Now turn sync on for each folder from its menu in the library.";
+        msg = "Signed in. Now turn sync on for each folder with the checkbox beside its name in the library.";
       } else if (cfg.service === r.service) msg = r.error ?? "";
     });
   });
@@ -102,6 +104,9 @@
       <p class="who">Signed in{account.label ? ` as ${account.label}` : ""}</p>
     {/if}
     <p class="aside">Notes go in {cloud.where}. Strata can't see your other files there.</p>
+    {#if !native}
+      <p class="aside">In a browser, notes sync while Strata is open, and Microsoft asks you to sign in again about once a day.</p>
+    {/if}
     <div class="actions">
       {#if waiting}
         <button onclick={() => syncStore.cancelSignIn()}>Cancel sign-in</button>
@@ -129,7 +134,7 @@
   <label class="field">This device's name<input bind:value={cfg.device} /></label>
   <p class="aside">Shown on revisions and conflict copies made here.</p>
   <label class="check"><input type="checkbox" bind:checked={cfg.enabled} />Sync with {cloud?.name ?? "this server"}</label>
-  <p class="aside">Then turn sync on for each folder from its menu in the library.</p>
+  <p class="aside">Then turn sync on for each folder with the checkbox beside its name in the library.</p>
   <div class="actions">
     <button disabled={busy || !ready} onclick={() => run("test")}>Test connection</button>
     <button disabled={busy || (cfg.enabled && !ready)} onclick={() => run("save")}>Save</button>

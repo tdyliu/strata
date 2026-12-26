@@ -142,6 +142,7 @@ Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-l
 - `crates/strata-sync`: `SyncProvider` (list/stat/get/put/mkdir/rename/delete, conditional PUT) with a WebDAV implementation on ureq; `plan()` turns what each file looks like locally, remotely and at the last sync into an action; `Engine` runs sweeps (all synced folders) and `check_open` (open notes only), merges notes with yrs (`merge.rs`), makes conflict copies, keeps an offline queue and the server trash. State (`sync-state.json`) holds each file's last etag and hash, the queue and the synced folders.
 - `app/src-tauri/src/sync.rs`: one background thread owns the engine; commands `sync_*` and events `sync://status|remote|conflict|trashed|changed|folders` connect it to the UI with absolute paths. The password lives in the keychain through `crates/tauri-plugin-strata-secrets` (keyring on desktop, AndroidKeyStore AES-GCM on Android).
 - An open note is never rewritten by sync: the engine sends the Yjs update the tab lacks (from the state vector the tab reported at its last open/save), `Tabs` applies it with origin `REMOTE` (off the undo stack) once the pen is up, and the tab's next save writes and uploads the merge with a revision marker for the other device.
+- The web app has its own port in `app/src/lib/web/sync/` (v0.14, OneDrive only): `core.ts` and `engine.ts` follow `strata-sync`, `merge.ts` merges with Yjs, and `service.ts` answers the same `sync_*` commands and `sync://*` events, so the UI is shared through `syncCall` (`doc/io.ts`). One browser tab syncs at a time (Web Locks). `fake-graph.ts` stands in for OneDrive in tests. A change to the rules in `strata-sync` belongs in both.
 - Revisions are the `snapshots/<ms>.ysnap` files (gc is off). `NoteDoc.atSnapshot` rebuilds one as a separate doc for the browser; `restoreFrom` replaces only the pages that differ, as one undo step.
 
 ### Checked (phase 7, 2026-12-10)
@@ -177,7 +178,7 @@ Native release build (WebView2, Chrome 158, 120 Hz display), `app/scripts/perf-l
 
 - `tests/collab.spec.ts` (Playwright, in-page member from `collab/fixture.ts`, enabled by `VITE_STRATA_FIXTURE=1`): an ink-only guest has no text or insert tools, its stroke and cursor reach the member, the member's new page reaches it, and a revoke ends it.
 - `scripts/check-phase9.mjs` against `pnpm tauri dev`: the app shares an edit link without "others" over LAN signaling; a headless Chromium joins, ink travels both ways, and the guest's eraser can't remove the host's stroke (it is told, and the stroke comes back) (8/8). CDP mouse input doesn't reach the WebView2 canvas, so the host's stroke is made through the document.
-- Android (`strata36`, debug x86_64 APK): `adb shell am start -d strata://join#…` opened a guest tab on a desktop-hosted LAN session; a stroke drawn on the emulator reached the desktop and the desktop's reached the emulator.
+- Android (`strata36`, debug x86_64 APK): `adb shell am start -d strata://join#…` opened a guest tab on a desktop-hosted LAN session; a stroke drawn on the emulator reached the desktop and the desktop's reached the emulator.
 - `server/`: Node relay 15 tests, Worker 6 tests; a `wrangler dev` run relayed offers, codes and "left".
 
 ## Performance pass (phase 10a)
@@ -209,11 +210,19 @@ The renderer keeps one screen-sized layer and does less work per change:
 
 v0.10.1 (dark theme, flipped pages), same build run in both themes on the same day: A4 page pan / zoom p95 16.6 / 8.4 ms dark vs 16.7 / 16.7 ms light; infinite canvas 16.7 / 8.5 dark vs 16.7 / 16.7 light; zoomed out 8.5 / 8.4 dark vs 16.7 / 8.4 light; 120 pages 16.7 / 16.7 dark vs 16.6 / 16.6 light; open 734 ms. Flipping costs nothing measurable; that day's light run was slower than v0.10.0's, so the 16.7 ms pans are the machine's state, not the change. Re-measure on a cool, plugged-in machine before reading these against v0.10.0.
 
-Known hitches: autosave of a 7 MB note blocks one frame for about 0.3 s (encode plus write), and zooming far out on a long note can stall one frame (about 0.2 s) while newly visible pages derive.
+Known hitches: saving a big note blocks a frame (see "Large notes" below), and zooming far out on a long note can stall one frame (about 0.2 s) while newly visible pages derive.
 
 ### Checked (phase 10a, 2026-12-10)
 
 `check-phase5` (6/6), `check-phase6a` (15/15), `check-phase6b` (9/9), `check-phase7` (9/9) and `check-phase9` (8/8) pass on a dev build with these changes.
+
+### Large notes (v0.14, 2026-12-25)
+
+60 pages of 330 strokes, 25 MB (`scripts/perf-save.mjs`, desktop release build): a save after one stroke takes 1.1 to 1.9 s depending on what else the machine is doing, nearly all of it off the page's thread, with one stall of 0.15 to 0.2 s; opening takes about 0.5 s.
+
+- `calm()` in `doc/tabs.svelte.ts` holds the heavy steps of a save (encoding, handing over the bytes) until the pen lifts, 5 s at most, so the stall doesn't land in a stroke.
+- Thumbnails are redrawn only for pages that changed, found by a per-page change count (`doc/thumbs.ts`). Before, moved or recoloured ink kept its old thumbnail.
+- Neither makes a save faster: old and new code alternated in one browser took 639 and 644 ms (median of 10), with 0.33 s stalls in both. The stall is Yjs encoding the whole note at once; doing better means saving only what changed, or encoding in a worker that holds its own copy.
 
 ## Renderer backends (phase 10c)
 
@@ -248,9 +257,10 @@ Before batching, a WebGPU rebuild of the A4 page took 165 ms (two render passes 
 
 `app/scripts/check-phase10c.mjs` (native, WebView2): Automatic decides and says why; the test scene matches across backends; a pen stroke draws under WebGPU; live switching keeps one canvas and the note; a lost device recovers; a device that can't come back falls back to WebGL2 with the stroke kept. In the browser preview the WebGL2 refactor was pixel-identical to the old renderer (1/255 under rotation) for rebuild, dirty rectangle, selection drag, overview, progressive rebuild and LOD, and WebGPU matched WebGL2 on 99.1 to 99.8% of pixels within 3/255 (only procedural grain differs). Not checked: Android (no WebGPU expected; the fallback is unit-tested).
 
-## Plugins (v0.13)
+## Plugins (v0.13, panels, tools and pictures in v0.14)
 `app/src/lib/plugins/`; the author's guide and package format are in [PLUGINS.md](PLUGINS.md).
 - `manifest.ts` reads a `.strata-plugin` zip and copies the known fields out of `plugin.json`, refusing anything out of range. `examples.ts` bundles `app/plugins/*` as source.
 - `sandbox.ts` runs one function: a hidden sandboxed frame, a worker in it, one message each way, then the frame is removed.
 - `note.ts` turns pages into plain data and applies a command's answer (`applyEdits`) or builds an importer's note (`noteFrom`). Pages and strokes are found again by id, since the note may have changed meanwhile.
 - `store.svelte.ts` keeps installed plugins in IndexedDB and registers each one's entries while it is on; the registries' `register*` functions return their unregister. `run.ts` runs a command on the open note and waits for pen-up before applying.
+- A command with `fields` or `tool` opens `components/PluginPanel.svelte`. A tool runs after each finished stroke (`onInk` in `ink/engine.ts`). The plugin supplies data only; Strata draws the panel (`OptionFields.svelte`, shared with export).

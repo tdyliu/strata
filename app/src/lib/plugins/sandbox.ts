@@ -14,7 +14,7 @@ export type JobKind = "command" | "exporter" | "importer";
 export const TIME_LIMIT = 60_000;
 
 /** `strata` as the plugin sees it. Runs before the plugin's code, on one line so its line numbers stay true. */
-const PRELUDE = `(()=>{const h=new Map(),post=self.postMessage.bind(self),reg=k=>(id,fn)=>{if(typeof fn!=="function")throw new TypeError("strata."+k+"(\\""+id+"\\") needs a function");h.set(k+":"+id,fn)};Object.defineProperty(self,"strata",{value:Object.freeze({apiVersion:1,command:reg("command"),exporter:reg("exporter"),importer:reg("importer")})});self.onmessage=async e=>{const{kind,id,input}=e.data;try{const fn=h.get(kind+":"+id);if(!fn)throw new Error("main.js has no strata."+kind+"(\\""+id+"\\")");post({out:await fn(input)})}catch(x){post({error:String((x&&x.message)||x)})}}})();`;
+const PRELUDE = `(()=>{const h=new Map(),post=self.postMessage.bind(self),reg=k=>(id,fn)=>{if(typeof fn!=="function")throw new TypeError("strata."+k+"(\\""+id+"\\") needs a function");h.set(k+":"+id,fn)};Object.defineProperty(self,"strata",{value:Object.freeze({apiVersion:2,command:reg("command"),exporter:reg("exporter"),importer:reg("importer")})});self.onmessage=async e=>{const{kind,id,input}=e.data;try{const fn=h.get(kind+":"+id);if(!fn)throw new Error("main.js has no strata."+kind+"(\\""+id+"\\")");post({out:await fn(input)})}catch(x){post({error:String((x&&x.message)||x)})}}})();`;
 
 const FRAME = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:"><script>
 onmessage = (e) => {

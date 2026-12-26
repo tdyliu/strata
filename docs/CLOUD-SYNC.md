@@ -36,6 +36,18 @@ free Azure account (it may ask for a card to verify who you are).
 No client secret is needed. Work and school accounts aren't supported: Microsoft's reference lists the
 delegated app-folder permission for personal accounts only.
 
+### The web app
+
+The same registration works for the web app, with one more address:
+
+1. In the registration: **Authentication** > **Add a platform** > **Single-page application**, value
+   `https://tdyliu.github.io/strata/` (with the last slash). Save.
+2. On GitHub: **Settings** > **Secrets and variables** > **Actions** > **Variables** > **New repository variable**,
+   name `WEB_MICROSOFT_ID`, value the Application (client) ID. It isn't a secret: every web build shows it.
+3. Run the **Pages** workflow, or publish a release. Settings > Sync appears in the web app.
+
+Microsoft limits a browser sign-in to 24 hours, so the web app asks again about once a day.
+
 ## Google Drive
 
 These steps use Google's **Personal mode**: only the Google account that makes the project can sign in, and
@@ -45,7 +57,7 @@ to it, and a Personal one can't be opened to others later.
 
 1. Open <https://console.cloud.google.com> with the account whose Drive will hold the notes, and make a
    **new** project, `Strata Personal`.
-2. **APIs & Services** → **Library** → **Google Drive API** → **Enable**.
+2. **APIs & Services** → **Library** → **Google Drive API** → **Enable**.
 3. With that project selected, open <https://console.cloud.google.com/auth/overview/personal> and finish the
    short setup with the app name `Strata`.
 4. If there is a **Data access** page, add the scope `https://www.googleapis.com/auth/drive.file`.

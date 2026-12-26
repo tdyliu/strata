@@ -40,6 +40,9 @@ let beforeReload: () => Promise<boolean> = async () => true;
 /** The workspace saves open notes before a reload; false (a cancelled close) stops it. */
 export const setBeforeReload = (f: () => Promise<boolean>) => (beforeReload = f);
 
+/** Saves the open notes before the page goes elsewhere; false if the user cancelled. */
+export const beforeLeaving = () => beforeReload();
+
 /** Reloads, onto the new build if one is waiting, after the open notes are saved. */
 export async function reloadApp() {
   if (!(await beforeReload())) return;

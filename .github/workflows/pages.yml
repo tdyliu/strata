@@ -35,6 +35,8 @@ jobs:
       - run: pnpm build
         env:
           STRATA_BASE: /strata
+          # Empty until the registration accepts this page (docs/CLOUD-SYNC.md); the web app then has no sync.
+          VITE_STRATA_MICROSOFT_ID: ${{ vars.WEB_MICROSOFT_ID }}
       # Pages serves 404.html for unknown paths, which lets the SPA route /strata/join itself.
       - run: cp build/index.html build/404.html
       - uses: actions/upload-pages-artifact@v4

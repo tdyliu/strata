@@ -32,8 +32,8 @@ test("the web app makes a share link, and Sharing can be turned off", async ({ p
   await page.getByRole("button", { name: "Done" }).click();
 
   await page.keyboard.press("Control+,");
-  await page.getByRole("tab", { name: "Sharing" }).click();
-  await expect(page.getByLabel("Live editing between my devices")).toHaveCount(0); // needs sync, which the web app has none of
+  await page.getByRole("tab", { name: "Sync" }).click();
+  await expect(page.getByLabel("Live editing between my devices")).toBeChecked(); // this build has OneDrive (playwright.config.ts)
   expect(errors).toEqual([]);
 });
 

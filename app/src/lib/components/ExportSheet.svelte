@@ -1,4 +1,5 @@
 <script lang="ts">
+  import OptionFields from "./OptionFields.svelte";
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { canSave, native } from "$lib/doc/io";
   import { writeZip } from "$lib/web/zip";
@@ -109,18 +110,7 @@
         {#if ex.fields?.length}
           <fieldset>
             <legend>Options</legend>
-            {#each ex.fields as f (f.key)}
-              {#if f.kind === "select"}
-                <label class="row">
-                  <span>{f.label}</span>
-                  <select bind:value={o[f.key]}>
-                    {#each f.choices as [v, l] (v)}<option value={v}>{l}</option>{/each}
-                  </select>
-                </label>
-              {:else}
-                <label class="row"><span>{f.label}</span><input type="checkbox" role="switch" bind:checked={o[f.key] as boolean} /></label>
-              {/if}
-            {/each}
+            <OptionFields fields={ex.fields} values={o} />
           </fieldset>
         {/if}
         {#if ex.options}<ex.options opts={o} />{/if}
@@ -183,8 +173,7 @@
     min-height: 44px;
     cursor: pointer;
   }
-  input[type="radio"],
-  input[type="checkbox"] {
+  input[type="radio"] {
     accent-color: var(--strata);
   }
   .formats label {
@@ -207,13 +196,6 @@
     margin-left: auto;
     color: var(--slate);
     font-size: 13px;
-  }
-  .row {
-    justify-content: space-between;
-  }
-  .row select {
-    min-height: 36px;
-    font: inherit;
   }
   .hint {
     margin: 0;

@@ -357,6 +357,8 @@ export class InkEngine {
   onHold: ((x: number, y: number) => void) | null = null;
   /** Where the pointer is (page-local) and the stroke being drawn, for collaborators: about 20 Hz, 30 Hz while drawing. */
   onLive?: (p: LivePointer | null) => void;
+  /** A stroke drawn here was finished and added to the note. */
+  onInk?: (page: number, id: string) => void;
   private liveAt = -Infinity;
   /** Laser marks drawn here (the laser tool); `onLaser` asks the overlay to draw them. */
   readonly laser = new Laser();
@@ -1586,9 +1588,11 @@ export class InkEngine {
       this.derived.set(m, s); // already stamped: don't derive again
       target.push([m]);
     }, LOCAL); // onPages appends it to the layer
-    if (a.shape) this.shapeEdit = { page: this.pages.findIndex((p) => p.y === a.page.y), id: s.id, spec: a.shape.spec };
+    const page = this.pages.findIndex((p) => p.y === a.page.y);
+    if (a.shape) this.shapeEdit = { page, id: s.id, spec: a.shape.spec };
     this.render();
     this.changed();
+    this.onInk?.(page, s.id);
   };
 
   // ---- lasso and selection ---------------------------------------------------

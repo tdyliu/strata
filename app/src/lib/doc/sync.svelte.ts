@@ -1,6 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { native, syncNow } from "./io";
+import { listen as tauriListen } from "@tauri-apps/api/event";
+import { canSync, native, syncCall as invoke, syncNow } from "./io";
 
 /** Mirrors `strata_sync::FileStatus`. */
 export type FileStatus =
@@ -51,7 +50,7 @@ class SyncStore {
   scope: { enabled: boolean; folders: string[]; notes: string[]; off: string[] } = $state({ enabled: false, folders: [], notes: [], off: [] });
 
   async refreshScope() {
-    if (!native) return;
+    if (!canSync) return;
     try {
       [this.scope, this.status] = await Promise.all([
         invoke<typeof this.scope>("sync_scope"),
@@ -74,7 +73,7 @@ class SyncStore {
 
   /** Checks every synced file now. Resolves when done, with what went wrong if anything did. */
   async refresh(): Promise<string | null> {
-    if (!native || this.refreshing) return null;
+    if (!canSync || this.refreshing) return null;
     this.refreshing = true;
     // A long first sync carries on by itself; the spinner needn't.
     const error = await new Promise<string | null>((done) => {
@@ -126,13 +125,17 @@ export async function startSync(hooks: {
   keys: () => void;
   /** A note was renamed on another device (then with its new title), or here to let in one of the same name. */
   moved: (from: string, to: string, title?: string) => void;
+  /** Web: something to tell the user about the sign-in. */
+  notice: (text: string) => void;
 }) {
-  if (!native) return;
+  if (!canSync) return;
+  const web = native ? null : (await import("../web/sync/service")).webSync;
+  const listen = async <T>(name: string, f: (e: { payload: T }) => void): Promise<unknown> => (web ? web.on(name, (payload: T) => f({ payload })) : tauriListen<T>(name, f));
   await syncStore.refreshScope();
   await listen<{ path: string; status: FileStatus }>("sync://status", (e) => {
     syncStore.status[e.payload.path] = e.payload.status;
   });
-  await listen<{ path: string; update: number[]; device: string }>("sync://remote", (e) =>
+  await listen<{ path: string; update: number[] | Uint8Array; device: string }>("sync://remote", (e) =>
     hooks.remote(e.payload.path, new Uint8Array(e.payload.update), e.payload.device),
   );
   for (const name of ["sync://changed", "sync://conflict", "sync://trashed"]) await listen(name, () => hooks.changed());
@@ -145,6 +148,18 @@ export async function startSync(hooks: {
   await listen("sync://keys", () => hooks.keys());
   await listen("sync://scope", () => (void syncStore.refreshScope(), hooks.changed()));
   await listen<string | null>("sync://swept", (e) => syncStore.swept?.(e.payload));
+  await listen<Record<string, FileStatus>>("sync://statuses", (e) => (syncStore.status = { ...e.payload }));
+  const ended = () => {
+    syncStore.signInResult = null; // or Settings, opened next, would still say "signed in"
+    hooks.notice("OneDrive sync has paused: Microsoft needs you to sign in again. Open Settings, then Sync.");
+  };
+  await listen("sync://ended", ended);
+  void web?.resume().then((r) => {
+    if (!r) return void (web.ended && ended());
+    syncStore.signInResult = { service: "onedrive", ...r };
+    void syncStore.refreshScope();
+    hooks.notice(r.error ?? "Signed in to OneDrive. Now turn sync on for each folder in the library.");
+  });
   // Back in the app (window focus, or Android resume): look for other devices' changes now.
   window.addEventListener("focus", () => void syncNow());
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && void syncNow());

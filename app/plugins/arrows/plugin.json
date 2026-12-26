@@ -1,0 +1,22 @@
+{
+  "apiVersion": 2,
+  "id": "arrows",
+  "name": "Arrows",
+  "version": "1.0.0",
+  "author": "Strata",
+  "description": "Turns the lines you draw into arrows.",
+  "permissions": ["read", "edit"],
+  "commands": [
+    {
+      "id": "arrow",
+      "label": "Arrow pen",
+      "tool": true,
+      "fields": [
+        { "key": "head", "label": "Head size", "kind": "range", "min": 6, "max": 60 },
+        { "key": "both", "label": "Heads at both ends", "kind": "toggle" },
+        { "key": "straight", "label": "Straighten the line", "kind": "toggle" }
+      ],
+      "defaults": { "head": 18 }
+    }
+  ]
+}

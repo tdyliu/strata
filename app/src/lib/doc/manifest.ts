@@ -32,10 +32,10 @@ let label: string | null = null;
 export async function deviceLabel(): Promise<string> {
   if (label) return label;
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    label = await invoke<string>("device_label");
+    const { syncCall } = await import("./io");
+    label = await syncCall<string>("device_label");
   } catch {
-    label = "this device"; // browser preview
+    label = "this device"; // a web app without sync
   }
   return label;
 }

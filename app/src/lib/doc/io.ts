@@ -35,8 +35,21 @@ export const native = typeof window !== "undefined" && "__TAURI_INTERNALS__" in 
 
 /** The web app: notes live in the browser's private storage (docs/WEB-APP.md). */
 export const web = !native && typeof navigator !== "undefined" && typeof navigator.storage?.getDirectory === "function";
-/** Notes can be saved here: the native apps, or the web app. Sync, updates and the notes folder stay native-only. */
+/** Notes can be saved here: the native apps, or the web app. Updates and the notes folder stay native-only. */
 export const canSave = native || web;
+/** The web app's Microsoft registration, for OneDrive (docs/WEB-APP.md). Test builds use a stand-in. */
+export const MICROSOFT_ID: string = import.meta.env?.VITE_STRATA_MICROSOFT_ID || (import.meta.env?.VITE_STRATA_FIXTURE === "1" ? "fixture" : "");
+/** Notes can sync here: the native apps, or a web app built with that registration. */
+export const canSync = native || (web && !!MICROSOFT_ID && typeof navigator.locks?.request === "function");
+/** Runs a sync command: the Rust service, or the web app's own with the same names. */
+export async function syncCall<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (native) return invoke<T>(cmd, args);
+  if (!canSync) throw new Error("sync isn't available here");
+  const { webSync } = await import("../web/sync/service");
+  // Fails with plain text, as the Rust commands do.
+  return webSync.commands[cmd](args).catch((e) => Promise.reject(e instanceof Error ? e.message : String(e))) as Promise<T>;
+}
+const quiet = (cmd: string, args?: Record<string, unknown>) => (canSync ? syncCall<void>(cmd, args).catch(() => {}) : Promise.resolve());
 
 let store: Promise<{ fs: import("../web/fs").Fs; lib: import("../web/library").WebLibrary }> | null = null;
 /** The web app's file system and library, loaded on first use. Tests may swap in their own. */
@@ -54,7 +67,7 @@ const RECOVERY = "/recovery";
 export const IMPORTS = "/imports";
 export const writeWebFile = async (path: string, bytes: Uint8Array) => (await webStore()).fs.write(path, bytes);
 export const removeWebFile = async (path: string) => (await webStore()).fs.remove(path);
-const KEYS = "/share-keys.json";
+export const SHARE_KEYS = "/share-keys.json";
 
 /** Same layout as `frame` in src-tauri/src/lib.rs: [u32 LE header length][header JSON][doc][files...]. */
 export function frame(d: FileData, path?: string): Uint8Array {
@@ -157,13 +170,13 @@ export async function discardRecovery(path: string): Promise<void> {
 }
 /** Tells sync a tab opened (with its Yjs state vector) or closed `path`. Silent outside the app. */
 export const syncSetOpen = (path: string, open: boolean, state?: Uint8Array) =>
-  native ? invoke<void>("sync_set_open", { path, open, state: state ? [...state] : null }).catch(() => {}) : Promise.resolve();
+  quiet("sync_set_open", { path, open, state: state ? (native ? [...state] : state) : null });
 /** Tells sync a tab wrote `path`. */
-export const syncSaved = (path: string) => (native ? invoke<void>("sync_saved", { path }).catch(() => {}) : Promise.resolve());
+export const syncSaved = (path: string) => quiet("sync_saved", { path });
 /** A note's share keys on this device, which sync shares with this person's other devices. */
 async function webKeys(): Promise<Record<string, ShareKey[]>> {
   const { fs } = await webStore();
-  return fs.read(KEYS).then((b) => JSON.parse(new TextDecoder().decode(b)), () => ({}));
+  return fs.read(SHARE_KEYS).then((b) => JSON.parse(new TextDecoder().decode(b)), () => ({}));
 }
 export const shareKeysGet = async (docId: string) => (native ? invoke<ShareKey[]>("share_keys_get", { docId }) : ((await webKeys())[docId] ?? []));
 export async function shareKeysAdd(docId: string, keys: ShareKey[]): Promise<ShareKey[]> {
@@ -171,10 +184,10 @@ export async function shareKeysAdd(docId: string, keys: ShareKey[]): Promise<Sha
   const all = await webKeys();
   const had = all[docId] ?? [];
   all[docId] = [...had, ...keys.filter((k) => !had.some((h) => h.pub === k.pub))];
-  await (await webStore()).fs.write(KEYS, new TextEncoder().encode(JSON.stringify(all)));
+  await (await webStore()).fs.write(SHARE_KEYS, new TextEncoder().encode(JSON.stringify(all)));
   return all[docId];
 }
-export const syncNow = () => (native ? invoke<void>("sync_now").catch(() => {}) : Promise.resolve());
+export const syncNow = () => quiet("sync_now");
 
 /** What happened when the notes folder moved (mirrors `notes_dir::MoveOutcome`). */
 export type MoveOutcome = { kind: "nothing" } | { kind: "moved"; from: string; to: string } | { kind: "targetNotEmpty"; kept: string };
@@ -250,20 +263,27 @@ export interface Trashed {
 
 /** Native: the Rust library. Web: the same operations on the browser's storage (web/library.ts). */
 const w = async () => (await webStore()).lib;
+/** The web library changed files itself: sync follows (the Rust library tells its own). */
+async function told<T>(r: Promise<T>, pairs: (r: T) => [string, string][] = () => []): Promise<T> {
+  const v = await r;
+  const moved = pairs(v);
+  void (moved.length ? quiet("sync_moved", { pairs: moved }) : quiet("sync_now"));
+  return v;
+}
 export const lib = {
   scan: async () => (native ? invoke<Library>("library_scan") : (await w()).scan()),
   entry: async (path: string, name: string) =>
     native ? new Uint8Array(await invoke<ArrayBuffer>("library_entry", { path, name })) : (await w()).entry(path, name),
   mkdir: async (parent: string, name: string) => (native ? invoke<string>("library_mkdir", { parent, name }) : (await w()).mkdir(parent, name)),
-  rename: async (path: string, name: string) => (native ? invoke<string>("library_rename", { path, name }) : (await w()).rename(path, name)),
-  move: async (paths: string[], dest: string) => (native ? invoke<[string, string][]>("library_move", { paths, dest }) : (await w()).move(paths, dest)),
+  rename: async (path: string, name: string) => (native ? invoke<string>("library_rename", { path, name }) : told((await w()).rename(path, name), (to) => [[path, to]])),
+  move: async (paths: string[], dest: string) => (native ? invoke<[string, string][]>("library_move", { paths, dest }) : told((await w()).move(paths, dest), (p) => p)),
   setNote: async (path: string, patch: { pinned?: boolean; tags?: string[] }) =>
     native ? invoke<void>("library_set_note", { path, ...patch }) : (await w()).setNote(path, patch),
   setColor: async (path: string, color: string | null) => (native ? invoke<void>("library_set_color", { path, color }) : (await w()).setColor(path, color)),
   setTemplate: async (path: string, template: string | null) =>
     native ? invoke<void>("library_set_template", { path, template }) : (await w()).setTemplate(path, template),
-  trash: async (paths: string[]) => (native ? invoke<void>("library_trash", { paths }) : (await w()).trash(paths)),
+  trash: async (paths: string[]) => (native ? invoke<void>("library_trash", { paths }) : told((await w()).trash(paths))),
   bin: async () => (native ? invoke<Trashed[]>("library_bin") : (await w()).bin()),
-  restore: async (ids: string[]) => (native ? invoke<string[]>("library_restore", { ids }) : (await w()).restore(ids)),
+  restore: async (ids: string[]) => (native ? invoke<string[]>("library_restore", { ids }) : told((await w()).restore(ids))),
   purge: async (ids: string[]) => (native ? invoke<void>("library_purge", { ids }) : (await w()).purge(ids)),
 };

@@ -119,6 +119,11 @@ export class WebLibrary {
     await this.putSidecar(parentOf(p), sc);
   }
 
+  /** Sync renamed a note: its pin and tags follow (as `moved_by_sync` in library.rs). */
+  async movedBySync(from: string, to: string) {
+    await this.putMeta(this.inside(to, false), await this.takeMeta(this.inside(from, false)));
+  }
+
   /** Every folder and note under the root. Also empties the bin of anything older than 30 days. */
   async scan(): Promise<Library> {
     await this.fs.mkdir(this.root);

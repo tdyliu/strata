@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.14.0 — OneDrive in the web app, more for plugins (unreleased)
+- The web app can sync with OneDrive, like the installed apps: sign in under Settings > Sync and turn sync on for each folder. Microsoft asks a browser to sign in again about once a day; until then your notes stay on the device.
+- Plugins can have a panel with their own options, act on each stroke as you draw it, and read, add, move and remove pictures (Strata asks first). A new stroke can copy the brush of another.
+- Two more example plugins: Arrows (adds arrowheads to the lines you draw) and Picture tools.
+- The switch to sync a folder is beside the folder's name in the library.
+- Saving a big note waits until you lift the pen.
+- Page thumbnails update when you move or recolour ink.
+
 ## v0.13.0 — Plugins, and sharing from the web app (2026-12-23)
 - Plugins: Settings > Plugins adds page templates, colour palettes, commands, and import and export formats from a `.strata-plugin` file. Before you add one, Strata shows what it can do. Its code runs in a sandbox with no internet, files or other notes, only when you use it, and one undo takes back what it changed. docs/PLUGINS.md explains how to write one.
 - Three example plugins to add with a tap: Study pages (narrow, wide and engineering rulings, and a colour-blind safe palette), Graph tools (draw axes, smooth ink) and Text files (open .txt and .md, export typed text as Markdown).

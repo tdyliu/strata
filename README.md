@@ -22,7 +22,7 @@ Pick the file for your device from the [latest release](https://github.com/tdyli
 
 The installers aren't code-signed yet, which is why Windows and macOS ask once.
 
-**iPad and iPhone:** open [tdyliu.github.io/strata](https://tdyliu.github.io/strata/) in Safari, then Share, Add to Home Screen. It works offline and keeps notes on the device; sync isn't in the web app yet. [What the web app can and can't do](docs/WEB-APP.md).
+**iPad and iPhone:** open [tdyliu.github.io/strata](https://tdyliu.github.io/strata/) in Safari, then Share, Add to Home Screen. It works offline and keeps notes on the device. [What the web app can and can't do](docs/WEB-APP.md).
 
 ## What it does
 
@@ -41,7 +41,7 @@ The installers aren't code-signed yet, which is why Windows and macOS ask once.
 - Tabs, folders, tags, search, a bin, a page manager, autosave and crash recovery.
 - Import from Xournal++, Saber, Rnote, PDFs and pictures.
 - Export to PDF, PNG, JPEG, SVG, and PSD or OpenRaster with layers.
-- Plugins for more templates, palettes, commands and file formats, run in a sandbox. [Write your own](docs/PLUGINS.md).
+- Plugins for more templates, palettes, commands, tools and file formats, run in a sandbox. [Write your own](docs/PLUGINS.md).
 
 **Across devices**
 - Sync whole folders or single notes through OneDrive or your own WebDAV server (Nextcloud and others). Ink from two devices merges instead of overwriting. See [cloud sync](docs/CLOUD-SYNC.md).

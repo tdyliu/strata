@@ -168,16 +168,21 @@ function drawRuling(ctx: Ctx, t: ReturnType<typeof template>, setup: Setup, b: {
 }
 
 const cache = new WeakMap<Y.Map<unknown>, { key: string; png: Uint8Array }>();
+/** Changes seen per page, counted from its first thumbnail on: moved or recoloured ink keeps its ids. */
+const versions = new WeakMap<Y.Map<unknown>, number>();
 
-/** PNG thumbnail of a page, cached until its ink, template or the paper changes. */
+/** PNG thumbnail of a page, cached until anything on it or the paper changes. */
 export async function pageThumb(page: Y.Map<unknown>, setup: Setup): Promise<Uint8Array> {
   const strokes = page.get("strokes") as Y.Array<YStroke> | undefined;
   if (!strokes) return new Uint8Array(); // page deleted while an earlier await was pending
-  const last = strokes.length ? strokes.get(strokes.length - 1).get("id") : "";
+  if (!versions.has(page)) {
+    versions.set(page, 0);
+    page.observeDeep(() => void versions.set(page, versions.get(page)! + 1));
+  }
   const bg = readBg(page);
   const rotate = Number(page.get("rotate")) || 0;
   const items = pageItems(page);
-  const key = `${strokes.length}|${last}|${JSON.stringify(items)}|${page.get("template")}|${JSON.stringify(setup)}|${JSON.stringify(bg)}|${rotate}`;
+  const key = `${versions.get(page)}|${JSON.stringify(setup)}`;
   const hit = cache.get(page);
   if (hit?.key === key) return hit.png;
   const b = thumbBounds(page, setup);
