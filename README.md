@@ -5,7 +5,7 @@
 <p align="center">Pen-first notes and sketching for Windows, Android, macOS and Linux.<br>
 Vector ink you can keep editing, brushes you build yourself, and notes that stay in step across your devices.</p>
 
-<p align="center"><a href="https://github.com/tdyliu/strata/releases/latest"><b>Download v0.13.0</b></a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://tdyliu.github.io/strata/">Try it in a browser</a></p>
+<p align="center"><a href="https://github.com/tdyliu/strata/releases/latest"><b>Download v0.14.0</b></a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://tdyliu.github.io/strata/">Try it in a browser</a></p>
 
 ![Strata with a sketch on a page and the tool wheel open](docs/screenshot.png)
 
@@ -22,7 +22,7 @@ Pick the file for your device from the [latest release](https://github.com/tdyli
 
 The installers aren't code-signed yet, which is why Windows and macOS ask once.
 
-**iPad and iPhone:** open [tdyliu.github.io/strata](https://tdyliu.github.io/strata/) in Safari, then Share, Add to Home Screen. It works offline and keeps notes on the device. [What the web app can and can't do](docs/WEB-APP.md).
+**iPad and iPhone:** open [tdyliu.github.io/strata](https://tdyliu.github.io/strata/) in Safari, then Share, Add to Home Screen. It works offline and keeps notes on the device; OneDrive sync there isn't switched on yet. [What the web app can and can't do](docs/WEB-APP.md).
 
 ## What it does
 
